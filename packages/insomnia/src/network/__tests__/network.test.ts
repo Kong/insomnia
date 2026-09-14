@@ -14,6 +14,7 @@ import { getRenderedRequestAndContext } from '../../common/render';
 import { getAuthHeader } from '../../main/network/get-auth-header';
 import { _parseHeaders, curlRequest, getHttpVersion } from '../../main/network/libcurl-promise';
 import { _getAwsAuthHeaders } from '../../network/parse-header-strings';
+import * as networkInheritanceUtils from '../inheritance';
 import { DEFAULT_BOUNDARY } from '../multipart-constants';
 import * as networkUtils from '../network';
 import { getAuthQueryParams, getSetCookiesFromResponseHeaders } from '../network';
@@ -1093,7 +1094,7 @@ describe('getOrInheritAuthentication', () => {
       { authentication: { type: 'basic', username: 'root', password: 'root-pass' } },
     ];
 
-    expect(networkUtils.getOrInheritAuthentication({ request, requestGroups })).toEqual({
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups })).toEqual({
       type: 'basic',
       username: 'closest',
       password: 'closest-pass',
@@ -1107,7 +1108,7 @@ describe('getOrInheritAuthentication', () => {
       { authentication: { type: 'basic', username: 'root', password: 'root-pass' } },
     ];
 
-    expect(networkUtils.getOrInheritAuthentication({ request, requestGroups })).toEqual({ type: 'none' });
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups })).toEqual({ type: 'none' });
   });
 
   const basic = (username: string) => ({ type: 'basic', username, password: `${username}-pass` });
@@ -1117,7 +1118,9 @@ describe('getOrInheritAuthentication', () => {
     const requestGroups = [{ authentication: basic('folder') }];
     const workspace = { authentication: basic('workspace') };
 
-    expect(networkUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual(basic('request'));
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual(
+      basic('request'),
+    );
   });
 
   it('should use the folder auth over workspace auth when the request has none', () => {
@@ -1125,7 +1128,9 @@ describe('getOrInheritAuthentication', () => {
     const requestGroups = [{ authentication: {} }, { authentication: basic('folder') }];
     const workspace = { authentication: basic('workspace') };
 
-    expect(networkUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual(basic('folder'));
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual(
+      basic('folder'),
+    );
   });
 
   it('should fall back to the workspace auth when neither request nor folders set auth', () => {
@@ -1133,7 +1138,7 @@ describe('getOrInheritAuthentication', () => {
     const requestGroups = [{ authentication: {} }, { authentication: {} }];
     const workspace = { authentication: basic('workspace') };
 
-    expect(networkUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual(
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual(
       basic('workspace'),
     );
   });
@@ -1142,7 +1147,7 @@ describe('getOrInheritAuthentication', () => {
     const request = { authentication: {} };
     const workspace = { authentication: basic('workspace') };
 
-    expect(networkUtils.getOrInheritAuthentication({ request, requestGroups: [], workspace })).toEqual(
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups: [], workspace })).toEqual(
       basic('workspace'),
     );
   });
@@ -1155,7 +1160,7 @@ describe('getOrInheritAuthentication', () => {
     const request = { authentication: requestAuth };
     const workspace = { authentication: basic('workspace') };
 
-    expect(networkUtils.getOrInheritAuthentication({ request, requestGroups: [], workspace })).toEqual(
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups: [], workspace })).toEqual(
       basic('workspace'),
     );
   });
@@ -1165,7 +1170,7 @@ describe('getOrInheritAuthentication', () => {
     const requestGroups = [{ authentication: { ...basic('folder'), disabled: true } }];
     const workspace = { authentication: basic('workspace') };
 
-    expect(networkUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual(
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual(
       basic('workspace'),
     );
   });
@@ -1175,7 +1180,9 @@ describe('getOrInheritAuthentication', () => {
     const requestGroups = [{ authentication: basic('folder') }];
     const workspace = { authentication: basic('workspace') };
 
-    expect(networkUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual({ type: 'none' });
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual({
+      type: 'none',
+    });
   });
 
   it("should stop inheritance at a folder with { type: 'none' } before reaching the workspace", () => {
@@ -1183,18 +1190,26 @@ describe('getOrInheritAuthentication', () => {
     const requestGroups = [{ authentication: { type: 'none' } }];
     const workspace = { authentication: basic('workspace') };
 
-    expect(networkUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual({ type: 'none' });
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual({
+      type: 'none',
+    });
   });
 
   it('should default to none when the workspace auth is empty, disabled or missing', () => {
     const request = { authentication: {} };
 
-    expect(networkUtils.getOrInheritAuthentication({ request, requestGroups: [] })).toEqual({ type: 'none' });
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups: [] })).toEqual({
+      type: 'none',
+    });
     expect(
-      networkUtils.getOrInheritAuthentication({ request, requestGroups: [], workspace: { authentication: {} } }),
+      networkInheritanceUtils.getOrInheritAuthentication({
+        request,
+        requestGroups: [],
+        workspace: { authentication: {} },
+      }),
     ).toEqual({ type: 'none' });
     expect(
-      networkUtils.getOrInheritAuthentication({
+      networkInheritanceUtils.getOrInheritAuthentication({
         request,
         requestGroups: [],
         workspace: { authentication: { ...basic('workspace'), disabled: true } },
@@ -1212,7 +1227,7 @@ describe('getOrInheritHeaders', () => {
         { name: 'baz', value: 'qux' },
       ],
     };
-    expect(networkUtils.getOrInheritHeaders({ request, requestGroups })).toEqual([
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups })).toEqual([
       { name: 'baz', value: 'qux, qux' },
       { name: 'foo', value: 'bar, bar' },
     ]);
@@ -1225,7 +1240,7 @@ describe('getOrInheritHeaders', () => {
     ];
     const workspace = { headers: [{ name: 'x-level', value: 'workspace' }] };
     const request = { headers: [{ name: 'x-level', value: 'request' }] };
-    expect(networkUtils.getOrInheritHeaders({ request, requestGroups, workspace })).toEqual([
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups, workspace })).toEqual([
       { name: 'x-level', value: 'workspace, furthest-folder, nearest-folder, request' },
     ]);
   });
@@ -1233,7 +1248,7 @@ describe('getOrInheritHeaders', () => {
     const workspace = { headers: [{ name: 'x-workspace', value: 'w' }] };
     const requestGroups = [{ headers: [{ name: 'x-folder', value: 'f' }] }];
     const request = { headers: [{ name: 'x-request', value: 'r' }] };
-    expect(networkUtils.getOrInheritHeaders({ request, requestGroups, workspace })).toEqual([
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups, workspace })).toEqual([
       { name: 'x-folder', value: 'f' },
       { name: 'x-request', value: 'r' },
       { name: 'x-workspace', value: 'w' },
@@ -1245,11 +1260,11 @@ describe('getOrInheritHeaders', () => {
       { headers: [{ name: 'content-type', value: 'application/xml' }] },
       { headers: [{ name: 'Content-Type', value: 'application/json' }] },
     ];
-    expect(networkUtils.getOrInheritHeaders({ request: { headers: [] }, requestGroups, workspace })).toEqual([
-      { name: 'content-type', value: 'application/xml' },
-    ]);
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request: { headers: [] }, requestGroups, workspace })).toEqual(
+      [{ name: 'content-type', value: 'application/xml' }],
+    );
     const request = { headers: [{ name: 'Content-Type', value: 'text/html' }] };
-    expect(networkUtils.getOrInheritHeaders({ request, requestGroups, workspace })).toEqual([
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups, workspace })).toEqual([
       { name: 'Content-Type', value: 'text/html' },
     ]);
   });
@@ -1261,23 +1276,23 @@ describe('getOrInheritHeaders', () => {
         { name: 'x-on', value: 'on' },
       ],
     };
-    expect(networkUtils.getOrInheritHeaders({ request: { headers: [] }, requestGroups: [], workspace })).toEqual([
-      { name: 'x-on', value: 'on' },
-    ]);
+    expect(
+      networkInheritanceUtils.getOrInheritHeaders({ request: { headers: [] }, requestGroups: [], workspace }),
+    ).toEqual([{ name: 'x-on', value: 'on' }]);
   });
   it('should work when the workspace is omitted or has no headers', () => {
     const request = { headers: [{ name: 'x-request', value: 'r' }] };
-    expect(networkUtils.getOrInheritHeaders({ request, requestGroups: [] })).toEqual([
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups: [] })).toEqual([
       { name: 'x-request', value: 'r' },
     ]);
-    expect(networkUtils.getOrInheritHeaders({ request, requestGroups: [], workspace: {} as any })).toEqual([
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups: [], workspace: {} as any })).toEqual([
       { name: 'x-request', value: 'r' },
     ]);
   });
   it('should use last header casing', () => {
     const requestGroups = [{ headers: [{ name: 'x-foo', value: 'bar' }] }];
     const request = { headers: [{ name: 'X-Foo', value: 'baz' }] };
-    expect(networkUtils.getOrInheritHeaders({ request, requestGroups })).toEqual([
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups })).toEqual([
       { name: 'X-Foo', value: 'bar, baz' },
     ]);
   });
@@ -1296,7 +1311,7 @@ describe('getOrInheritHeaders', () => {
         { name: 'connection', value: 'keep-alive' },
       ],
     };
-    expect(networkUtils.getOrInheritHeaders({ request, requestGroups })).toEqual([
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups })).toEqual([
       { name: 'connection', value: 'keep-alive' },
       { name: 'Content-Type', value: 'text/plain' },
     ]);
@@ -1316,7 +1331,7 @@ describe('getOrInheritHeaders', () => {
         { name: '     ', value: 'qux' },
       ],
     };
-    expect(networkUtils.getOrInheritHeaders({ request, requestGroups })).toEqual([]);
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups })).toEqual([]);
   });
 });
 
@@ -1477,19 +1492,19 @@ describe('shouldSuppressUserAgent with workspace headers', () => {
   it('suppresses the default user-agent when the only user-agent header is a disabled workspace one', () => {
     const request = { headers: [], disableUserAgentHeader: false };
     const workspace = { headers: [{ name: 'User-Agent', value: 'ws', disabled: true }] };
-    expect(networkUtils.shouldSuppressUserAgent({ request, workspace })).toBe(true);
+    expect(networkInheritanceUtils.shouldSuppressUserAgent({ request, workspace })).toBe(true);
   });
 
   it('does not suppress when an enabled user-agent header exists on the request', () => {
     const request = { headers: [{ name: 'user-agent', value: 'req' }], disableUserAgentHeader: false };
     const workspace = { headers: [{ name: 'User-Agent', value: 'ws', disabled: true }] };
-    expect(networkUtils.shouldSuppressUserAgent({ request, workspace })).toBe(false);
+    expect(networkInheritanceUtils.shouldSuppressUserAgent({ request, workspace })).toBe(false);
   });
 
   it('does not suppress when the workspace has no user-agent header', () => {
     const request = { headers: [], disableUserAgentHeader: false };
-    expect(networkUtils.shouldSuppressUserAgent({ request, workspace: { headers: [] } })).toBe(false);
-    expect(networkUtils.shouldSuppressUserAgent({ request })).toBe(false);
+    expect(networkInheritanceUtils.shouldSuppressUserAgent({ request, workspace: { headers: [] } })).toBe(false);
+    expect(networkInheritanceUtils.shouldSuppressUserAgent({ request })).toBe(false);
   });
 });
 
