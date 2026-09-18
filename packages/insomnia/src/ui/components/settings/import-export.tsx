@@ -27,6 +27,19 @@ import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { useUntrackedProjects } from '~/ui/hooks/use-untracked-projects';
 
 import { exportAllData, exportProjectToFile } from './export';
+import type { ExportOutcome } from './export-skipped-entities-toast';
+
+/** The export-all flow reports per workspace, so the closing modal must not claim blanket success. */
+const showExportAllDataCompleteModal = (outcomes: ExportOutcome[]) => {
+  const hasSkippedData = outcomes.some(outcome => outcome.result.errors.length > 0);
+
+  showModal(AlertModal, {
+    title: hasSkippedData ? 'Export Finished With Skipped Data' : 'Export Complete',
+    message: hasSkippedData
+      ? 'Some data could not be exported. Check the notification for the affected entities.'
+      : 'All your data have been successfully exported',
+  });
+};
 
 const UntrackedProject = ({
   project,
@@ -298,11 +311,12 @@ export const ImportExport: FC<Props> = ({ hideSettingsModal, onModalChange }) =>
 
           const [dirPath] = filePaths;
 
+          const outcomes: ExportOutcome[] = [];
+
           try {
-            dirPath &&
-              (await exportAllData({
-                dirPath,
-              }));
+            if (dirPath) {
+              outcomes.push(...(await exportAllData({ dirPath })));
+            }
           } catch (e) {
             showModal(AlertModal, {
               title: 'Export Failed',
@@ -311,13 +325,13 @@ export const ImportExport: FC<Props> = ({ hideSettingsModal, onModalChange }) =>
             console.error(e);
           }
 
-          showModal(AlertModal, {
-            title: 'Export Complete',
-            message: 'All your data have been successfully exported',
-          });
-          window.main.trackAnalyticsEvent({
-            event: AnalyticsEvent.exportAllCollections,
-          });
+          showExportAllDataCompleteModal(outcomes);
+
+          if (outcomes.some(({ result }) => result.yaml !== '')) {
+            window.main.trackAnalyticsEvent({
+              event: AnalyticsEvent.exportAllCollections,
+            });
+          }
         }}
         aria-label="Export all data"
       >
@@ -367,11 +381,12 @@ export const ImportExport: FC<Props> = ({ hideSettingsModal, onModalChange }) =>
 
                 const [dirPath] = filePaths;
 
+                const outcomes: ExportOutcome[] = [];
+
                 try {
-                  dirPath &&
-                    (await exportAllData({
-                      dirPath,
-                    }));
+                  if (dirPath) {
+                    outcomes.push(...(await exportAllData({ dirPath })));
+                  }
                 } catch (e) {
                   showModal(AlertModal, {
                     title: 'Export Failed',
@@ -380,13 +395,13 @@ export const ImportExport: FC<Props> = ({ hideSettingsModal, onModalChange }) =>
                   console.error(e);
                 }
 
-                showModal(AlertModal, {
-                  title: 'Export Complete',
-                  message: 'All your data have been successfully exported',
-                });
-                window.main.trackAnalyticsEvent({
-                  event: AnalyticsEvent.exportAllCollections,
-                });
+                showExportAllDataCompleteModal(outcomes);
+
+                if (outcomes.some(({ result }) => result.yaml !== '')) {
+                  window.main.trackAnalyticsEvent({
+                    event: AnalyticsEvent.exportAllCollections,
+                  });
+                }
               }}
               aria-label="Export all data"
             >
