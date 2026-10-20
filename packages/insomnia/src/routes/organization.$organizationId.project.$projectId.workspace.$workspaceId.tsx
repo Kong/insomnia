@@ -76,7 +76,9 @@ export interface Child {
 
 // `write-blocked` intentionally has no entry — it's reported as a toast, not
 // this page-blocking modal, since the workspace's own file may still be valid.
-const workspaceFileIssueModalText: Partial<Record<FileIssueKind, { modalTitle: string; summary: string }>> = {
+const workspaceFileIssueModalText: Partial<
+  Record<FileIssueKind, { modalTitle: string; summary: string } | null>
+> = {
   'conflict': {
     modalTitle: 'Cannot read file: Merge in progress',
     summary: 'Complete the merge in your CLI tool to unlock this page.',
@@ -86,6 +88,8 @@ const workspaceFileIssueModalText: Partial<Record<FileIssueKind, { modalTitle: s
     summary:
       'Recent changes introduced schema errors in the Insomnia file for this page. Resolve the file using the CLI to unlock this page.',
   },
+  // Export failures must not block the page: the user needs to edit the entity that failed.
+  'export-error': null,
 };
 
 export async function clientLoader({ params, request }: Route.ClientLoaderArgs) {
