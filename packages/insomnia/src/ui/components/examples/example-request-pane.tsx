@@ -119,7 +119,12 @@ export const ExampleRequestPane = () => {
             </div>
           </div>
           <div className="flex-1 overflow-y-auto">
-            <RequestParametersEditor key={exampleId} bulk={settings.useBulkParametersEditor} />
+            <RequestParametersEditor
+              key={exampleId}
+              request={request}
+              onChange={patchExampleRequest}
+              bulk={settings.useBulkParametersEditor}
+            />
             {pathParameters.length > 0 && (
               <div className="w-full overflow-y-auto p-4">
                 <div className="grid w-full shrink-0 grid-cols-2 gap-x-[20.8px] overflow-hidden rounded-xs">
@@ -168,9 +173,8 @@ export const ExampleRequestPane = () => {
             <RequestHeadersEditor
               key={exampleId}
               bulk={settings.useBulkHeaderEditor}
-              headers={request.headers}
-              requestType="Request"
-              disableUserAgentHeader={request.disableUserAgentHeader}
+              request={request}
+              onChange={patchExampleRequest}
             />
           </div>
           <div className="box-border flex h-(--line-height-sm) flex-row border-t border-solid border-(--hl-md) text-(--font-size-sm)">
