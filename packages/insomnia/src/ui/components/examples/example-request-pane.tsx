@@ -5,9 +5,11 @@ import { Fragment } from 'react';
 import { Button, Tab, TabList, TabPanel, Tabs } from 'react-aria-components';
 
 import { extractQueryStringFromUrl } from '~/common/utils/url/querystring';
+import { getAuthObjectOrNull } from '~/network/authentication';
 import { useWorkspaceLoaderData } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
 import { OneLineEditor } from '~/ui/components/.client/codemirror/one-line-editor';
 import { MethodSelector } from '~/ui/components/dropdowns/method-selector';
+import { AuthWrapper } from '~/ui/components/editors/auth/auth-wrapper';
 import { BodyEditor } from '~/ui/components/editors/body/body-editor';
 import { RequestHeadersEditor } from '~/ui/components/editors/request-headers-editor';
 import { countHeaders } from '~/ui/components/editors/request-headers-pairs';
@@ -52,6 +54,8 @@ export const ExampleRequestPane = () => {
   const headersCount = countHeaders(request);
   const urlHasQueryParameters = request.url.includes('?');
   const isBodyEmpty = Boolean(typeof request.body.mimeType !== 'string' && !request.body.text);
+  const authType = getAuthObjectOrNull(request.authentication)?.type;
+  const hasAuth = Boolean(authType) && authType !== 'none';
 
   const handleImportQueryFromUrl = () => {
     let query;
@@ -109,6 +113,7 @@ export const ExampleRequestPane = () => {
         >
           <PaneTab id="params" label="Params" count={parametersCount} />
           <PaneTab id="content-type" label="Body" hasMarker={!isBodyEmpty} />
+          <PaneTab id="auth" label="Auth" hasMarker={hasAuth} />
           <PaneTab id="headers" label="Headers" count={headersCount} />
           <PaneTab id="docs" label="Docs" hasMarker={Boolean(description)} />
         </TabList>
@@ -168,6 +173,9 @@ export const ExampleRequestPane = () => {
         </TabPanel>
         <TabPanel className="flex w-full flex-1 flex-col" id="content-type">
           <BodyEditor key={exampleId} request={request} environmentId={environmentId} />
+        </TabPanel>
+        <TabPanel className="flex w-full flex-1 flex-col overflow-hidden" id="auth">
+          <AuthWrapper authentication={request.authentication} />
         </TabPanel>
         <TabPanel className="relative flex w-full flex-1 flex-col overflow-hidden" id="headers">
           <div className="flex-1 shrink-0 overflow-y-auto">
