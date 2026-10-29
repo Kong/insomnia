@@ -32,6 +32,7 @@ export const baseExampleRequestSchema = baseRequestSchema.pick({
   headers: true,
   body: true,
   disableUserAgentHeader: true,
+  authentication: true,
 });
 export type ExampleRequest = z.infer<typeof baseExampleRequestSchema>;
 
@@ -123,6 +124,7 @@ export function init(): BaseExample & Pick<BaseModel, 'isPrivate'> {
       pathParameters: undefined,
       headers: [],
       body: {},
+      authentication: {},
     },
     response: {
       statusCode: 200,
@@ -218,6 +220,7 @@ export function rewriteReferences(example: Example, idMapping: Map<string, strin
           'parameters',
           'pathParameters',
           'headers',
+          'authentication',
         ],
         idMapping,
       ),
