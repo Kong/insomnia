@@ -68,8 +68,8 @@ vi.mock('~/ui/components/viewers/response-headers-viewer', () => ({ ResponseHead
 vi.mock('~/ui/components/viewers/response-timeline-viewer', () => ({ ResponseTimelineViewer: () => null }));
 vi.mock('~/network/cancellation.renderer', () => ({ cancelRequestById: vi.fn() }));
 vi.mock('~/ui/hooks/use-execution-state', () => ({ useExecutionState: () => ({ steps: [] }) }));
-vi.mock('~/ui/hooks/use-root-loader-data', () => ({
-  useRootLoaderData: () => ({
+vi.mock('~/ui/hooks/data/use-settings', () => ({
+  useSettings: () => ({
     settings: { disableHtmlPreviewJs: false, disableResponsePreviewLinks: false, editorFontSize: 12 },
   }),
 }));

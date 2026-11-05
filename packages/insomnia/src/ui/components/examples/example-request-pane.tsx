@@ -1,4 +1,4 @@
-import type { RequestParameter, Settings } from 'insomnia-data';
+import type { RequestParameter } from 'insomnia-data';
 import { models } from 'insomnia-data';
 import { deconstructQueryStringToParams } from 'insomnia-data/common';
 import { Fragment } from 'react';
@@ -19,15 +19,25 @@ import { MarkdownEditor } from '~/ui/components/markdown-editor';
 import { Pane, PaneHeader } from '~/ui/components/panes/pane';
 import { RenderedQueryString } from '~/ui/components/rendered-query-string';
 import { useExampleEditorContext } from '~/ui/context/example-editor-context';
+import { useSettings } from '~/ui/hooks/data/use-settings';
 import { useCreateRequestFromExample } from '~/ui/hooks/use-example-mutations';
 import { buildResourceUrl } from '~/ui/hooks/use-insomnia-navigation';
 import { useSettingsPatcher } from '~/ui/hooks/use-request';
-import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 const { getCombinedPathParametersFromUrl } = models.request;
 
 // A tab trigger with either a count badge or a "has content" marker.
-const PaneTab = ({ id, label, count, hasMarker }: { id: string; label: string; count?: number; hasMarker?: boolean }) => (
+const PaneTab = ({
+  id,
+  label,
+  count,
+  hasMarker,
+}: {
+  id: string;
+  label: string;
+  count?: number;
+  hasMarker?: boolean;
+}) => (
   <Tab
     className="flex h-full shrink-0 cursor-pointer items-center justify-between gap-2 px-3 py-1 text-(--hl) outline-hidden transition-colors duration-300 select-none hover:bg-(--hl-sm) hover:text-(--color-font) focus:bg-(--hl-sm) aria-selected:bg-(--hl-xs) aria-selected:text-(--color-font) aria-selected:hover:bg-(--hl-sm) aria-selected:focus:bg-(--hl-sm)"
     id={id}
@@ -56,7 +66,7 @@ export const ExampleRequestPane = ({
   isSending: boolean;
 }) => {
   const { exampleId, description, request, patchExample, patchExampleRequest } = useExampleEditorContext()!;
-  const { settings } = useRootLoaderData()! as { settings: Settings };
+  const { settings } = useSettings();
   const environmentId = useWorkspaceLoaderData()!.activeEnvironment?._id ?? '';
   const patchSettings = useSettingsPatcher();
   const createRequestFromExampleMutation = useCreateRequestFromExample();

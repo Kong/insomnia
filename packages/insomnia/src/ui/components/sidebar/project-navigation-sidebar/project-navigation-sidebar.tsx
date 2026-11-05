@@ -46,12 +46,12 @@ import { UnsyncedWorkspaceNode } from '~/ui/components/sidebar/project-navigatio
 import { useProjectNavigationSidebarData } from '~/ui/components/sidebar/project-navigation-sidebar/use-navigation-sidebar-data';
 import { useDBQueryClient } from '~/ui/context/app/insomnia-app-data-context';
 import { useConnectedGitRepoUris } from '~/ui/hooks/data/use-connected-git-repos';
+import { useSettings } from '~/ui/hooks/data/use-settings';
 import { useDiscoverableGitProjects } from '~/ui/hooks/use-discoverable-git-projects';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
 import { useKonnectOAuthConnected } from '~/ui/hooks/use-konnect-oauth-connected';
 import { useRemoteFilesByProjectId } from '~/ui/hooks/use-remote-files';
 import { useSettingsPatcher } from '~/ui/hooks/use-request';
-import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { isPrimaryClickModifier } from '~/ui/utils';
 
 import { Icon } from '../../icon';
@@ -112,7 +112,7 @@ const ProjectNavigationSidebarInner = (
     requestId?: string;
     requestGroupId?: string;
   };
-  const { settings } = useRootLoaderData()!;
+  const { settings } = useSettings();
 
   const [searchParams, _setSearchParams] = useSearchParams();
   const tabNavigate = useTabNavigate();

@@ -12,7 +12,7 @@ import {
   useCreateCloudCredential,
   useDeleteCloudCredential,
   useUpdateCloudCredential,
-} from './use-cloud-credentials';
+} from './use-cloud-credential';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -69,7 +69,7 @@ const authFailure = { error: { errorMessage: 'bad credentials' } };
 
 const buildHashicorpCredentials = () => ({ type: 'onPrem', serverAddress: 'http://vault' });
 
-describe('use-cloud-credentials', () => {
+describe('use-cloud-credential', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
