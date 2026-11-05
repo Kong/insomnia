@@ -28,6 +28,7 @@ export const cloudCredentialKeys = {
   all: ['cloudCredentials'],
 };
 
+<<<<<<< HEAD
 export const untrackedProjectsKeys = {
   all: ['untracked-projects'],
   byTrackedOrganizationIds: (trackedOrganizationIds: string[]) => [
@@ -69,6 +70,8 @@ export const mergeExamplePatch = <T extends Example | ExamplePatch>(base: T, pat
   ...(patch.response ? { response: { ...base.response, ...patch.response } } : {}),
 });
 
+=======
+>>>>>>> 1ab4af636 (migrate cloud credential action to tanstack mutation)
 const COLLECTION_REQUEST_DOC_TYPES: string[] = [
   models.request.type,
   models.grpcRequest.type,
@@ -304,7 +307,10 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
   const organizationIdsToRevalidate = new Set<string>();
   const workspaceIdsToRevalidate = new Set<string>();
   let shouldRevalidateCloudCredentials = false;
+<<<<<<< HEAD
   let shouldRevalidateUntrackedProjects = false;
+=======
+>>>>>>> 1ab4af636 (migrate cloud credential action to tanstack mutation)
 
   // We do not use the patches here because some db operations do not contain patches like git repo file watcher
   for (const [event, doc] of changes) {
@@ -484,7 +490,10 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
   if (shouldRevalidateCloudCredentials) {
     queryClient.invalidateQueries({ queryKey: cloudCredentialKeys.all, refetchType: 'all' });
   }
+<<<<<<< HEAD
   if (shouldRevalidateUntrackedProjects) {
     queryClient.invalidateQueries({ queryKey: untrackedProjectsKeys.all });
   }
+=======
+>>>>>>> 1ab4af636 (migrate cloud credential action to tanstack mutation)
 }
