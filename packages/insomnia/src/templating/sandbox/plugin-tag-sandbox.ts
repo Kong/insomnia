@@ -36,8 +36,8 @@ export interface RunTagInSandboxOptions {
   discover?: boolean;
   /** Bulk-copied state passed to the rebuilt in-sandbox context. */
   envelope: ContextEnvelope;
-  /** Host side of the async bridge — runs the real work for each `__hostBridge` call. */
-  bridge: HostBridge;
+  /** Host side of the async bridge — runs the real work for each `__hostBridge` call. Ignored when `discover` is set. */
+  bridge?: HostBridge;
   /** Sync crypto backing for the in-sandbox `require('crypto')` shim. Omit to disable crypto. */
   hostCrypto?: HostCrypto;
   /** Optional console sink for `console.*` emitted inside the sandbox. */
@@ -78,7 +78,7 @@ export const runTagInSandbox = async (opts: RunTagInSandboxOptions): Promise<str
     // sandbox global, see SANDBOX_INTERNAL_GLOBALS) and wire up a context of its own. Swapping in a
     // rejecting bridge here means any such attempt fails inside the sandbox instead of reaching the
     // real host, no matter how it's invoked.
-    installHostBridge(ctx, discover ? rejectingBridge : bridge);
+    installHostBridge(ctx, discover || !bridge ? rejectingBridge : bridge);
     installHostConsole(ctx, onConsole);
     installHostCrypto(ctx, opts.hostCrypto);
 
