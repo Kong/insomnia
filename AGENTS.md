@@ -128,7 +128,7 @@ Organization
 
 ## Design Records
 
-`docs/design/` holds the design records: why each capability is built the way it is, its constraints and its decisions. The process is in `.claude/skills/design-doc/SKILL.md`.
+`docs/design/` holds the design records: why each capability is built the way it is, its constraints and its decisions. Before deciding on a design record or writing one (when finalizing a plan, before opening a PR, or when changing a file listed in a record's `paths`), read `.claude/skills/design-doc/SKILL.md` and follow it.
 
 - **Read first:** before planning or changing a module, check `docs/design/README.md` and read the related record's TL;DR, Constraints and Decisions. `proposed` is intent, not current state. When an `active` record disagrees with the code, the code wins; fix the record in the same PR.
 - **Decide:** every plan ends with a `## Design Record` section, and every PR description you write contains a line `Design record: none | update <path> | new <path> | major revision <path> — <reason>`. Without plan mode, state the line before opening the PR.
