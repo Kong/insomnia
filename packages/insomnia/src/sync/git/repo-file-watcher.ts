@@ -108,9 +108,27 @@ function isPathOutsideRepo(repoDir: string, absPath: string): boolean {
   return rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
 }
 
+export interface ExternalFileChangePayload {
+  /** Workspace scope of the file (collection, design, environment, mcp, mock-server), or 'lint-ruleset'. */
+  type: string;
+}
+
 export interface WatcherNotifier {
   onDbSynced: () => void;
   onProblemsChanged: (payload: FileProblemsChangedPayload) => void;
+  /**
+   * A file was changed outside Insomnia (editor, git CLI, scripts, ...) and reloaded into the DB.
+   *
+   * "External" is decided by elimination in `importFile` / `handleFileDeletion`:
+   * - Insomnia's own writes are skipped by `readIfChanged`: their content hash matches `lastWrittenHash`.
+   * - In-app git operations (pull, checkout, discard, ...) re-import through `importAllFiles`, which passes
+   *   `forceRead = true`; this is only fired when `forceRead` is false, ie. from the fs watcher or polling.
+   *
+   * Caveats: an in-app git operation can be reported if the fs watcher's debounced import runs before its
+   * `importAllFiles`; changes made while the app was closed are imported on startup with `forceRead` and are
+   * not reported.
+   */
+  onExternalFileChange?: (payload: ExternalFileChangePayload) => void;
 }
 
 class RepoFileWatcher {
@@ -798,6 +816,9 @@ class RepoFileWatcher {
       this.clearProblem(normalised);
       await services.projectLintRuleset.upsert(this.projectId, { rulesetContent: result.content });
       this.notifyRenderer();
+      if (!forceRead) {
+        this.notifier.onExternalFileChange?.({ type: 'lint-ruleset' });
+      }
       return;
     }
 
@@ -808,6 +829,13 @@ class RepoFileWatcher {
 
     await this.deleteOrphans(docs);
     await this.upsertDocs(absPath, normalised, result.mtimeMs, docs);
+
+    if (!forceRead) {
+      const workspace = docs.find(models.workspace.isWorkspace) as Workspace | undefined;
+      if (workspace) {
+        this.notifier.onExternalFileChange?.({ type: workspace.scope });
+      }
+    }
 
     this.notifyRenderer();
   }
@@ -830,7 +858,7 @@ class RepoFileWatcher {
       // still exists. If the whole folder is gone (deleted/unmounted) we must not
       // remove the workspace from the DB — the repo is unavailable, not emptied.
       if (await this.repoDirIsAvailable()) {
-        await this.handleFileDeletion(normalised);
+        await this.handleFileDeletion(normalised, !forceRead);
       }
       return null;
     }
@@ -854,7 +882,7 @@ class RepoFileWatcher {
     try {
       content = await fs.promises.readFile(absPath, 'utf8');
     } catch {
-      await this.handleFileDeletion(normalised);
+      await this.handleFileDeletion(normalised, !forceRead);
       return null;
     }
 
@@ -978,7 +1006,7 @@ class RepoFileWatcher {
    * Finds the workspace whose `gitFilePath` maps to this path and removes
    * it (plus all descendants) from the DB.
    */
-  private async handleFileDeletion(normalised: string): Promise<void> {
+  private async handleFileDeletion(normalised: string, external = false): Promise<void> {
     // Only act if we were previously tracking this file
     if (!this.lastSyncMtime.has(normalised) && !this.lastWrittenHash.has(normalised)) {
       return;
@@ -991,6 +1019,9 @@ class RepoFileWatcher {
       this.lastWrittenHash.delete(normalised);
       this.clearProblem(normalised);
       this.notifyRenderer();
+      if (external) {
+        this.notifier.onExternalFileChange?.({ type: 'lint-ruleset' });
+      }
       return;
     }
 
@@ -1011,6 +1042,9 @@ class RepoFileWatcher {
         console.log('[repo-file-watcher] File deleted, removing workspace:', workspace._id, relPath);
         await this.removeWorkspaceWithDescendants(workspace);
         this.notifyRenderer();
+        if (external) {
+          this.notifier.onExternalFileChange?.({ type: workspace.scope });
+        }
       }
     }
 
