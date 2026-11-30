@@ -660,7 +660,7 @@ const ImportResourcesForm = ({
     organizationId: string;
   };
   const formId = useId();
-  const [overrideCollectionSettings, setOverrideCollectionSettings] = useState(true);
+  const [overrideCollectionSettings, setOverrideCollectionSettings] = useState(false);
   const workspacesFetcher = useProjectListWorkspacesLoaderFetcher();
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState('');
   const [selectedProjectId, setSelectedProjectId] = useState(defaultProjectId);
