@@ -177,12 +177,12 @@ Copy [`_template.md`](_template.md). It explains every section in HTML comments.
 
 |              | Decisions                                                      | Changelog                                                              |
 | ------------ | -------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Answers      | **Why** A and not B                                            | **When and in which PR** the architecture changed                      |
+| Answers      | **Why** A and not B                                            | **When and how** the architecture changed                              |
 | Written when | There were real alternatives and a trade-off                   | A change has [architectural significance](#architectural-significance) |
 | Size         | A subsection: context, options, decision, consequences, status | One row                                                                |
 | Frequency    | Rare, mostly when a capability is created or reworked          | Low, a few rows per module per year                                    |
 
-The changelog is a history of the architecture, not of every pull request; `git log` on the `paths` already has that.
+The changelog is a history of the architecture, not of every pull request; `git log` on the `paths` already has that. A row has no PR column: it is added in the same PR as the change, so `git blame` on the row finds that PR.
 
 - A change with architectural significance updates the living layer and adds a changelog row.
 - **Reference maintenance** (a boundary file or entry symbol was renamed, a typo or wording fix) updates the reference only, without a changelog row.

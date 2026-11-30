@@ -233,8 +233,9 @@ module boundary or responsibility, data flow between modules, a cross-module con
 follow, or an existing Decision. Feature additions, UI entry points and renames of referenced files or symbols do not
 get a row; the full history is in `git log` for the paths above.
 Link the Decision when the change implements one, otherwise "—".
+There is no PR column: the row is added in the same PR as the change, so `git blame` on the row finds that PR.
 -->
 
-| Date       | PR    | Change           | Decision |
-| ---------- | ----- | ---------------- | -------- |
-| YYYY-MM-DD | #{PR} | {Initial design} | D-001    |
+| Date       | Change           | Decision |
+| ---------- | ---------------- | -------- |
+| YYYY-MM-DD | {Initial design} | D-001    |
