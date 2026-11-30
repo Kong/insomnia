@@ -817,7 +817,7 @@ const ImportResourcesForm = ({
           {(isImportingBaseEnvironmentToWorkspace || isImportingCollectionPropertiesToWorkspace) && (
             <div className="mt-3">
               <Checkbox isSelected={overrideCollectionSettings} onChange={setOverrideCollectionSettings}>
-                Overwrite existing settings
+                Override existing settings
                 <HelpTooltip>
                   <div className="flex flex-col gap-2 text-left">
                     <p>Mergeable settings (e.g. base environment, headers): overwrites conflicting values.</p>
@@ -828,7 +828,7 @@ const ImportResourcesForm = ({
                     <p>
                       When unchecked, existing settings are preserved and imported non-mergeable settings are discarded.
                     </p>
-                    <p>We suggest to create a new API Collection for imports to avoid overwriting existing settings.</p>
+                    <p>We suggest to create a new API Collection for imports to avoid overriding existing settings.</p>
                   </div>
                 </HelpTooltip>
               </Checkbox>
