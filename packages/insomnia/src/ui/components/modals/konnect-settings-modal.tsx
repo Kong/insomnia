@@ -6,7 +6,7 @@ import { database } from '~/common/database';
 import { fetchKonnectOrganizationId, validatePat } from '~/konnect/api';
 import { AnalyticsEvent } from '~/ui/analytics';
 import uiEventBus, { KONNECT_PAT_CHANGE, KONNECT_SYNC_TRIGGER } from '~/ui/event-bus';
-import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
+import { useSettings } from '~/ui/hooks/data/use-settings';
 
 import { useSettingsPatcher } from '../../hooks/use-request';
 import { Icon } from '../icon';
@@ -26,7 +26,7 @@ export const KonnectSettingsModal = ({
   // Whether the modal is only for updating the Konnect PAT, without affecting sync settings.
   onlyUpdateKonnectPat?: boolean;
 }) => {
-  const { settings } = useRootLoaderData()!;
+  const { settings } = useSettings();
   const patchSettings = useSettingsPatcher();
 
   const [pat, setPat] = useState('');
@@ -84,7 +84,7 @@ export const KonnectSettingsModal = ({
     await window.main.secretStorage.setSecret('konnectPat', trimmed);
     uiEventBus.emit(KONNECT_PAT_CHANGE, trimmed);
     setConnectedPat(trimmed);
-    patchSettings({ hasKonnectPat: true, konnectOrganizationId: orgId ?? null });
+    await patchSettings({ hasKonnectPat: true, konnectOrganizationId: orgId ?? null });
     if (!onlyUpdateKonnectPat) {
       uiEventBus.emit(KONNECT_SYNC_TRIGGER, orgId ?? null);
     }
@@ -106,7 +106,7 @@ export const KonnectSettingsModal = ({
         await database.flushChanges(bufferId);
       }
       await window.main.secretStorage.deleteSecret('konnectPat');
-      patchSettings({ hasKonnectPat: false, konnectOrganizationId: null });
+      await patchSettings({ hasKonnectPat: false, konnectOrganizationId: null });
       onDisconnect?.();
       onClose();
     } finally {
