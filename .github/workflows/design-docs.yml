@@ -1,0 +1,135 @@
+name: Design Docs
+
+# Checks the design records in docs/design/ (see docs/design/README.md). Separate from Test App because it needs no
+# npm ci and finishes in seconds, and so that a failure here shows up as its own check.
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  Check:
+    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@bf7454d06d71f1098171f2acdf0cd4708d7b5920 # v2.20.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      # No npm ci: the check script has no dependencies.
+      - name: Setup Node
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version-file: .nvmrc
+
+      # From the API rather than `git diff`: the checkout is shallow and has no merge base.
+      - name: List changed files
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require('fs');
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.issue.number,
+              per_page: 100,
+            });
+            // Same format as `git diff --name-status`, which the check script reads
+            const kindByStatus = { added: 'A', copied: 'A', removed: 'D', renamed: 'R100' };
+            const lines = files.map(file => {
+              const kind = kindByStatus[file.status] ?? 'M';
+              return kind === 'R100' ? `R100\t${file.previous_filename}\t${file.filename}` : `${kind}\t${file.filename}`;
+            });
+            fs.writeFileSync('changed-files.txt', `${lines.join('\n')}\n`);
+            console.log(`${files.length} changed files`);
+
+      # Static errors fail the job (after the comment step below). Reminders are only reported, never fail it.
+      - name: Check design records
+        id: check
+        continue-on-error: true
+        env:
+          LINK_BASE: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.event.pull_request.head.sha }}/
+        run: node scripts/design-docs/check.mjs --changed-files changed-files.txt --report design-docs-report.md --link-base "$LINK_BASE"
+
+      - name: Write reminders to the job summary
+        if: always()
+        run: |
+          if [ -s design-docs-report.md ]; then
+            cat design-docs-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # PRs from forks get a read-only token, so their reminders are in the job summary only. Not worked around with
+      # pull_request_target, which would run with write access on untrusted code.
+      - name: Post reminders PR comment
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require('fs');
+
+            const marker = '<!-- design-docs-report -->';
+            const report = fs.existsSync('design-docs-report.md') ? fs.readFileSync('design-docs-report.md', 'utf8').trim() : '';
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            const botComment = comments.find(comment => comment.user?.type === 'Bot' && comment.body?.includes(marker));
+
+            if (!report) {
+              if (botComment) {
+                await github.rest.issues.deleteComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: botComment.id,
+                });
+                console.log('Deleted the design records comment');
+              } else {
+                console.log('No design records reminders, skipping PR comment');
+              }
+            } else if (botComment) {
+              if (botComment.body.trim() !== report) {
+                await github.rest.issues.updateComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: botComment.id,
+                  body: report,
+                });
+                console.log('Updated the design records comment');
+              }
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body: report,
+              });
+              console.log('Created the design records comment');
+            }
+
+      - name: Fail if the static checks did not pass
+        if: steps.check.outcome == 'failure'
+        run: |
+          echo "::error::Design records have errors (see the 'Check design records' step). Run 'npm run docs:design:check' locally."
+          exit 1
