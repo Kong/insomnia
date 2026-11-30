@@ -820,14 +820,15 @@ const ImportResourcesForm = ({
                 Overwrite existing settings
                 <HelpTooltip>
                   <div className="flex flex-col gap-2 text-left">
-                    <p>Mergeable settings (e.g. base environment): overwrites conflicting values.</p>
+                    <p>Mergeable settings (e.g. base environment, headers): overwrites conflicting values.</p>
                     <p>
-                      Non-mergeable settings (e.g. headers, scripts, authentication): replaces existing settings
+                      Non-mergeable settings (e.g. description, scripts, authentication): replaces existing settings
                       entirely.
                     </p>
                     <p>
                       When unchecked, existing settings are preserved and imported non-mergeable settings are discarded.
                     </p>
+                    <p>We suggest to create a new API Collection for imports to avoid overwriting existing settings.</p>
                   </div>
                 </HelpTooltip>
               </Checkbox>

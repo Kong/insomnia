@@ -311,7 +311,7 @@ describe('importRaw()', () => {
       expect(await services.workspace.getById(existingWorkspace._id)).toMatchObject(existingProperties);
     });
 
-    it('replaces headers, scripts and authentication when overrideCollectionProperties is true', async () => {
+    it('merges headers and replaces scripts and authentication when overrideCollectionProperties is true', async () => {
       const existingWorkspace = await services.workspace.create(existingProperties);
       await scanCollectionPropertiesFixture();
 
@@ -321,13 +321,43 @@ describe('importRaw()', () => {
       });
 
       const expected = {
-        headers: [{ name: 'X-Collection', value: 'shared' }],
+        headers: [
+          { name: 'X-Existing', value: 'keep' },
+          { name: 'X-Collection', value: 'shared' },
+        ],
         preRequestScript: 'console.log("before");',
         afterResponseScript: 'console.log("after");',
         authentication: { type: 'basic', username: 'user', password: 'pass' },
       };
       expect(await services.workspace.getById(existingWorkspace._id)).toMatchObject(expected);
       expect(returned).toMatchObject(expected);
+    });
+
+    it('replaces the description when overrideCollectionProperties is true', async () => {
+      const existingWorkspace = await services.workspace.create({ ...existingProperties, description: 'old docs' });
+      const content = [
+        'type: collection.insomnia.rest/5.0',
+        'name: Description Only',
+        'meta:',
+        '  id: wrk_description_only',
+        '  description: new docs',
+        'schema_version: "5.1"',
+        'collection: []',
+        '',
+      ].join('\n');
+      const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+      expect(scanResult[0].errors.length).toBe(0);
+      expect(scanResult[0].workspaces?.some(importUtil.hasCollectionLevelProperties)).toBe(true);
+
+      await importUtil.importResourcesToWorkspace({
+        workspaceId: existingWorkspace._id,
+        overrideCollectionProperties: true,
+      });
+
+      expect(await services.workspace.getById(existingWorkspace._id)).toMatchObject({
+        ...existingProperties,
+        description: 'new docs',
+      });
     });
 
     it('keeps existing properties that the import does not define', async () => {
@@ -354,7 +384,145 @@ describe('importRaw()', () => {
 
       expect(await services.workspace.getById(existingWorkspace._id)).toMatchObject({
         ...existingProperties,
-        headers: [{ name: 'X-Imported', value: 'imported' }],
+        headers: [
+          { name: 'X-Existing', value: 'keep' },
+          { name: 'X-Imported', value: 'imported' },
+        ],
+      });
+    });
+
+    describe('header merging', () => {
+      const importHeaders = async (headers: { id?: string; name: string; value: string; disabled?: boolean }[]) => {
+        const content = JSON.stringify({
+          _type: 'export',
+          __export_format: 4,
+          resources: [
+            { _id: 'wrk_header_merge', _type: 'workspace', parentId: null, name: 'Header Merge', scope: 'collection', headers },
+          ],
+        });
+        const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+        expect(scanResult[0].errors.length).toBe(0);
+      };
+
+      it('replaces an existing header in place when the imported header has the same id', async () => {
+        const existingWorkspace = await services.workspace.create({
+          headers: [
+            { id: 'h1', name: 'X-First', value: 'old' },
+            { id: 'h2', name: 'X-Second', value: 'keep' },
+          ],
+        });
+        await importHeaders([{ id: 'h1', name: 'X-First', value: 'new' }]);
+
+        await importUtil.importResourcesToWorkspace({
+          workspaceId: existingWorkspace._id,
+          overrideCollectionProperties: true,
+        });
+
+        expect((await services.workspace.getById(existingWorkspace._id))?.headers).toMatchObject([
+          { id: 'h1', name: 'X-First', value: 'new' },
+          { id: 'h2', name: 'X-Second', value: 'keep' },
+        ]);
+      });
+
+      it('replaces the whole header, including its name and disabled flag, for a matching id', async () => {
+        const existingWorkspace = await services.workspace.create({
+          headers: [{ id: 'h1', name: 'X-Old-Name', value: 'old' }],
+        });
+        await importHeaders([{ id: 'h1', name: 'X-New-Name', value: 'new', disabled: true }]);
+
+        await importUtil.importResourcesToWorkspace({
+          workspaceId: existingWorkspace._id,
+          overrideCollectionProperties: true,
+        });
+
+        expect((await services.workspace.getById(existingWorkspace._id))?.headers).toMatchObject([
+          { id: 'h1', name: 'X-New-Name', value: 'new', disabled: true },
+        ]);
+      });
+
+      it('appends imported headers whose id does not exist in the workspace', async () => {
+        const existingWorkspace = await services.workspace.create({
+          headers: [{ id: 'h1', name: 'X-Existing', value: 'keep' }],
+        });
+        await importHeaders([{ id: 'h2', name: 'X-Imported', value: 'imported' }]);
+
+        await importUtil.importResourcesToWorkspace({
+          workspaceId: existingWorkspace._id,
+          overrideCollectionProperties: true,
+        });
+
+        expect((await services.workspace.getById(existingWorkspace._id))?.headers).toMatchObject([
+          { id: 'h1', name: 'X-Existing', value: 'keep' },
+          { id: 'h2', name: 'X-Imported', value: 'imported' },
+        ]);
+      });
+
+      it('always appends imported headers without an id, even when the name already exists', async () => {
+        const existingWorkspace = await services.workspace.create({
+          headers: [{ name: 'X-Same', value: 'existing' }],
+        });
+        await importHeaders([{ name: 'X-Same', value: 'imported' }]);
+
+        await importUtil.importResourcesToWorkspace({
+          workspaceId: existingWorkspace._id,
+          overrideCollectionProperties: true,
+        });
+
+        expect((await services.workspace.getById(existingWorkspace._id))?.headers).toMatchObject([
+          { name: 'X-Same', value: 'existing' },
+          { name: 'X-Same', value: 'imported' },
+        ]);
+      });
+
+      it('does not replace an existing header without an id', async () => {
+        const existingWorkspace = await services.workspace.create({
+          headers: [{ name: 'X-Same', value: 'existing' }],
+        });
+        await importHeaders([{ id: 'h1', name: 'X-Same', value: 'imported' }]);
+
+        await importUtil.importResourcesToWorkspace({
+          workspaceId: existingWorkspace._id,
+          overrideCollectionProperties: true,
+        });
+
+        expect((await services.workspace.getById(existingWorkspace._id))?.headers).toMatchObject([
+          { name: 'X-Same', value: 'existing' },
+          { id: 'h1', name: 'X-Same', value: 'imported' },
+        ]);
+      });
+
+      it('merges into a workspace that has no headers yet', async () => {
+        const existingWorkspace = await services.workspace.create({});
+        await importHeaders([
+          { id: 'h1', name: 'X-One', value: '1' },
+          { name: 'X-Two', value: '2' },
+        ]);
+
+        await importUtil.importResourcesToWorkspace({
+          workspaceId: existingWorkspace._id,
+          overrideCollectionProperties: true,
+        });
+
+        expect((await services.workspace.getById(existingWorkspace._id))?.headers).toMatchObject([
+          { id: 'h1', name: 'X-One', value: '1' },
+          { name: 'X-Two', value: '2' },
+        ]);
+      });
+
+      it('leaves existing headers untouched when overrideCollectionProperties is false', async () => {
+        const existingWorkspace = await services.workspace.create({
+          headers: [{ id: 'h1', name: 'X-First', value: 'old' }],
+        });
+        await importHeaders([
+          { id: 'h1', name: 'X-First', value: 'new' },
+          { id: 'h2', name: 'X-Imported', value: 'imported' },
+        ]);
+
+        await importUtil.importResourcesToWorkspace({ workspaceId: existingWorkspace._id });
+
+        expect((await services.workspace.getById(existingWorkspace._id))?.headers).toEqual([
+          { id: 'h1', name: 'X-First', value: 'old' },
+        ]);
       });
     });
   });
