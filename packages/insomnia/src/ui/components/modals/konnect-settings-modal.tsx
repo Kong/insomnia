@@ -26,7 +26,7 @@ export const KonnectSettingsModal = ({
   // Whether the modal is only for updating the Konnect PAT, without affecting sync settings.
   onlyUpdateKonnectPat?: boolean;
 }) => {
-  const settings = useSettings();
+  const { settings } = useSettings();
   const patchSettings = useSettingsPatcher();
 
   const [pat, setPat] = useState('');
@@ -84,7 +84,7 @@ export const KonnectSettingsModal = ({
     await window.main.secretStorage.setSecret('konnectPat', trimmed);
     uiEventBus.emit(KONNECT_PAT_CHANGE, trimmed);
     setConnectedPat(trimmed);
-    patchSettings({ hasKonnectPat: true, konnectOrganizationId: orgId ?? null });
+    await patchSettings({ hasKonnectPat: true, konnectOrganizationId: orgId ?? null });
     if (!onlyUpdateKonnectPat) {
       uiEventBus.emit(KONNECT_SYNC_TRIGGER, orgId ?? null);
     }
@@ -106,7 +106,7 @@ export const KonnectSettingsModal = ({
         await database.flushChanges(bufferId);
       }
       await window.main.secretStorage.deleteSecret('konnectPat');
-      patchSettings({ hasKonnectPat: false, konnectOrganizationId: null });
+      await patchSettings({ hasKonnectPat: false, konnectOrganizationId: null });
       onDisconnect?.();
       onClose();
     } finally {
