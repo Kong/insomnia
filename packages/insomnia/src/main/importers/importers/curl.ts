@@ -465,6 +465,20 @@ const getPairValue = <T extends string | boolean>(parisByName: PairsByName, defa
   return defaultValue;
 };
 
+const ANSI_C_ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t' };
+
+/**
+ * shell-quote has no ANSI-C quoting, which browser "Copy as cURL" uses for a value with a quote
+ * or a line break: $'it\'s'. Rewrite each $'...' as the plain single-quoted string bash passes on.
+ */
+const unquoteAnsiC = (command: string) =>
+  command.replace(/\$'((?:[^'\\]|\\.)*)'/g, (_, body: string) => {
+    const value = body.replace(/\\(x[\dA-Fa-f]{2}|u[\dA-Fa-f]{4}|.)/g, (_escape, code: string) =>
+      code.length > 1 ? String.fromCodePoint(Number.parseInt(code.slice(1), 16)) : (ANSI_C_ESCAPES[code] ?? code),
+    );
+    return `'${value.replace(/'/g, "'\\''")}'`;
+  });
+
 export const convert: Converter = async rawData => {
   requestCount = 1;
 
@@ -473,7 +487,7 @@ export const convert: Converter = async rawData => {
   }
 
   // Parse the whole thing into one big tokenized list
-  const parseEntries = parse(rawData.replace(/\n/g, ' '));
+  const parseEntries = parse(unquoteAnsiC(rawData.replace(/\n/g, ' ')));
 
   // ~~~~~~~~~~~~~~~~~~~~~~ //
   // Aggregate the commands //
@@ -502,14 +516,6 @@ export const convert: Converter = async rawData => {
     if (op === ';') {
       commands.push(currentCommand);
       currentCommand = [];
-      continue;
-    }
-
-    if (op?.startsWith('$')) {
-      // Handle the case where literal like -H $'Header: \'Some Quoted Thing\''
-      const str = op.slice(2, -1).replace(/\\'/g, "'");
-
-      currentCommand.push(str);
       continue;
     }
 
