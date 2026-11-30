@@ -1715,6 +1715,10 @@ const OriginalGitProjectStagingModal: FC<
         paths,
       }),
     );
+    window.main.trackAnalyticsEvent({
+      event: AnalyticsEvent.gitChangeStaged,
+      properties: { mode: diffViewMode, type: 'entire-file' },
+    });
     afterStageOrUnstage(paths, true);
   }
 
@@ -1915,7 +1919,12 @@ const OriginalGitProjectStagingModal: FC<
                           <Button
                             className={`rounded-xs px-2 py-1 text-xs font-medium transition-colors ${diffViewMode === 'visual' ? 'bg-(--hl-sm) text-(--color-font)' : 'text-(--hl)'}`}
                             data-selected={diffViewMode === 'visual'}
-                            onPress={() => setDiffViewMode('visual')}
+                            onPress={() => {
+                              if (diffViewMode !== 'visual') {
+                                window.main.trackAnalyticsEvent({ event: AnalyticsEvent.gitVisualModeOpened });
+                              }
+                              setDiffViewMode('visual');
+                            }}
                           >
                             Visual (Beta)
                           </Button>
@@ -2017,6 +2026,10 @@ const OriginalGitProjectStagingModal: FC<
                 paths: discardData.paths,
               }),
             );
+            window.main.trackAnalyticsEvent({
+              event: AnalyticsEvent.gitChangeDiscarded,
+              properties: { mode: diffViewMode, type: 'entire-file' },
+            });
 
             setDiscardData(null);
           }}

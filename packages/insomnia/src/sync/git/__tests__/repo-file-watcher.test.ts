@@ -232,6 +232,33 @@ describe('RepoFileWatcher ruleset import problems', () => {
     expect(getRulesetImportIssue(REPO_ID)).toBeNull();
   });
 
+  it('reports external file changes, but not imports after in-app git operations', async () => {
+    const onExternalFileChange = vi.fn();
+    registry = new RepoFileWatcherRegistry({ onDbSynced: vi.fn(), onProblemsChanged: vi.fn(), onExternalFileChange });
+    const absPath = path.join(repoDir, RULESET_PATH);
+    await fs.promises.writeFile(absPath, VALID_RULESET, 'utf8');
+
+    // The initial import is a forced import (forceRead), so it isn't reported.
+    await registry.startWatcher(REPO_ID, repoDir, PROJECT_ID);
+
+    // In-app git operation: git rewrites the file, then git-service re-imports it with importAllFiles.
+    await fs.promises.writeFile(absPath, `${VALID_RULESET}# git checkout\n`, 'utf8');
+    await registry.importAllFiles(REPO_ID);
+    // Let the fs watcher's debounced import (300ms) for that write run: importAllFiles already recorded
+    // the file's mtime/hash, so it must be skipped rather than reported as external.
+    await new Promise(resolve => setTimeout(resolve, 500));
+    await registry.flushNow(REPO_ID);
+    expect(onExternalFileChange).not.toHaveBeenCalled();
+
+    // An edit from outside Insomnia is picked up by the file watcher.
+    await fs.promises.writeFile(absPath, `${VALID_RULESET}# edited externally\n`, 'utf8');
+    await vi.waitFor(
+      () => expect(onExternalFileChange).toHaveBeenCalledWith({ type: 'lint-ruleset' }),
+      { timeout: 5000 },
+    );
+    expect(onExternalFileChange).toHaveBeenCalledTimes(1);
+  });
+
   it('returns null when the watcher is not running', () => {
     expect(getRulesetImportIssue('nonexistent_repo')).toBeNull();
   });

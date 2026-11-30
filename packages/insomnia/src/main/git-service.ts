@@ -110,6 +110,7 @@ function createElectronNotifier(): WatcherNotifier {
 const _electronNotifier = createElectronNotifier();
 const conflictFilteringNotifier: WatcherNotifier = {
   onDbSynced: () => _electronNotifier.onDbSynced(),
+  onExternalFileChange: payload => trackAnalyticsEvent(AnalyticsEvent.externalFileChangeDetected, { ...payload }),
   onProblemsChanged: payload => {
     _electronNotifier.onProblemsChanged({
       ...payload,

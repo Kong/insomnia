@@ -3,6 +3,7 @@ import { Button } from 'react-aria-components';
 
 import { useGitProjectDiscardPartialContentActionFetcher } from '~/routes/git.discard-entity';
 import { useGitProjectStagePartialContentActionFetcher } from '~/routes/git.stage-entity';
+import { AnalyticsEvent } from '~/ui/analytics';
 
 import { showToast } from '../../toast-notification';
 import { WarningBanner } from '../../warning-banner';
@@ -50,7 +51,10 @@ type FormatIssue = Awaited<ReturnType<typeof window.main.git.fileFormatIssueLoad
 
 // Shown instead of cards when there are none to show; the Text view still has the full diff.
 const TextViewHint: FC<{ message: string; onShowTextView: () => void }> = ({ message, onShowTextView }) => (
-  <div data-testid="visual-diff-notice" className="flex h-full flex-1 items-center justify-center p-4 text-center text-(--hl)">
+  <div
+    data-testid="visual-diff-notice"
+    className="flex h-full flex-1 items-center justify-center p-4 text-center text-(--hl)"
+  >
     <span>
       {message}{' '}
       <Button onPress={onShowTextView} className="cursor-pointer text-(--color-font) underline hover:brightness-125">
@@ -145,7 +149,7 @@ export const EntityDiffList: FC<Props> = ({
 
   const handleStage = useCallback(
     (entityId: string) =>
-      runAction(entityId, 'stage', () => {
+      runAction(entityId, 'stage', async () => {
         // Unstaged view: graft the entity's workdir state onto the current index.
         // Staged view: graft the entity's HEAD state back onto the index (ie. unstage it).
         const content = staged
@@ -155,12 +159,19 @@ export const EntityDiffList: FC<Props> = ({
         // workspace identity is left, which has no card to stage on its own, take the file out of the index (`null`)
         // rather than leave an empty file there.
         const target = staged ? before : after;
-        return stagePartialContentFetcher.submit({
+        await stagePartialContentFetcher.submit({
           filepath,
           content: !target && hasOnlyWorkspaceIdentity(content) ? null : content,
           projectId,
           workspaceId,
         });
+        // In the staged view this button unstages, which isn't tracked.
+        if (!staged) {
+          window.main.trackAnalyticsEvent({
+            event: AnalyticsEvent.gitChangeStaged,
+            properties: { mode: 'visual', type: 'individual' },
+          });
+        }
       }),
     [runAction, staged, before, after, filepath, projectId, workspaceId, stagePartialContentFetcher],
   );
@@ -169,14 +180,18 @@ export const EntityDiffList: FC<Props> = ({
   // workdir file (`after`), throwing away just this entity's unstaged edits.
   const handleDiscard = useCallback(
     (entityId: string) =>
-      runAction(entityId, 'discard', () =>
-        discardPartialContentFetcher.submit({
+      runAction(entityId, 'discard', async () => {
+        await discardPartialContentFetcher.submit({
           filepath,
           content: applyEntityChange(after, before, entityId),
           projectId,
           workspaceId,
-        }),
-      ),
+        });
+        window.main.trackAnalyticsEvent({
+          event: AnalyticsEvent.gitChangeDiscarded,
+          properties: { mode: 'visual', type: 'individual' },
+        });
+      }),
     [runAction, before, after, filepath, projectId, workspaceId, discardPartialContentFetcher],
   );
 
