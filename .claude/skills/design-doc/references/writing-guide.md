@@ -78,6 +78,15 @@ One row per change with architectural significance: date, change, and the Decisi
 - A component has its own responsibility and is called by other parts: "serialization hooks", "key provider", "failure report". A function or a class is not a component.
 - Each component is described in one record only. Other records draw it as an external node, describe only their interaction with it, and list the owning record in `related`.
 - More than 5 to 7 components, or a component with Decisions of its own, is a signal to consider a split, not a rule. Decide on the merits: split when the component is cohesive on its own and readers would look it up separately; keep it in place when splitting would scatter one topic. State the reason when you propose a split.
+- Name consumers and callers by process or module role, not by where they appear in the UI. This applies everywhere a name is needed: component descriptions, the Consumers column of Contracts, and diagram nodes. A UI change that keeps the behavior must not make the record wrong.
+
+| Text                                                                             | Verdict                                              |
+| -------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Consumers: "renderer UI, inso, users' CI configuration"                          | Keep                                                 |
+| Consumers: "Preferences copy / export, inso"                                     | Cut: names a UI location; write "renderer UI"        |
+| Diagram node `ui["Renderer UI"]`                                                 | Keep                                                 |
+| Diagram node `ui["Issue modal and<br/>Preferences key panel"]`                   | Cut: lists screens; one "Renderer UI" node is enough |
+| "The renderer reaches the controller through the `fieldEncryption` IPC handler." | Keep: names the contract, not the screen             |
 
 ## Mermaid
 
