@@ -14,54 +14,86 @@ Start here before planning or changing a module: find the domain on the map, ope
 
 ## Subsystem map
 
-Each node is a domain, and each domain is a subdirectory of `docs/design/`. Arrows show dependencies or calls. Process boundaries are drawn as groups, not as nodes.
-
-> [!NOTE]
-> Draft. The domains, the process each one runs in and the arrows are verified against the code when the first records are added. A domain can span several processes (for example, network runs in both the renderer and the main process).
+Each node is a domain. Groups are layers, not processes: entry points, features, execution engines and the foundation they share. Arrows show the main dependencies or calls, not every import; `ui --> Features` means the UI depends on every feature domain. Most domains span several processes, so the table lists where each one runs, and the process model itself belongs to `platform`.
 
 ```mermaid
-flowchart LR
-  subgraph Renderer
+flowchart TB
+  subgraph Entry["Entry points"]
     ui[ui]
+    cli[cli / inso]
   end
-  subgraph Main
+  subgraph Features
     network[network]
-    sync[sync]
+    testing[testing]
+    spec[spec]
     mock[mock]
+    sync[sync]
+    konnect[konnect]
+    ai[ai]
   end
-  subgraph Workers["Web Worker / hidden window"]
+  subgraph Engines["Execution engines"]
     templating[templating]
     scripting[scripting]
+    plugins[plugins]
   end
-  subgraph Shared
+  subgraph Foundation
     data[(data)]
+    import-export[import-export]
+    account[account]
   end
-  cli[cli / inso]
 
-  ui --> network
-  ui --> sync
+  ui --> Features
+  cli --> network
+  cli --> testing
+  cli --> spec
+  cli --> import-export
+  testing --> network
   network --> templating
   network --> scripting
-  sync --> data
-  mock --> data
+  network --> plugins
+  templating --> plugins
+  spec --> import-export
+  sync --> import-export
+  sync --> account
+  sync --> ai
+  mock --> ai
+  mock --> account
+  konnect --> data
+  import-export --> data
   network --> data
-  cli --> network
-  cli --> data
+  templating --> data
 ```
 
-| Domain       | Covers                                                                                                                                     |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `data`       | Models, NeDB persistence, migrations, local encryption                                                                                     |
-| `sync`       | Git Sync, Cloud Sync                                                                                                                       |
-| `network`    | Request execution for every protocol                                                                                                       |
-| `templating` | Nunjucks rendering and template tags                                                                                                       |
-| `scripting`  | Pre-request and after-response scripts and their sandbox                                                                                   |
-| `mock`       | API mock servers and routes                                                                                                                |
-| `ui`         | Renderer-wide UI architecture (routing, loaders and actions, shared state)                                                                 |
-| `cli`        | The inso CLI                                                                                                                               |
-| `platform`   | What belongs to no single domain: the Electron process model, IPC conventions, startup. Not a map node, it describes the groups themselves |
+Paths are relative to `packages/insomnia/src/` unless they name a package.
 
-A new domain needs both a subdirectory and a node on the map.
+| Domain          | Covers                                                                                                                                                                                         | Runs in                                                                | Code                                                                             |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `ui`            | Renderer-wide UI architecture: routing, loaders and actions, tabs, shared state                                                                                                                | Renderer                                                               | `routes/`, `ui/`                                                                 |
+| `cli`           | The inso CLI: commands, data sources (NeDB, Git repository, export file), reporters                                                                                                            | Node                                                                   | `insomnia-inso`                                                                  |
+| `network`       | The request pipeline (load data, pre-request script, render, plugin hooks, send, after-response script, store) and every protocol: HTTP, gRPC, WebSocket, Socket.IO, MCP client; auth, cookies | Pipeline in the renderer (Node in inso), transports in main            | `network/`, `main/network/`, `main/mcp/`                                         |
+| `testing`       | Collection runner, iteration data, unit test suites                                                                                                                                            | Renderer, Node                                                         | `common/iteration-data.ts`, `insomnia-testing`                                   |
+| `spec`          | API design documents, Spectral linting, generating a collection from a spec                                                                                                                    | Renderer, utility process, Node                                        | `main/lint-process.mjs`, `main/bundle-spectral-ruleset.ts`                       |
+| `mock`          | Mock servers and routes. Routes are stored locally and pushed over HTTP to a remote mockbin (Insomnia Cloud or a self-hosted URL); there is no local mock server                               | Renderer, remote mockbin                                               | `insomnia-api/src/mock.ts`                                                       |
+| `sync`          | Git Sync and Cloud Sync                                                                                                                                                                        | Main                                                                   | `sync/`, `main/git-service.ts`, `main/cloud-sync/`, `insomnia-vcs`               |
+| `konnect`       | Konnect integration: control planes synced into collections, the debugger, decK                                                                                                                | Renderer                                                               | `konnect/`                                                                       |
+| `ai`            | LLM configuration and the `insomnia-llm` plugin; generated mock routes, commit messages and MCP sampling responses                                                                             | Main, utility processes                                                | `main/llm-config-service.ts`, `main/*-process.mjs`                               |
+| `templating`    | Liquid rendering, the render context, built-in tags, masking confidential values                                                                                                               | Renderer Web Worker, reading data through a protocol served by main    | `templating/`, `common/templating/`, `ui/worker/`                                |
+| `scripting`     | Pre-request and after-response scripts, their sandbox and security policy, the `insomnia` / `pm` script API                                                                                    | Hidden window (an experimental QuickJS worker behind a setting), Node  | `scripting/`, `insomnia-scripting-environment`                                   |
+| `plugins`       | Plugin loading, the plugin window, request and response hooks, actions, the QuickJS sandbox and permissions for template tags, themes                                                          | Plugin window, renderer Web Worker                                     | `plugins/`, `main/plugin-window.ts`, `templating/sandbox/`                       |
+| `data`          | Models, NeDB persistence, migrations, field-level encryption, Vault encryption                                                                                                                 | Main, other processes through IPC proxies; inso opens its own database | `insomnia-data`, `main/database.main.ts`                                         |
+| `import-export` | Importers (Postman, OpenAPI, HAR, curl, WSDL, Insomnia v1 to v4), the Insomnia v5 YAML format and its schema migrations                                                                        | Main, renderer, Node                                                   | `main/importers/`, `common/insomnia-v5.ts`, `common/insomnia-schema-migrations/` |
+| `account`       | Login and session, organizations and permissions, the Insomnia Cloud API client                                                                                                                | Renderer, main                                                         | `common/account/`, `main/authorize-user-*.ts`, `insomnia-api`                    |
+| `platform`      | Not a map node. The process model (main, renderer, templating worker, hidden window, plugin window, utility processes), IPC conventions, `runtimes/`, startup, window security, updates        | All                                                                    | `entry.*.ts`, `main/ipc/`, `runtimes/`                                           |
+
+Where a component belongs when several domains touch it:
+
+- **Vault encryption** belongs to `data`: it protects stored data. `account` only supplies the key.
+- **The v5 YAML format** belongs to `import-export`. It is also the Git Sync file format and an inso input, so `sync` and `cli` depend on it and do not describe it.
+- **The MCP client** belongs to `network`: it is one more request protocol.
+- **`runtimes/`** belongs to `platform`. Its renderer and Node adapters are why the network and templating code runs both in the app and in inso.
+- **`scripting` calls back into `network`** (`insomnia.sendRequest`). The arrow is left out to keep the map readable.
+
+A node can exist before its subdirectory: `docs/design/{domain}/` is created with the first record of that domain. A new domain needs a node on the map, and CI checks that every subdirectory has one.
 
 ## Index
 
