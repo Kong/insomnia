@@ -307,9 +307,9 @@ flowchart TB
 The Design Docs workflow runs on every pull request. Run the same checks locally:
 
 ```bash
-npm run docs:design:check                    # static checks
-npm run docs:design:check -- --base develop  # static checks and reminders for your branch
-npm run docs:design:index                    # regenerate the index above
+npm run docs:design:check                           # static checks
+npm run docs:design:check -- --base origin/develop  # static checks and reminders for your branch
+npm run docs:design:index                           # regenerate the index above
 ```
 
 **Static checks** fail the PR:

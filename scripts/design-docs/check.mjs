@@ -345,7 +345,19 @@ const parseChanges = text =>
 
 const gitChangesSince = base => {
   const git = (...gitArgs) => execFileSync('git', gitArgs, { cwd: repoRoot, encoding: 'utf8' });
-  const mergeBase = git('merge-base', base, 'HEAD').trim();
+  let mergeBase;
+  try {
+    mergeBase = execFileSync('git', ['merge-base', base, 'HEAD'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    console.error(
+      `Design records: no merge base between '${base}' and HEAD. Run 'git fetch origin' and pass an existing branch, for example --base origin/develop.`,
+    );
+    process.exit(1);
+  }
   // Against the merge base, including uncommitted changes, so the check sees what the PR will contain
   const tracked = git('diff', '--name-status', '-M', mergeBase);
   const untracked = git('ls-files', '--others', '--exclude-standard')
