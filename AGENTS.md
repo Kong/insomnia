@@ -80,7 +80,7 @@ npm -v
 `insomnia-test/` ← Shared Playwright page objects/components for E2E tests
 `insomnia-component-docs/` ← Component docs (not an npm workspace)
 
-Project skills live in `.claude/skills/` (`write-insomnia-test`, `fix-scripting-feature`, `fix-test-cli-ci`, `manage-ai-plugins`, `component-docs`). Use them for matching tasks. See also `DEVELOPMENT.md`.
+Project skills live in `.claude/skills/` (`write-insomnia-test`, `fix-scripting-feature`, `fix-test-cli-ci`, `manage-ai-plugins`, `component-docs`, `design-doc`). Use them for matching tasks. See also `DEVELOPMENT.md`.
 
 ## Data Model Hierarchy
 
