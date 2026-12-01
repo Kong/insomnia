@@ -631,7 +631,8 @@ const ProjectNavigationSidebarInner = (
         const requestGroupMeta = requestGroupMetas.find(meta => meta.parentId === requestGroupId);
         return {
           requestGroupId,
-          collapsed: collapsed ?? (requestGroupMeta ? !requestGroupMeta.collapsed : true),
+          // A folder without a meta renders collapsed (see flattenCollectionChildren), so toggling it expands it
+          collapsed: collapsed ?? (requestGroupMeta ? !requestGroupMeta.collapsed : false),
         };
       });
 

@@ -1,5 +1,6 @@
 import { type APIRequestContext, expect, type Page } from '@playwright/test';
 
+import { NavigationSidebar } from '../../playwright/pages/components/navigation-sidebar';
 import { test } from '../../playwright/test';
 
 test.describe('Konnect plugin info', () => {
@@ -151,6 +152,8 @@ test.describe('Konnect plugin info', () => {
       .getByLabel('Expand flights-collection')
       .click({ timeout: 1000 })
       .catch(() => {});
+    // Synced route folders start collapsed
+    await new NavigationSidebar(page).expandAllFolders();
 
     const requestRow = page.getByTestId('request-node-/flights').first();
     await expect.soft(requestRow).toBeVisible();
@@ -207,6 +210,8 @@ test.describe('Konnect plugin info', () => {
       .getByLabel('Expand flights-collection')
       .click({ timeout: 1000 })
       .catch(() => {});
+    // Synced route folders start collapsed
+    await new NavigationSidebar(page).expandAllFolders();
 
     const requestRow = page.getByTestId('request-node-/flights').first();
     await expect.soft(requestRow).toBeVisible();
@@ -260,6 +265,8 @@ test.describe('Konnect plugin info', () => {
       .getByLabel('Expand hello-grpc')
       .click({ timeout: 1000 })
       .catch(() => {});
+    // Synced route folders start collapsed
+    await new NavigationSidebar(page).expandAllFolders();
 
     const requestRow = page.getByTestId('request-node-/hello.HelloService/SayHello').first();
     await expect.soft(requestRow).toBeVisible();
@@ -294,6 +301,8 @@ test.describe('Konnect plugin info', () => {
       .getByLabel('Expand echo-ws')
       .click({ timeout: 1000 })
       .catch(() => {});
+    // Synced route folders start collapsed
+    await new NavigationSidebar(page).expandAllFolders();
 
     const requestRow = page.getByTestId('request-node-/ws').first();
     await expect.soft(requestRow).toBeVisible();
