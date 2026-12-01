@@ -822,8 +822,7 @@ const ImportResourcesForm = ({
                   <div className="flex flex-col gap-2 text-left">
                     <p>
                       Whether to overwrite the existing Collection’s settings with the imported values. Values will be
-                      merged where possible (headers, envs, etc.), and replaced otherwise (scripts, auth, description,
-                      etc.)
+                      merged where possible (env vars), and replaced otherwise (scripts, auth, description, etc.)
                     </p>
                     <p>We suggest to create a new API Collection for imports to avoid overriding existing settings.</p>
                   </div>
