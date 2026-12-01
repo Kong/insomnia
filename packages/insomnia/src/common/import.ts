@@ -137,7 +137,7 @@ export interface ScanResult {
   errors: string[];
 }
 
-// Whether a workspace parsed from an import file carries collection-level headers, scripts or authentication.
+// Whether a workspace parsed from an import file carries a collection-level description, headers, scripts or authentication.
 export function hasCollectionLevelProperties(workspace: Workspace) {
   return (
     ['collection', 'design'].includes(workspace.scope) &&
@@ -145,7 +145,8 @@ export function hasCollectionLevelProperties(workspace: Workspace) {
       workspace.headers?.length ||
       workspace.preRequestScript ||
       workspace.afterResponseScript ||
-      Object.keys(workspace.authentication ?? {}).length
+      Object.keys(workspace.authentication ?? {}).length ||
+      !!workspace.description
     )
   );
 }
@@ -358,22 +359,7 @@ export async function importResourcesToProject({
     const { resources, importer } = resourceCacheItem;
     const bufferId = await db.bufferChanges();
 
-    // if the resource is postman collection
-    const postmanTopLevelFolder = resources.find(
-      resource => isRequestGroup(resource) && resource.parentId === '__WORKSPACE_ID__',
-    ) as Workspace | undefined;
-    if (importer.id === 'postman' && postmanTopLevelFolder) {
-      const newWorkspace = await importResourcesToNewWorkspace({
-        projectId,
-        resourceCacheItem,
-        workspaceToImport: postmanTopLevelFolder,
-        syncNewWorkspaceIfNeeded,
-      });
-      importedWorkspaces.push(newWorkspace);
-      continue;
-    }
-
-    // if the resource is postman environment,
+    // if the resource is postman environment
     if (importer.id === postmanEnvImporterId && resources.find(models.environment.isEnvironment)) {
       const newWorkspaces = await Promise.all(
         resources.filter(models.environment.isEnvironment).map(resource =>
@@ -472,7 +458,7 @@ export const importResourcesToWorkspace = async ({
 }: {
   workspaceId: string;
   overrideBaseEnvironmentData?: boolean;
-  // Replace the existing workspace's collection-level headers, scripts and authentication with the imported ones. Defaults to discarding them.
+  // Apply the imported collection-level description, scripts and authentication (replacing existing ones). Defaults to discarding them.
   overrideCollectionProperties?: boolean;
 }) => {
   invariant(resourceCacheList.length > 0, 'No resources to import');
@@ -490,14 +476,22 @@ export const importResourcesToWorkspace = async ({
     const toImport = resources.find(models.workspace.isWorkspace);
     toImport && ResourceIdMap.set(toImport._id, existingWorkspace._id);
 
-    if (overrideCollectionProperties && toImport && hasCollectionLevelProperties(toImport)) {
-      // Only replace the properties the import actually defines, so an import without e.g. authentication keeps the existing one.
-      existingWorkspace = await services.workspace.update(existingWorkspace, {
-        ...(toImport.headers?.length ? { headers: toImport.headers } : {}),
-        ...(toImport.preRequestScript ? { preRequestScript: toImport.preRequestScript } : {}),
-        ...(toImport.afterResponseScript ? { afterResponseScript: toImport.afterResponseScript } : {}),
-        ...(Object.keys(toImport.authentication ?? {}).length ? { authentication: toImport.authentication } : {}),
-      });
+    if (toImport && hasCollectionLevelProperties(toImport)) {
+      if (toImport.headers && toImport.headers.length > 0) {
+        // Append imported headers to the existing workspace headers
+        existingWorkspace = await services.workspace.update(existingWorkspace, {
+          ...(toImport.headers?.length ? { headers: [...(existingWorkspace.headers ?? []), ...toImport.headers] } : {}),
+        });
+      }
+      // Handle other collection-level properties if overrideCollectionProperties is true.
+      if (overrideCollectionProperties) {
+        existingWorkspace = await services.workspace.update(existingWorkspace, {
+          ...(toImport.description ? { description: toImport.description } : {}),
+          ...(toImport.preRequestScript ? { preRequestScript: toImport.preRequestScript } : {}),
+          ...(toImport.afterResponseScript ? { afterResponseScript: toImport.afterResponseScript } : {}),
+          ...(Object.keys(toImport.authentication ?? {}).length ? { authentication: toImport.authentication } : {}),
+        });
+      }
     }
 
     const optionalResources = resources.filter(
