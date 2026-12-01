@@ -1,18 +1,11 @@
-import {
-  getAccessToken,
-  getTokenStatus,
-  type KonnectOAuthAccessToken,
-  type KonnectOAuthLoginResult,
-  login,
-  logout,
-} from '../konnect/oauth';
+import { getAccessToken, getTokenStatus, login, logout } from '../konnect/oauth';
 import { ipcMainHandle } from './electron';
 
 export interface konnectOAuthBridgeAPI {
-  login: (organizationId: string) => Promise<KonnectOAuthLoginResult>;
-  getAccessToken: (organizationId: string) => Promise<KonnectOAuthAccessToken | null>;
-  getTokenStatus: (organizationId: string) => Promise<{ connected: boolean; expiresAt: number | null }>;
-  logout: (organizationId: string) => Promise<void>;
+  login: (organizationId: string) => ReturnType<typeof login>;
+  getAccessToken: (organizationId: string) => ReturnType<typeof getAccessToken>;
+  getTokenStatus: (organizationId: string) => ReturnType<typeof getTokenStatus>;
+  logout: (organizationId: string) => ReturnType<typeof logout>;
 }
 
 export function registerKonnectOAuthHandlers() {
