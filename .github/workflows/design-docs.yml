@@ -79,7 +79,7 @@ jobs:
       # PRs from forks get a read-only token, so their reminders are in the job summary only. Not worked around with
       # pull_request_target, which would run with write access on untrusted code.
       - name: Post reminders PR comment
-        if: always() && github.event.pull_request.head.repo.full_name == github.repository
+        if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -87,7 +87,13 @@ jobs:
             const fs = require('fs');
 
             const marker = '<!-- design-docs-report -->';
-            const report = fs.existsSync('design-docs-report.md') ? fs.readFileSync('design-docs-report.md', 'utf8').trim() : '';
+            // No report file means the check did not run to the end, so the existing comment is left as it is.
+            // Only an empty report written by the check removes it.
+            if (!fs.existsSync('design-docs-report.md')) {
+              console.log('No design records report, leaving the PR comment unchanged');
+              return;
+            }
+            const report = fs.readFileSync('design-docs-report.md', 'utf8').trim();
 
             const comments = await github.paginate(github.rest.issues.listComments, {
               owner: context.repo.owner,
