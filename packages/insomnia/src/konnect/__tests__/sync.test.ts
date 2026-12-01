@@ -1775,6 +1775,20 @@ describe('Feature: Control Plane Naming', () => {
     expect(result.controlPlanes.deleted).toBe(1);
     expect(konnectProjects(await insoservices.project.list({ konnectControlPlaneId: { $ne: null } }))).toHaveLength(0);
   });
+
+  it('Scenario: projectFilter syncs only matching CPs and removes existing projects of filtered-out CPs', async () => {
+    const cps = [makeCp({ id: 'cp-prod', name: 'Production' }), makeCp({ id: 'cp-stg', name: 'Staging' })];
+    vi.stubGlobal('fetch', mockFetch(cps, [], []));
+    await syncKonnect({ pat: 'kpat_test', organizationId: ORG_ID });
+    expect(konnectProjects(await insoservices.project.list({ konnectControlPlaneId: { $ne: null } }))).toHaveLength(2);
+
+    const result = await syncKonnect({ pat: 'kpat_test', organizationId: ORG_ID, projectFilter: 'stag' });
+
+    const projects = konnectProjects(await insoservices.project.list({ konnectControlPlaneId: { $ne: null } }));
+    expect(projects.map(p => p.konnectControlPlaneId)).toEqual(['cp-stg']);
+    expect(result.controlPlanes.total).toBe(1);
+    expect(result.controlPlanes.deleted).toBe(1);
+  });
 });
 
 // ─── Feature: Wildcard and Edge-Case Hosts ────────────────────────────────────

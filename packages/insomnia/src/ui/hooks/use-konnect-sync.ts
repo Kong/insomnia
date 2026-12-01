@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useRevalidator } from 'react-router';
 
+import { getProjectFilter } from '../../konnect/project-filter';
 import type { SyncResult } from '../../konnect/sync';
 import { syncKonnect, zeroCounts } from '../../konnect/sync';
 import { AnalyticsEvent } from '../analytics';
@@ -63,6 +64,7 @@ export function useKonnectSync(): UseKonnectSyncResult {
       pat,
       organizationId,
       signal: controller.signal,
+      projectFilter: getProjectFilter(),
       onProgress: message => {
         setState(s => ({ ...s, progress: message }));
         if (revalidateTimerRef.current) {
