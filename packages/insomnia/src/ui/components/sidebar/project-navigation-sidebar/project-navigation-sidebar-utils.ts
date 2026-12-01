@@ -11,6 +11,7 @@ import type {
   WebSocketRequestMeta,
 } from 'insomnia-data';
 import type { BaseModel } from 'insomnia-data';
+import { models } from 'insomnia-data';
 
 import type { FlatItem } from '~/ui/components/sidebar/project-navigation-sidebar/types';
 
@@ -90,4 +91,23 @@ export const getSidebarItemParentId = (item: FlatItem): string | undefined => {
       return undefined;
     }
   }
+};
+
+// Ids of the rows that have at least one expanded immediate child that can be collapsed:
+// projects with an expanded collection, collections with an expanded top-level folder and folders with an expanded sub-folder.
+export const getIdsWithExpandedChildren = (flatItems: FlatItem[]): Set<string> => {
+  const ids = new Set<string>();
+  for (const item of flatItems) {
+    // Hidden rows sit under a collapsed parent, so they don't count as expanded children
+    if (item.hidden) {
+      continue;
+    }
+    const isExpandedCollection = item.kind === 'workspace' && !item.collapsed;
+    const isExpandedFolder =
+      item.kind === 'collectionChild' && models.requestGroup.isRequestGroup(item.doc) && !item.collapsed;
+    if (isExpandedCollection || isExpandedFolder) {
+      ids.add(item.doc.parentId);
+    }
+  }
+  return ids;
 };

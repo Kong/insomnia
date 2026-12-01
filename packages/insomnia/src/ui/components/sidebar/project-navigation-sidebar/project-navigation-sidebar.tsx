@@ -21,6 +21,7 @@ import { Button as BasicButton } from '~/basic-components/button';
 import { workspaceChildrenKeys } from '~/common/app-data';
 import { filterCollection, flattenCollectionChildren } from '~/common/collection';
 import type { SortOrder } from '~/common/constants';
+import { database } from '~/common/database';
 import { scopeToBgColorMap, scopeToIconMap, scopeToTextColorMap } from '~/common/get-workspace-label';
 import { getUnsyncedRemoteWorkspaces } from '~/common/project';
 import { sortMethodMap } from '~/common/sorting';
@@ -54,6 +55,7 @@ import {
   useKonnectSyncBar,
 } from './konnect-sync-bar';
 import {
+  getIdsWithExpandedChildren,
   getSidebarGridListItemId,
   getSidebarItemParentId,
   getSidebarPinnedHeaderId,
@@ -658,6 +660,59 @@ const ProjectNavigationSidebarInner = (
     [activeFilter, queryClient],
   );
 
+  // Ids of expanded items that have at least one expanded immediate child, i.e. the items "Collapse All" has something to do for.
+  // Filtering force-expands every item and toggling is disabled meanwhile, so nothing can be collapsed then.
+  const idsWithExpandedChildren = useMemo(
+    () => (activeFilter ? new Set<string>() : getIdsWithExpandedChildren(flatItems)),
+    [activeFilter, flatItems],
+  );
+
+  // Collapse the immediate children of a project (collections), collection (top-level folders) or folder (sub-folders).
+  const collapseAllChildren = useCallback(
+    async (item: FlatItem) => {
+      if (activeFilter || !idsWithExpandedChildren.has(item.doc._id)) {
+        return;
+      }
+      if (item.kind === 'project') {
+        const workspaceIds = new Set(organizationWorkspaces.filter(w => w.parentId === item.doc._id).map(w => w._id));
+        setExpandedProjectAndWorkspaceIds((expandedProjectAndWorkspaceIds || []).filter(id => !workspaceIds.has(id)));
+        return;
+      }
+      if (item.kind !== 'workspace' && item.kind !== 'collectionChild') {
+        return;
+      }
+      const workspace = item.kind === 'workspace' ? item.doc : item.workspace;
+      const expandedChildFolderIds = flatItems
+        .filter(
+          i =>
+            i.kind === 'collectionChild' &&
+            i.doc.parentId === item.doc._id &&
+            models.requestGroup.isRequestGroup(i.doc) &&
+            !i.collapsed,
+        )
+        .map(i => i.doc._id);
+      const bufferId = await database.bufferChangesIndefinitely();
+      try {
+        await toggleRequestGroups(expandedChildFolderIds, workspace, true);
+      } finally {
+        await database.flushChanges(bufferId);
+      }
+    },
+    [
+      activeFilter,
+      expandedProjectAndWorkspaceIds,
+      flatItems,
+      idsWithExpandedChildren,
+      organizationWorkspaces,
+      setExpandedProjectAndWorkspaceIds,
+      toggleRequestGroups,
+    ],
+  );
+
+  // "Collapse All" menu handler for an item, only provided when it has something to collapse
+  const getCollapseAllHandler = (item: FlatItem) =>
+    idsWithExpandedChildren.has(item.doc._id) ? () => collapseAllChildren(item) : undefined;
+
   const parentRef = useRef<HTMLDivElement>(null);
   const shortcutCreateTriggerRef = useRef<HTMLElement | null>(null);
   const [isShortcutCreateOpen, setIsShortcutCreateOpen] = useState(false);
@@ -842,6 +897,24 @@ const ProjectNavigationSidebarInner = (
         });
       });
     },
+    sidebar_collapseAll: event => {
+      const { focusedItem, selectedFlatItem } = getFocusedItem();
+      const targetItem = focusedItem ?? selectedFlatItem;
+      if (!targetItem || !idsWithExpandedChildren.has(targetItem.doc._id)) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+      window.main.trackAnalyticsEvent({
+        event: AnalyticsEvent.keyboardShortcutUsed,
+        properties: {
+          source: 'navigation-sidebar',
+          action: 'collapseAll',
+        },
+      });
+      collapseAllChildren(targetItem);
+    },
   });
 
   const { hasKonnectPat } = settings;
@@ -938,6 +1011,7 @@ const ProjectNavigationSidebarInner = (
                       isOpen={isFocusedWorkspaceMenuOpen}
                       onOpenChange={setIsFocusedWorkspaceMenuOpen}
                       onRename={() => showRenameModal(focusedWorkspaceItem)}
+                      onCollapseAll={getCollapseAllHandler(focusedWorkspaceItem)}
                       onDelete={() => showDeleteModal(focusedWorkspaceItem)}
                     />
                   )}
@@ -970,6 +1044,13 @@ const ProjectNavigationSidebarInner = (
             data-testid="project-navigation-tree-container"
             onKeyDownCapture={(e: React.KeyboardEvent) => {
               if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Delete') {
+                return;
+              }
+              // Modified arrow keys are left to keyboard shortcuts (e.g. Shift+Left collapses all children)
+              if (
+                (e.key === 'ArrowRight' || e.key === 'ArrowLeft') &&
+                (e.shiftKey || e.metaKey || e.ctrlKey || e.altKey)
+              ) {
                 return;
               }
               const active = document.activeElement;
@@ -1187,6 +1268,7 @@ const ProjectNavigationSidebarInner = (
                               return newProjectWorkspaceSortOrder;
                             })
                           }
+                          onCollapseAll={getCollapseAllHandler(item)}
                           onDelete={() => showDeleteModal(item)}
                         />
                       )}
@@ -1207,6 +1289,7 @@ const ProjectNavigationSidebarInner = (
                           highlighted={item.doc._id === onboardingEnvWorkspaceId}
                           nodeRef={item.doc._id === onboardingEnvWorkspaceId ? setEnvOnboardingNode : undefined}
                           onRename={() => showRenameModal(item)}
+                          onCollapseAll={getCollapseAllHandler(item)}
                           onDelete={() => showDeleteModal(item)}
                         />
                       )}
@@ -1219,6 +1302,7 @@ const ProjectNavigationSidebarInner = (
                           onToggleFolder={toggleRequestGroups}
                           depthOffset={treeDepthOffset}
                           onRename={() => showRenameModal(item)}
+                          onCollapseAll={getCollapseAllHandler(item)}
                           onDelete={() => showDeleteModal(item)}
                           apiSpec={collectionByWorkspaceIds.get(item.workspace._id)?.data.apiSpec}
                         />

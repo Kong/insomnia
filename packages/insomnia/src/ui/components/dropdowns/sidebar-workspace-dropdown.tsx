@@ -28,6 +28,7 @@ import { useRequestNewActionFetcher } from '~/routes/organization.$organizationI
 import { useRequestGroupNewActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.request-group.new';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
 import type { CreateRequestType } from '~/ui/hooks/use-request';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { plugins } from '~/ui/plugins/renderer-bridge';
 
 import { getProductName, SORT_ORDERS, type SortOrder, sortOrderName } from '../../../common/constants';
@@ -53,6 +54,8 @@ interface Props {
   forceShowTrigger?: boolean;
   onOpenChange: (isOpen: boolean) => void;
   onRename: () => void;
+  // Collapse the collection's top-level folders; the menu item is hidden when omitted
+  onCollapseAll?: () => void;
   onDelete: () => void;
 }
 
@@ -84,8 +87,11 @@ export const SidebarWorkspaceDropdown = ({
   onOpenChange,
   forceShowTrigger = false,
   onRename,
+  onCollapseAll,
   onDelete,
 }: Props) => {
+  const { settings } = useRootLoaderData()!;
+  const { hotKeyRegistry } = settings;
   const projectId = project._id;
   const workspaceId = workspace._id;
 
@@ -310,6 +316,17 @@ export const SidebarWorkspaceDropdown = ({
             gitFilePath: (await services.workspaceMeta.getByParentId(workspaceId))?.gitFilePath ?? null,
           }),
       },
+      ...(onCollapseAll
+        ? [
+            {
+              id: 'CollapseAll',
+              name: 'Collapse All',
+              icon: 'down-left-and-up-right-to-center' as IconName,
+              hint: hotKeyRegistry.sidebar_collapseAll,
+              action: onCollapseAll,
+            },
+          ]
+        : []),
       {
         id: 'Delete',
         name: 'Delete',

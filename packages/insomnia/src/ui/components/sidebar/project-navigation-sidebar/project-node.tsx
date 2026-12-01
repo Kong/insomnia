@@ -18,6 +18,8 @@ interface ProjectNodeProps {
   onToggle: (projectId: string) => void;
   sortOrder: WorkspaceSortOrder;
   onSortOrderChange: (newSortOrder: WorkspaceSortOrder) => void;
+  // Collapse the project's collections; omitted when none are expanded
+  onCollapseAll?: () => void;
   onDelete: () => void;
 }
 
@@ -27,6 +29,7 @@ export const ProjectNode = ({
   onToggle,
   sortOrder,
   onSortOrderChange,
+  onCollapseAll,
   onDelete,
 }: ProjectNodeProps) => {
   const { doc, collapsed, organizationId, showSyncStatus = false } = item;
@@ -97,6 +100,7 @@ export const ProjectNode = ({
           onSortOrderChange={onSortOrderChange}
           isOpen={isContextMenuOpen}
           onOpenChange={setIsContextMenuOpen}
+          onCollapseAll={onCollapseAll}
           onDelete={onDelete}
         />
       )}

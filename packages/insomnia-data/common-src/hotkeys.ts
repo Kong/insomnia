@@ -28,6 +28,7 @@ export const keyboardShortcutDescriptions: Record<KeyboardShortcut, string> = {
   sidebar_showCreateDropdown: 'Open Create Dropdown',
   sidebar_toggle: 'Toggle Sidebar',
   sidebar_rename: 'Rename Item',
+  sidebar_collapseAll: 'Collapse All Children',
   response_focus: 'Focus Response',
   showCookiesEditor: 'Edit Cookies',
   request_createHTTP: 'Create HTTP Request',
@@ -136,6 +137,10 @@ const defaultRegistry: HotKeyRegistry = {
   sidebar_rename: {
     macKeys: [{ keyCode: keyboardKeys.f2.keyCode }],
     winLinuxKeys: [{ keyCode: keyboardKeys.f2.keyCode }],
+  },
+  sidebar_collapseAll: {
+    macKeys: [{ shift: true, keyCode: keyboardKeys.leftarrow.keyCode }],
+    winLinuxKeys: [{ shift: true, keyCode: keyboardKeys.leftarrow.keyCode }],
   },
   response_focus: {
     macKeys: [{ meta: true, keyCode: keyboardKeys.singlequote.keyCode }],
