@@ -184,7 +184,7 @@ Copy [`_template.md`](_template.md). It explains every section in HTML comments.
 | `tickets`       | Jira tickets                                                                                           |
 | `last_verified` | Last date the living layer was checked against the code                                                |
 
-`paths` lists boundary files only, never a whole directory. Most changes inside a module have no architectural significance, and covering whole directories would turn drift warnings into noise. The cost is that an internal change with architectural impact is not flagged automatically; the agent rules and code review cover that case.
+`paths` lists boundary files only, never a whole directory. A glob may only select files by name (`field-encryption*.ts`); `**` and a bare `*` or `*.ext` file name are rejected. Most changes inside a module have no architectural significance, and covering whole directories would turn drift warnings into noise. The cost is that an internal change with architectural impact is not flagged automatically; the agent rules and code review cover that case.
 
 ### Sections
 

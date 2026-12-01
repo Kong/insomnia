@@ -177,7 +177,18 @@ const loadRecords = () => {
 // Static checks
 
 const isDateString = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
-const isWholeDirectoryPattern = pattern => /(^|\/)\*\*(\/\*)?$|\/\*$/.test(pattern) || pattern.endsWith('/');
+// A glob may pick files by name (`dir/field-encryption*.ts`). It covers a whole directory when it recurses (`**`) or
+// when its file name is only wildcards and an extension (`dir/*`, `dir/*.ts`, `dir/*.{ts,tsx}`).
+const isWholeDirectoryPattern = pattern => {
+  if (pattern.endsWith('/') || pattern.includes('**')) {
+    return true;
+  }
+  const literalName = pattern
+    .split('/')
+    .at(-1)
+    .replace(/\{[^}]*\}|\[[^\]]*\]|[*?]/g, '');
+  return /^(\.[\w-]+)*\.?$/.test(literalName);
+};
 const hasGlobChars = pattern => /[*?[\]{}]/.test(pattern);
 
 const matchingFiles = pattern => {
