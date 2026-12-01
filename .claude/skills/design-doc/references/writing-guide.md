@@ -90,6 +90,7 @@ One row per change with architectural significance: date, change, and the Decisi
 
 ## Mermaid
 
+- Draw the component flowchart in every record. Add a sequence diagram only when a flow takes several steps across components, and a state diagram only when state persists across sessions. A diagram that repeats the component list in another shape adds nothing: delete it.
 - Quote labels that contain punctuation: `cmd["/design-doc draft"]`, `n["Key (safeStorage)"]`.
 - Line breaks in labels: `<br/>`.
 - Do not use `end` as a node id; it closes a subgraph.
