@@ -21,6 +21,7 @@ Read these before doing anything; this skill does not repeat them:
 1. **Never invent a reason.** If the sources do not say why an option was chosen or what else was considered, ask the developer. Write nothing rather than a plausible guess.
 1. **Verify every reference.** Grep or Read every file path and symbol before writing it down. No line numbers.
 1. **Respect the permission split.** Updating an existing record (living layer, changelog, reference maintenance) is part of the change: do it without asking. A new record, a major revision, or a new or superseded Decision needs the developer's confirmation first: list the points you intend to write and mark where the "why" is missing.
+1. **Review the draft before the check.** The script cannot judge content. Read every sentence, table cell and diagram label you wrote against "Do not write" in the README and the refactor test in `references/writing-guide.md`: would a behavior-preserving refactor, including a UI change, make it wrong? Rewrite or cut what fails. Material copied from an old design document or from the code (screen names, function internals) is the usual source.
 1. **Finish with the check.** Run `npm run docs:design:check -- --base origin/develop`. Fix every error. If records were added or their title, status or `last_verified` changed, run `npm run docs:design:index` first. Read the reminders: each one is either handled in this change or has no architectural significance.
 
 ## The decision
