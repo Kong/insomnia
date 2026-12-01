@@ -165,7 +165,7 @@ A record describes **components and how they interact** (the Component level of 
 ### Component ownership and splitting
 
 - **One owner per component.** A component is described in detail (responsibility, constraints, entry points) in exactly one record. Other records draw it as an external node, describe only their interaction with it, and list the owning record in `related`.
-- **Split when it grows.** When a record has more than 5 to 7 components, or a component collects Decisions of its own, move that component into its own record and reference it.
+- **Consider splitting when it grows.** More than 5 to 7 components, or a component that collects Decisions of its own, is a signal to consider moving that component into its own record and referencing it. It is a guideline, not a rule: judge whether the record still reads as one cohesive topic and whether readers would look the component up on its own, and give the reason when proposing a split.
 
 ## Format
 
