@@ -458,7 +458,7 @@ export const importResourcesToWorkspace = async ({
 }: {
   workspaceId: string;
   overrideBaseEnvironmentData?: boolean;
-  // Apply the imported collection-level description, scripts and authentication (replacing existing ones) and append headers to the existing ones. Defaults to discarding them.
+  // Apply the imported collection-level description, scripts and authentication (replacing existing ones). Defaults to discarding them.
   overrideCollectionProperties?: boolean;
 }) => {
   invariant(resourceCacheList.length > 0, 'No resources to import');
