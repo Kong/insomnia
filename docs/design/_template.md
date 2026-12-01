@@ -80,7 +80,8 @@ Describe components and their responsibilities, not features.
 One bullet per component: name, responsibility, process or package it runs in.
 A component owned by another record is not described again: name it, describe only the interaction, and add that record
 to `related` in the frontmatter.
-More than 5 to 7 components, or a component with its own Decisions, is a sign to split it into its own record.
+More than 5 to 7 components, or a component with its own Decisions, is a signal to consider splitting it into its own
+record. Use judgment: split only when it makes the records clearer.
 -->
 
 - **{Component}**: {responsibility}. Runs in {main | renderer | worker | hidden window | inso CLI}.
