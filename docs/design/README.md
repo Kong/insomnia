@@ -191,7 +191,7 @@ Copy [`_template.md`](_template.md). It explains every section in HTML comments.
 1. **Background and goals**: the problem, goals, non-goals.
 1. **Concepts**: terms that are ambiguous or easy to confuse.
 1. **Current design**: components and responsibilities; **Constraints**; cross-module contracts; code entry points.
-1. **Diagrams**: Mermaid only. `flowchart` for components, `sequenceDiagram` for data flow, `stateDiagram-v2` for state machines.
+1. **Diagrams**: Mermaid only. A `flowchart` of the components is the default. Add a `sequenceDiagram` only for a multi-step flow across components (startup load, sync), and a `stateDiagram-v2` only for state that persists across sessions (key lifecycle, sync state).
 1. **Decisions**: append-only, D-001, D-002, ...
 1. **Limitations and out of scope**: what the design deliberately does not cover, and why. Open questions are allowed here only while the record is `proposed`.
 1. **Changelog**: append-only, newest first.
