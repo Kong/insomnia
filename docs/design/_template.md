@@ -126,11 +126,12 @@ One or two top-level entry points per component: file path and symbol name. No l
 ## 5. Diagrams
 
 <!--
-Living. Mermaid only, so diagrams can be diffed and edited and render on GitHub. Keep the diagrams this record needs and
-delete the others. Draw components, not functions. Components owned by another record are drawn as external nodes.
-- Component relationships: flowchart
-- Data flow or call sequence: sequenceDiagram
-- State machine (sync state, migration flow): stateDiagram-v2
+Living. Mermaid only, so diagrams can be diffed and edited and render on GitHub. Draw components, not functions.
+Components owned by another record are drawn as external nodes. Only the first diagram is expected; delete the others
+unless the record has what they show.
+- Component relationships (flowchart): the default, every record has one.
+- Data flow (sequenceDiagram): only for a multi-step flow across components, such as a startup load or a sync.
+- State machine (stateDiagram-v2): only for state that persists across sessions, such as a key lifecycle or sync state.
 -->
 
 ### Component relationships
