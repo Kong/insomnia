@@ -232,6 +232,19 @@ export const SidebarWorkspaceDropdown = ({
     ...(isCollectionLike ? [runSection] : []),
   ];
 
+  // Collapse the collection's top-level folders, only offered when one of them is expanded
+  const collapseAllItems: ActionItem[] = onCollapseAll
+    ? [
+        {
+          id: 'CollapseAll',
+          name: 'Collapse All',
+          icon: 'down-left-and-up-right-to-center',
+          hint: hotKeyRegistry.sidebar_collapseAll,
+          action: onCollapseAll,
+        },
+      ]
+    : [];
+
   const actionSection: ActionSection = {
     name: 'Actions',
     id: 'actions',
@@ -316,17 +329,7 @@ export const SidebarWorkspaceDropdown = ({
             gitFilePath: (await services.workspaceMeta.getByParentId(workspaceId))?.gitFilePath ?? null,
           }),
       },
-      ...(onCollapseAll
-        ? [
-            {
-              id: 'CollapseAll',
-              name: 'Collapse All',
-              icon: 'down-left-and-up-right-to-center' as IconName,
-              hint: hotKeyRegistry.sidebar_collapseAll,
-              action: onCollapseAll,
-            },
-          ]
-        : []),
+      ...collapseAllItems,
       {
         id: 'Delete',
         name: 'Delete',
@@ -363,6 +366,7 @@ export const SidebarWorkspaceDropdown = ({
           return setIsExportModalOpen(true);
         },
       },
+      ...collapseAllItems,
     ],
   };
 
