@@ -13,6 +13,8 @@ test.describe('Debug-Sidebar', () => {
     await page.locator('[data-test-id="import-from-clipboard"]').click();
     await page.getByRole('button', { name: 'Scan' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
+    // Imported folders start collapsed
+    await insomnia.navigationSidebar.expandAllFolders();
     //Open Properties in Global Sidebar
     await insomnia.navigationSidebar.openRequestActionsDropdown('example http');
     await page.getByRole('menuitemradio', { name: 'Settings' }).click();
