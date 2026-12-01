@@ -6,7 +6,7 @@ import { test } from '../../playwright/test';
 test.describe('environment cascade / override', () => {
   test.slow(process.platform === 'darwin' || process.platform === 'win32', 'Slow app start on these platforms');
 
-  test.beforeEach(async ({ app, page }) => {
+  test.beforeEach(async ({ app, page, insomnia }) => {
     const text = await loadFixture('environment-cascade-collection.yaml');
     await app.evaluate(async ({ clipboard }, text) => clipboard.writeText(text), text);
 
@@ -14,6 +14,8 @@ test.describe('environment cascade / override', () => {
     await page.locator('[data-test-id="import-from-clipboard"]').click();
     await page.getByRole('button', { name: 'Scan' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
+    // Imported folders start collapsed
+    await insomnia.navigationSidebar.expandAllFolders();
     await page.getByRole('dialog').waitFor({ state: 'hidden' });
   });
 

@@ -279,6 +279,31 @@ export class NavigationSidebar {
     await this.root.getByLabel(`Collapse ${folderName}`).click();
   }
 
+  /**
+   * Expands every collapsed folder in the open collection, including nested folders revealed along the way.
+   * Imported folders start collapsed, so call this after an import before reaching for requests inside folders.
+   */
+  async expandAllFolders(): Promise<void> {
+    const requestRows = this.navigationTree.locator('[data-testid^="request-node-"]');
+    const collapsedFolders = this.navigationTree.locator('[data-testid^="request-node-"][data-expanded="false"]');
+    // Wait for the imported collection's tree to render
+    await requestRows.first().waitFor({ state: 'visible' });
+    // Bounded so a folder that refuses to expand fails the test instead of looping forever
+    for (let attempt = 0; attempt < 50; attempt++) {
+      if ((await collapsedFolders.count()) === 0) {
+        return;
+      }
+      // Work bottom-up: expanding a folder only pushes the rows below it, so the remaining collapsed folders
+      // stay inside the virtualized list's rendered window
+      const folder = collapsedFolders.last();
+      const testId = (await folder.getAttribute('data-testid')) ?? '';
+      const folderName = testId.replace(/^request-node-/, '');
+      await folder.getByRole('button', { name: `Expand ${folderName}`, exact: true }).click();
+      await expect(this.navigationTree.getByTestId(testId).first()).toHaveAttribute('data-expanded', 'true');
+    }
+    throw new Error('Could not expand all folders in the navigation sidebar');
+  }
+
   // ===========================================================================
   // Unsynced workspace nodes
   // ===========================================================================

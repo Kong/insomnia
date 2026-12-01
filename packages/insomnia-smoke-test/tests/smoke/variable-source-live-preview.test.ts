@@ -212,6 +212,8 @@ test.describe('Variable source and live preview across environment levels', () =
 
   test.beforeEach(async ({ app, page, insomnia }) => {
     await insomnia.projectPage.importFixture('environment-cascade-collection.yaml');
+    // Imported folders start collapsed
+    await insomnia.navigationSidebar.expandAllFolders();
   });
 
   for (const scenario of SCENARIOS) {
