@@ -1,5 +1,5 @@
 import { fuzzyMatch } from 'insomnia-data/common';
-import React, { useDeferredValue } from 'react';
+import React, { useDeferredValue, useEffect } from 'react';
 import { Button, ComboBox, FieldError, Input, Label, ListBox, ListBoxItem, Popover } from 'react-aria-components';
 import * as reactUse from 'react-use';
 import { z } from 'zod/v4';
@@ -10,14 +10,19 @@ import { Icon } from '../icon';
 
 const GitRemoteURISchema = z.url();
 
+export type GitRemoteBranchesStatus = 'idle' | 'loading' | 'success' | 'error';
+
 export const GitRemoteBranchSelect = ({
   url,
   isDisabled,
   credentialsId,
+  onStatusChange,
 }: {
   url: string;
   isDisabled: boolean;
   credentialsId?: string;
+  // Reports whether the credentials could list the remote's branches, i.e. can reach the repository.
+  onStatusChange?: (status: GitRemoteBranchesStatus) => void;
 }) => {
   const uri = useDeferredValue(url);
   const remoteBranchesFetcher = useGitRemoteBranchesActionFetcher({ key: `branch-select:${uri}` });
@@ -50,6 +55,17 @@ export const GitRemoteBranchSelect = ({
   const remoteBranchesFetchErrors = remoteBranchesFetcher.data?.errors?.length
     ? remoteBranchesFetcher.data?.errors.join(', ')
     : null;
+
+  const status: GitRemoteBranchesStatus = isLoadingRemoteBranches
+    ? 'loading'
+    : remoteBranchesFetchErrors
+      ? 'error'
+      : remoteBranchesFetcher.data
+        ? 'success'
+        : 'idle';
+  useEffect(() => {
+    onStatusChange?.(status);
+  }, [status, onStatusChange]);
 
   return (
     <ComboBox

@@ -1,3 +1,4 @@
+import type { DiscoverableGitProject } from 'insomnia-api';
 import type { BaseModel, GitRepository, Project, RequestGroup, Workspace, WorkspaceMeta } from 'insomnia-data';
 
 import type { InsomniaFile } from '~/common/project';
@@ -83,6 +84,14 @@ export interface EmptyNodeFlatItem {
   level?: number;
 }
 
+// Git project shared with the organization that has no local project yet
+export interface DiscoverableGitProjectFlatItem {
+  kind: 'discoverableGitProject';
+  hidden: boolean;
+  organizationId: string;
+  doc: DiscoverableGitProject & { _id: string };
+}
+
 export type FlatItem =
   | ProjectFlatItem
   | WorkspaceFlatItem
@@ -90,4 +99,5 @@ export type FlatItem =
   | UnsyncedWorkspaceFlatItem
   | PinnedRequestFlatItem
   | PinnedHeaderFlatItem
-  | EmptyNodeFlatItem;
+  | EmptyNodeFlatItem
+  | DiscoverableGitProjectFlatItem;
