@@ -77,7 +77,7 @@ One row per change with architectural significance: date, change, and the Decisi
 
 - A component has its own responsibility and is called by other parts: "serialization hooks", "key provider", "failure report". A function or a class is not a component.
 - Each component is described in one record only. Other records draw it as an external node, describe only their interaction with it, and list the owning record in `related`.
-- More than 5 to 7 components, or a component with Decisions of its own, means it is time to split.
+- More than 5 to 7 components, or a component with Decisions of its own, is a signal to consider a split, not a rule. Decide on the merits: split when the component is cohesive on its own and readers would look it up separately; keep it in place when splitting would scatter one topic. State the reason when you propose a split.
 
 ## Mermaid
 
@@ -87,5 +87,5 @@ One row per change with architectural significance: date, change, and the Decisi
 - Use `subgraph` for processes (main, renderer, worker, inso CLI), not for components.
 - Draw components owned by another record with a different shape, for example `ext[(NeDB datastore)]`, and say in the text which record owns it.
 - In a `sequenceDiagram`, participants are components or processes, not functions.
-- Keep a diagram to about 15 nodes. Split it instead of shrinking the text.
+- Keep a diagram to about 15 nodes. Split it into several diagrams instead of shrinking the text.
 - Check the result renders: GitHub shows a syntax error instead of the diagram.
