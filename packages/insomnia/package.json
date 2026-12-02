@@ -63,9 +63,9 @@
     "@getinsomnia/srp-js": "1.0.0-alpha.1",
     "@grpc/grpc-js": "^1.14.4",
     "@grpc/proto-loader": "^0.7.13",
-    "@react-router/fs-routes": "7.18.2",
-    "@react-router/node": "7.18.2",
-    "@react-router/serve": "7.18.2",
+    "@react-router/fs-routes": "7.18.5",
+    "@react-router/node": "7.18.5",
+    "@react-router/serve": "7.18.5",
     "@rjsf/core": "6.8.0",
     "@rjsf/utils": "6.8.0",
     "@rjsf/validator-ajv8": "6.8.0",
@@ -146,7 +146,7 @@
     "react-aria-components": "^1.12.2",
     "react-dom": "^18.3.1",
     "react-resizable-panels": "^3.0.6",
-    "react-router": "7.18.2",
+    "react-router": "7.18.5",
     "react-stately": "3.41.0",
     "react-use": "^17.6.0",
     "shell-path": "^3.1.0",
@@ -166,7 +166,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.17.5",
-    "@react-router/dev": "7.18.2",
+    "@react-router/dev": "7.18.5",
     "@tailwindcss/vite": "^4.1.17",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/react": "^16.3.0",
@@ -216,7 +216,7 @@
     "tailwindcss": "^4.1.17",
     "type-fest": "^4.40.0",
     "typescript": "^5.8.3",
-    "vite": "^7.1.3"
+    "vite": "^7.3.8"
   },
   "optionalDependencies": {
     "@kong/insomnia-plugin-ai": "^1.0.14",
