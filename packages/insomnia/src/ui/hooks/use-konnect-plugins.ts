@@ -1,8 +1,10 @@
 import { useCallback } from 'react';
 
 import { useServerQuery } from '~/ui/hooks/use-query';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 import { fetchAllPlugins, fetchAvailablePluginNames, type KonnectPlugin } from '../../konnect/api';
+import { getKonnectCredential } from '../../konnect/auth';
 import type { KonnectSyncedRoute } from '../../konnect/plugin-scope';
 
 export interface KonnectPluginsState {
@@ -11,15 +13,15 @@ export interface KonnectPluginsState {
   availableSuggestionNames: string[] | null;
   availabilityStatus: 'loading' | 'ready' | 'error';
   error: string | null;
-  missingPat: boolean;
+  missingAuth: boolean;
   isRefreshing: boolean;
   refresh: () => void;
 }
 
-class MissingKonnectPatError extends Error {
+class MissingKonnectAuthError extends Error {
   constructor() {
-    super('No Kong Konnect personal access token is configured.');
-    this.name = 'MissingKonnectPatError';
+    super('No Kong Konnect credential is configured.');
+    this.name = 'MissingKonnectAuthError';
   }
 }
 
@@ -36,15 +38,17 @@ const AVAILABLE_PLUGINS_GC_TIME_MS = 60 * 60 * 1000;
 export function useKonnectPlugins(syncedRoute: KonnectSyncedRoute | null): KonnectPluginsState {
   const controlPlaneId = syncedRoute?.controlPlaneId;
   const region = syncedRoute?.region;
+  const { userSession } = useRootLoaderData()!;
+  const accountId = userSession.accountId;
 
   const pluginsQuery = useServerQuery({
     queryKey: ['konnect-plugins', 'v3', controlPlaneId, region],
     queryFn: async ({ signal }) => {
-      const pat = await window.main.secretStorage.getSecret('konnectPat');
-      if (!pat) {
-        throw new MissingKonnectPatError();
+      const credential = await getKonnectCredential(accountId);
+      if (!credential) {
+        throw new MissingKonnectAuthError();
       }
-      return fetchAllPlugins(pat, controlPlaneId!, region!, signal);
+      return fetchAllPlugins(credential.token, controlPlaneId!, region!, signal);
     },
     enabled: Boolean(controlPlaneId && region),
     staleTime: PLUGINS_STALE_TIME_MS,
@@ -55,12 +59,12 @@ export function useKonnectPlugins(syncedRoute: KonnectSyncedRoute | null): Konne
   const availabilityQuery = useServerQuery({
     queryKey: ['konnect-available-plugins', 'v1', controlPlaneId, region],
     queryFn: async ({ signal }) => {
-      const pat = await window.main.secretStorage.getSecret('konnectPat');
-      if (!pat) {
-        throw new MissingKonnectPatError();
+      const credential = await getKonnectCredential(accountId);
+      if (!credential) {
+        throw new MissingKonnectAuthError();
       }
       try {
-        return await fetchAvailablePluginNames(pat, controlPlaneId!, region!, signal);
+        return await fetchAvailablePluginNames(credential.token, controlPlaneId!, region!, signal);
       } catch (error) {
         console.warn(`[konnect] Failed to check available plugins for control plane ${controlPlaneId}`, error);
         throw error;
@@ -93,7 +97,7 @@ export function useKonnectPlugins(syncedRoute: KonnectSyncedRoute | null): Konne
     availableSuggestionNames: availabilityQuery.data ?? null,
     availabilityStatus: availabilityQuery.isPending ? 'loading' : availabilityQuery.isError ? 'error' : 'ready',
     error: pluginsQuery.error instanceof Error ? pluginsQuery.error.message : null,
-    missingPat: pluginsQuery.error instanceof MissingKonnectPatError,
+    missingAuth: pluginsQuery.error instanceof MissingKonnectAuthError,
     isRefreshing: pluginsQuery.isFetching || availabilityQuery.isFetching,
     refresh,
   };

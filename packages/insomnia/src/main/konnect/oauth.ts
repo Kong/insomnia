@@ -3,7 +3,12 @@ import crypto from 'node:crypto';
 import { isApiError } from 'insomnia-api';
 import { type OAuth2ResponseType, services } from 'insomnia-data';
 
-import { getKonnectGlobalAuthServer, getOauthRedirectUrl, getProductName } from '~/common/constants';
+import {
+  getKonnectGlobalAuthServer,
+  getOauthRedirectUrl,
+  getProductName,
+  KONNECT_ACCESS_TOKEN_REFRESH_LEEWAY_MS,
+} from '~/common/constants';
 import { insomniaFetch } from '~/common/insomnia-fetch';
 import { authorizeUserInDefaultBrowser } from '~/main/authorize-user-in-default-browser';
 
@@ -468,7 +473,8 @@ export async function login(organizationId: string): Promise<KonnectOAuthLoginRe
   }
 }
 
-const isFresh = (expiresAt: number | null | undefined) => !expiresAt || expiresAt - Date.now() > EXPIRY_MS;
+const isFresh = (expiresAt: number | null | undefined) =>
+  !expiresAt || expiresAt - Date.now() > KONNECT_ACCESS_TOKEN_REFRESH_LEEWAY_MS;
 
 export interface KonnectOAuthAccessToken {
   accessToken: string;

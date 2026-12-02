@@ -11,7 +11,7 @@ import {
   stopDebugSession,
 } from '../debug-session-api';
 
-const ctx: DebugSessionApiContext = { pat: 'kpat_secret', region: 'us', controlPlaneId: 'cp-1' };
+const ctx: DebugSessionApiContext = { accessToken: 'kpat_secret', region: 'us', controlPlaneId: 'cp-1' };
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
@@ -32,7 +32,7 @@ describe('debug-api', () => {
     await listDebugSessions(ctx);
     const [url, init] = impl.mock.calls[0];
     expect(url).toMatch(/^https:\/\/us\..+\/v1\/control-planes\/cp-1\/o11y\/debug-sessions/);
-    expect(init.headers.Authorization).toBe(`Bearer ${ctx.pat}`);
+    expect(init.headers.Authorization).toBe(`Bearer ${ctx.accessToken}`);
     expect(init.headers['X-Session-Id']).toBeUndefined();
   });
 

@@ -33,6 +33,7 @@ import { InsomniaTabProvider } from '~/ui/context/app/insomnia-tab-context';
 import { RunnerProvider } from '~/ui/context/app/runner-context';
 import { useCurrentPlan, useCurrentUser, useOrganizations } from '~/ui/hooks/use-account-server-data';
 import { useCloseConnection } from '~/ui/hooks/use-close-connection';
+import { useKonnectOAuthConnected } from '~/ui/hooks/use-konnect-oauth-connected';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { useUntrackedProjects } from '~/ui/hooks/use-untracked-projects';
 import { refreshKonnectAccess } from '~/ui/organization-utils';
@@ -251,6 +252,7 @@ const Component = () => {
   const isScratchPad = organizationId === models.organization.SCRATCHPAD_ORGANIZATION_ID;
   const isLocalOrganization = models.organization.isLocalOrganizationId(organizationId);
   const isKonnectOrganization = models.organization.isKonnectOrganizationId(organizationId);
+  const hasKonnectOAuth = useKonnectOAuthConnected();
 
   // One-time nudge pointing users who already sync Konnect to the organization dropdown, where
   // their control planes now live under "Control Planes" instead of the removed sidebar tab.
@@ -264,7 +266,7 @@ const Component = () => {
   const showKonnectMovedNotice =
     !isScratchPad &&
     !isKonnectOrganization &&
-    settings.hasKonnectPat &&
+    (settings.hasKonnectPat || hasKonnectOAuth) &&
     !hasSeenKonnectMovedNotice &&
     hasCheckedMigrationConflict &&
     konnectMigrationGroups.length === 0;

@@ -6,7 +6,8 @@ import { getKonnectRegionalApiBase } from './api';
 const POLL_TIMEOUT_MS = 10_000;
 
 export interface DebugSessionApiContext {
-  pat: string;
+  // The access token could either be oauth access token or personal access token.
+  accessToken: string;
   region: string;
   controlPlaneId: string;
 }
@@ -108,7 +109,7 @@ async function request<T>(
       timeout: options.timeout,
       sessionId: null,
       origin: getKonnectRegionalApiBase(ctx.region),
-      headers: { Authorization: `Bearer ${ctx.pat}` },
+      headers: { Authorization: `Bearer ${ctx.accessToken}` },
     });
   } catch (err) {
     throw await toDebugApiError(err);
