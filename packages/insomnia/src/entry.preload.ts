@@ -382,10 +382,18 @@ const main: Window['main'] = {
   generateCodeSnippet: (options: { har: Har.Request; target: string; client: string }) =>
     invokeWithNormalizedError('generateCodeSnippet', options),
   getCodeSnippetTargets: () => invokeWithNormalizedError('getCodeSnippetTargets'),
-  exportHarWithRequest: (options: { requestId: string; environmentId?: string; addContentLength?: boolean; purpose?: RenderPurpose }) =>
-    invokeWithNormalizedError('exportHarWithRequest', options),
-  exportHarRequest: (options: { requestId: string; environmentOrWorkspaceId: string; addContentLength?: boolean; purpose?: RenderPurpose }) =>
-    invokeWithNormalizedError('exportHarRequest', options),
+  exportHarWithRequest: (options: {
+    requestId: string;
+    environmentId?: string;
+    addContentLength?: boolean;
+    purpose?: RenderPurpose;
+  }) => invokeWithNormalizedError('exportHarWithRequest', options),
+  exportHarRequest: (options: {
+    requestId: string;
+    environmentOrWorkspaceId: string;
+    addContentLength?: boolean;
+    purpose?: RenderPurpose;
+  }) => invokeWithNormalizedError('exportHarRequest', options),
   exportHarCurrentRequest: (options: { requestId: string; responseId: string }) =>
     invokeWithNormalizedError('exportHarCurrentRequest', options),
   exportRequestsHAR: (options: { requests: any[]; includePrivateDocs?: boolean }) =>
