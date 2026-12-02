@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react';
 import { useRevalidator } from 'react-router';
 
+import { getKonnectCredential } from '../../konnect/auth';
 import { getProjectFilter } from '../../konnect/project-filter';
 import type { SyncResult } from '../../konnect/sync';
 import { syncKonnect, zeroCounts } from '../../konnect/sync';
 import { AnalyticsEvent } from '../analytics';
+import { useRootLoaderData } from './use-root-loader-data';
 
 const REVALIDATE_DEBOUNCE_MS = 500;
 
@@ -25,6 +27,7 @@ export function useKonnectSync(): UseKonnectSyncResult {
   const abortRef = useRef<AbortController | null>(null);
   const revalidateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { revalidate } = useRevalidator();
+  const { userSession } = useRootLoaderData()!;
 
   const startSync = async (organizationId: string, konnectOrganizationId?: string | null): Promise<SyncResult> => {
     if (abortRef.current) {
@@ -43,13 +46,19 @@ export function useKonnectSync(): UseKonnectSyncResult {
     const controller = new AbortController();
     abortRef.current = controller;
 
-    const pat = await window.main.secretStorage.getSecret('konnectPat');
-    if (!pat) {
+    let credential: Awaited<ReturnType<typeof getKonnectCredential>> = null;
+    let credentialError: string | undefined;
+    try {
+      credential = await getKonnectCredential(userSession.accountId);
+    } catch (err) {
+      credentialError = err instanceof Error ? err.message : String(err);
+    }
+    if (!credential) {
       abortRef.current = null;
       setState({ syncing: false, progress: '' });
       return {
         success: false,
-        error: 'No Konnect PAT found.',
+        error: credentialError ?? 'No Konnect credentials found.',
         controlPlanes: zeroCounts(),
         services: zeroCounts(),
         routes: zeroCounts(),
@@ -61,7 +70,7 @@ export function useKonnectSync(): UseKonnectSyncResult {
     setState({ syncing: true, progress: 'Starting sync...' });
 
     const result = await syncKonnect({
-      pat,
+      pat: credential.token,
       organizationId,
       signal: controller.signal,
       projectFilter: getProjectFilter(),

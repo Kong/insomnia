@@ -86,54 +86,57 @@ export function useKonnectSyncBar({
     return map;
   }, [lastSyncResult]);
 
-  const syncKonnectProjectsAndNotify = useCallback(async (konnectOrganizationId?: string | null) => {
-    setLastSyncResult(null);
-    const isFirstSync = lastSyncedAt == null;
-    const result = await startSync(
-      organizationId,
-      konnectOrganizationId !== undefined ? konnectOrganizationId : settings.konnectOrganizationId,
-    );
-    setLastSyncResult(result ?? null);
-    setShowSyncDetails(false);
-    setCopiedReason(null);
-    if (result?.success) {
-      setLastSyncedAt(Date.now());
-      // Navigate to and expand the first Konnect project after a successful sync
-      const allProjects = await services.project.listByOrganizationIds(organizationId);
-      const sortedKonnectProjects = models.project.sortProjects(
-        allProjects.filter(p => p.konnectControlPlaneId != null),
+  const syncKonnectProjectsAndNotify = useCallback(
+    async (konnectOrganizationId?: string | null) => {
+      setLastSyncResult(null);
+      const isFirstSync = lastSyncedAt == null;
+      const result = await startSync(
+        organizationId,
+        konnectOrganizationId !== undefined ? konnectOrganizationId : settings.konnectOrganizationId,
       );
-      const firstKonnectProject = sortedKonnectProjects[0];
-      if (firstKonnectProject) {
-        const workspaces = await services.workspace.listByParentId(firstKonnectProject._id);
-        const envWorkspace = workspaces.find(w => w.scope === 'environment');
-        if (envWorkspace) {
-          // Show environment onboarding after first successful sync
-          if (isFirstSync) {
-            onFirstSyncEnvWorkspace?.(envWorkspace._id);
+      setLastSyncResult(result ?? null);
+      setShowSyncDetails(false);
+      setCopiedReason(null);
+      if (result?.success) {
+        setLastSyncedAt(Date.now());
+        // Navigate to and expand the first Konnect project after a successful sync
+        const allProjects = await services.project.listByOrganizationIds(organizationId);
+        const sortedKonnectProjects = models.project.sortProjects(
+          allProjects.filter(p => p.konnectControlPlaneId != null),
+        );
+        const firstKonnectProject = sortedKonnectProjects[0];
+        if (firstKonnectProject) {
+          const workspaces = await services.workspace.listByParentId(firstKonnectProject._id);
+          const envWorkspace = workspaces.find(w => w.scope === 'environment');
+          if (envWorkspace) {
+            // Show environment onboarding after first successful sync
+            if (isFirstSync) {
+              onFirstSyncEnvWorkspace?.(envWorkspace._id);
+            }
+            navigate(
+              `/organization/${organizationId}/project/${firstKonnectProject._id}/workspace/${envWorkspace._id}/environment`,
+            );
+          } else {
+            navigate(`/organization/${organizationId}/project/${firstKonnectProject._id}`);
           }
-          navigate(
-            `/organization/${organizationId}/project/${firstKonnectProject._id}/workspace/${envWorkspace._id}/environment`,
-          );
-        } else {
-          navigate(`/organization/${organizationId}/project/${firstKonnectProject._id}`);
+          setExpandedProjectAndWorkspaceIds?.(prev => {
+            const ids = prev || [];
+            return ids.includes(firstKonnectProject._id) ? ids : [...ids, firstKonnectProject._id];
+          });
         }
-        setExpandedProjectAndWorkspaceIds?.(prev => {
-          const ids = prev || [];
-          return ids.includes(firstKonnectProject._id) ? ids : [...ids, firstKonnectProject._id];
-        });
       }
-    }
-  }, [
-    lastSyncedAt,
-    startSync,
-    organizationId,
-    settings.konnectOrganizationId,
-    navigate,
-    onFirstSyncEnvWorkspace,
-    setExpandedProjectAndWorkspaceIds,
-    setLastSyncedAt,
-  ]);
+    },
+    [
+      lastSyncedAt,
+      startSync,
+      organizationId,
+      settings.konnectOrganizationId,
+      navigate,
+      onFirstSyncEnvWorkspace,
+      setExpandedProjectAndWorkspaceIds,
+      setLastSyncedAt,
+    ],
+  );
   useEffect(() => {
     return uiEventBus.on(KONNECT_SYNC_TRIGGER, syncKonnectProjectsAndNotify);
   }, [syncKonnectProjectsAndNotify]);
@@ -224,13 +227,14 @@ export type KonnectSyncBarState = ReturnType<typeof useKonnectSyncBar>;
 
 /** The Cancel/Sync + gear buttons — rendered inline with the sidebar's search field. */
 export function KonnectSyncActionsRow({
+  settingsButtonRef,
   syncing,
   cancelSync,
   handleSync,
   konnectSyncEnabled,
   lastSyncedAt,
   setShowKonnectConfigModal,
-}: KonnectSyncBarState) {
+}: KonnectSyncBarState & { settingsButtonRef: React.Ref<HTMLButtonElement> }) {
   return (
     <div className="flex items-center gap-1">
       {syncing ? (
@@ -268,6 +272,7 @@ export function KonnectSyncActionsRow({
       <Button
         aria-label="Konnect settings"
         onPress={() => setShowKonnectConfigModal(true)}
+        ref={settingsButtonRef}
         className="flex aspect-square h-full items-center justify-center rounded-xs border border-solid border-(--hl-sm) px-2 text-sm text-(--color-font) transition-all hover:bg-(--hl-xs) focus:outline-none"
       >
         <Icon icon="gear" />

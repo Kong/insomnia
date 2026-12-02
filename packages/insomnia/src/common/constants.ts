@@ -147,6 +147,8 @@ export const getKonnectApiRegions = (): string[] => {
     .filter(Boolean);
   return regions.length > 0 ? regions : ['us', 'eu', 'au', 'in', 'sg'];
 };
+// An OAuth access token within this window of its expiry is treated as stale and refreshed.
+export const KONNECT_ACCESS_TOKEN_REFRESH_LEEWAY_MS = 5000;
 
 // App website
 export const getAppWebsiteBaseURL = () => env.INSOMNIA_APP_WEBSITE_URL || 'https://app.insomnia.rest';
