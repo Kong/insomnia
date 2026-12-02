@@ -1,6 +1,6 @@
 import { type APIRequestContext, expect, type Page } from '@playwright/test';
 
-import { NavigationSidebar } from '../../playwright/pages/components/navigation-sidebar';
+import type { InsomniaApp } from '../../playwright/pages';
 import { test } from '../../playwright/test';
 
 test.describe('Konnect plugin info', () => {
@@ -133,7 +133,7 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('button', { name: 'Got It' }).click({ timeout: 3000 }).catch(() => {});
   }
 
-  async function openPluginsTab(page: Page, expectLoaded = true) {
+  async function openPluginsTab(page: Page, insomnia: InsomniaApp, expectLoaded = true) {
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Control Planes' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
@@ -152,8 +152,8 @@ test.describe('Konnect plugin info', () => {
       .getByLabel('Expand flights-collection')
       .click({ timeout: 1000 })
       .catch(() => {});
-    // Synced route folders start collapsed
-    await new NavigationSidebar(page).expandAllFolders();
+
+    await insomnia.navigationSidebar.revealRequestOrFolder('/flights');
 
     const requestRow = page.getByTestId('request-node-/flights').first();
     await expect.soft(requestRow).toBeVisible();
@@ -178,7 +178,7 @@ test.describe('Konnect plugin info', () => {
     await setKonnectFixtures(request, { controlPlanes: [], services: [], routes: [], plugins: [] });
   });
 
-  test('shows the plugins that apply to a synced request', async ({ page }) => {
+  test('shows the plugins that apply to a synced request', async ({ page, insomnia }) => {
     test.setTimeout(90_000);
     const pluginRequests: string[] = [];
     const availablePluginRequests: string[] = [];
@@ -210,8 +210,8 @@ test.describe('Konnect plugin info', () => {
       .getByLabel('Expand flights-collection')
       .click({ timeout: 1000 })
       .catch(() => {});
-    // Synced route folders start collapsed
-    await new NavigationSidebar(page).expandAllFolders();
+
+    await insomnia.navigationSidebar.revealRequestOrFolder('/flights');
 
     const requestRow = page.getByTestId('request-node-/flights').first();
     await expect.soft(requestRow).toBeVisible();
@@ -245,7 +245,7 @@ test.describe('Konnect plugin info', () => {
     await expect.poll(() => availablePluginRequests.length).toBe(2);
   });
 
-  test('shows the Plugins tab for a synced gRPC request', async ({ page }) => {
+  test('shows the Plugins tab for a synced gRPC request', async ({ page, insomnia }) => {
     test.setTimeout(90_000);
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Control Planes' }).click();
@@ -265,8 +265,8 @@ test.describe('Konnect plugin info', () => {
       .getByLabel('Expand hello-grpc')
       .click({ timeout: 1000 })
       .catch(() => {});
-    // Synced route folders start collapsed
-    await new NavigationSidebar(page).expandAllFolders();
+
+    await insomnia.navigationSidebar.revealRequestOrFolder('/hello.HelloService/SayHello');
 
     const requestRow = page.getByTestId('request-node-/hello.HelloService/SayHello').first();
     await expect.soft(requestRow).toBeVisible();
@@ -281,7 +281,7 @@ test.describe('Konnect plugin info', () => {
     await expect.soft(page.getByText('Route', { exact: true })).toBeVisible();
   });
 
-  test('shows the Plugins tab for a synced WebSocket request', async ({ page }) => {
+  test('shows the Plugins tab for a synced WebSocket request', async ({ page, insomnia }) => {
     test.setTimeout(90_000);
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Control Planes' }).click();
@@ -301,8 +301,8 @@ test.describe('Konnect plugin info', () => {
       .getByLabel('Expand echo-ws')
       .click({ timeout: 1000 })
       .catch(() => {});
-    // Synced route folders start collapsed
-    await new NavigationSidebar(page).expandAllFolders();
+
+    await insomnia.navigationSidebar.revealRequestOrFolder('/ws');
 
     const requestRow = page.getByTestId('request-node-/ws').first();
     await expect.soft(requestRow).toBeVisible();
@@ -317,9 +317,9 @@ test.describe('Konnect plugin info', () => {
     await expect.soft(page.getByText('Route', { exact: true })).toBeVisible();
   });
 
-  test('keeps cached plugins when a refresh fails', async ({ page, request }) => {
+  test('keeps cached plugins when a refresh fails', async ({ page, request, insomnia }) => {
     test.setTimeout(90_000);
-    await openPluginsTab(page);
+    await openPluginsTab(page, insomnia);
     await expect.soft(page.getByText('key-auth', { exact: true })).toHaveCount(2);
 
     await setKonnectFixtures(request, { failPlugins: true });
@@ -341,16 +341,16 @@ test.describe('Konnect plugin info', () => {
       .toBeGreaterThanOrEqual(8);
   });
 
-  test('shows a retry state when plugins fail to load', async ({ page, request }) => {
+  test('shows a retry state when plugins fail to load', async ({ page, request, insomnia }) => {
     test.setTimeout(90_000);
     await setKonnectFixtures(request, { failPlugins: true });
-    await openPluginsTab(page, false);
+    await openPluginsTab(page, insomnia, false);
 
     await expect.soft(page.getByText('Failed to load plugins')).toBeVisible();
     await expect.soft(page.getByRole('button', { name: 'Retry' })).toBeVisible();
   });
 
-  test('hides suggestions when the availability check fails', async ({ page, request }) => {
+  test('hides suggestions when the availability check fails', async ({ page, request, insomnia }) => {
     test.setTimeout(90_000);
     const warnings: string[] = [];
     page.on('console', message => {
@@ -358,7 +358,7 @@ test.describe('Konnect plugin info', () => {
         warnings.push(message.text());
       }
     });
-    await openPluginsTab(page);
+    await openPluginsTab(page, insomnia);
     await expect.soft(page.getByText('Suggested plugins')).toBeVisible();
 
     await setKonnectFixtures(request, { failAvailability: true });
@@ -371,10 +371,10 @@ test.describe('Konnect plugin info', () => {
       .toBe(true);
   });
 
-  test('shows an empty notice when no plugins apply', async ({ page, request }) => {
+  test('shows an empty notice when no plugins apply', async ({ page, request, insomnia }) => {
     test.setTimeout(90_000);
     await setKonnectFixtures(request, { plugins: [] });
-    await openPluginsTab(page);
+    await openPluginsTab(page, insomnia);
 
     await expect.soft(page.getByText('No plugins apply to this request.')).toBeVisible();
   });

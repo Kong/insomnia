@@ -180,13 +180,92 @@ export class NavigationSidebar {
     return this.root.getByTestId(`pinned-request-node-${requestName}`);
   }
 
+  /**
+   * Makes a request or folder row reachable: expands the folders above it and scrolls the tree until it is rendered.
+   * Folders start collapsed until they are toggled in the app (e.g. after an import or a sync), and the tree is
+   * virtualized, so rows below the rendered window are not in the DOM at all.
+   * Expands the folder chain of every request or folder with this name in the open collection (or in `workspaceName`).
+   */
+  async revealRequestOrFolder(requestOrGroupName: string, workspaceName?: string): Promise<void> {
+    const activeWorkspaceId = /\/workspace\/(wrk_[^/?#]+)/.exec(this.page.url())?.[1];
+    const folderChains = await this.page.evaluate(
+      async ({ name, workspaceName, activeWorkspaceId }) => {
+        interface Doc {
+          _id: string;
+          type: string;
+          name: string;
+        }
+        const types = ['Request', 'GrpcRequest', 'WebSocketRequest', 'SocketIORequest', 'RequestGroup'];
+        // Rows are labelled with the name, or the URL for an unnamed request
+        const query = { $or: [{ name }, { name: '', url: name }] };
+        const docs = (await Promise.all(types.map(type => window.database.invoke<Doc[]>('find', type, query)))).flat();
+        const chains: string[][] = [];
+        for (const doc of docs) {
+          // Leaf to root, starting with the doc itself
+          const ancestors = await window.database.invoke<Doc[]>('withAncestors', doc, ['RequestGroup', 'Workspace']);
+          const workspace = ancestors.find(ancestor => ancestor.type === 'Workspace');
+          const inScope = workspaceName ? workspace?.name === workspaceName : workspace?._id === activeWorkspaceId;
+          if (inScope || (!workspaceName && !activeWorkspaceId)) {
+            chains.push(
+              ancestors
+                .filter(ancestor => ancestor.type === 'RequestGroup' && ancestor._id !== doc._id)
+                .map(folder => folder.name)
+                .reverse(),
+            );
+          }
+        }
+        return chains;
+      },
+      { name: requestOrGroupName, workspaceName, activeWorkspaceId },
+    );
+
+    for (const folderName of new Set(folderChains.flat())) {
+      const folderRow = await this.scrollRowIntoView(this.requestRow(folderName, workspaceName));
+      if ((await folderRow.getAttribute('data-expanded')) === 'false') {
+        await folderRow.getByRole('button', { name: `Expand ${folderName}`, exact: true }).click();
+        await expect(folderRow).toHaveAttribute('data-expanded', 'true');
+      }
+    }
+    await this.scrollRowIntoView(this.requestRow(requestOrGroupName, workspaceName));
+  }
+
+  // Pages through the virtualized tree until the row is rendered, then scrolls it into view
+  private async scrollRowIntoView(row: Locator): Promise<Locator> {
+    const target = row.first();
+    if ((await target.count()) === 0) {
+      const scrollContainer = this.root.getByTestId('project-navigation-tree-container');
+      await scrollContainer.evaluate(element => {
+        element.scrollTop = 0;
+      });
+      // Bounded so a missing row fails on the scroll below instead of looping forever
+      for (let step = 0; step < 50; step++) {
+        try {
+          await target.waitFor({ state: 'attached', timeout: 500 });
+          break;
+        } catch {}
+        const reachedBottom = await scrollContainer.evaluate(element => {
+          const previousScrollTop = element.scrollTop;
+          element.scrollTop += element.clientHeight;
+          return element.scrollTop === previousScrollTop;
+        });
+        if (reachedBottom) {
+          break;
+        }
+      }
+    }
+    await target.scrollIntoViewIfNeeded();
+    return target;
+  }
+
   async clickRequestOrFolder(requestOrGroupName: string, workspaceName?: string): Promise<void> {
+    await this.revealRequestOrFolder(requestOrGroupName, workspaceName);
     const row = this.requestRow(requestOrGroupName, workspaceName);
     await row.click();
     await expect.soft(row).toHaveAttribute('data-selected', 'true');
   }
 
   async openRequestActionsDropdown(requestName: string, workspaceName?: string): Promise<void> {
+    await this.revealRequestOrFolder(requestName, workspaceName);
     const requestRow = this.requestRow(requestName, workspaceName);
     const actionsButton = requestRow.getByLabel('Request Actions');
     // Sometimes the dropdown button can be a bit tricky to click if the hover state isn't properly triggered, so we'll add some retries here to make it more robust
@@ -204,6 +283,7 @@ export class NavigationSidebar {
   }
 
   async openRequestGroupActionsDropdown(requestName: string, workspaceName?: string): Promise<void> {
+    await this.revealRequestOrFolder(requestName, workspaceName);
     const requestRow = this.requestRow(requestName, workspaceName);
     const actionsButton = requestRow.getByLabel('Request Group Actions');
     // Sometimes the dropdown button can be a bit tricky to click if the hover state isn't properly triggered, so we'll add some retries here to make it more robust
@@ -247,6 +327,7 @@ export class NavigationSidebar {
   }
 
   async renameRequestOrFolder(requestName: string, newName: string, workspaceName?: string): Promise<void> {
+    await this.revealRequestOrFolder(requestName, workspaceName);
     const row = this.requestRow(requestName, workspaceName);
     await row.dblclick();
     const input = row.getByRole('textbox');
@@ -277,31 +358,6 @@ export class NavigationSidebar {
 
   async collapseFolder(folderName: string): Promise<void> {
     await this.root.getByLabel(`Collapse ${folderName}`).click();
-  }
-
-  /**
-   * Expands every collapsed folder in the open collection, including nested folders revealed along the way.
-   * Imported folders start collapsed, so call this after an import before reaching for requests inside folders.
-   */
-  async expandAllFolders(): Promise<void> {
-    const requestRows = this.navigationTree.locator('[data-testid^="request-node-"]');
-    const collapsedFolders = this.navigationTree.locator('[data-testid^="request-node-"][data-expanded="false"]');
-    // Wait for the imported collection's tree to render
-    await requestRows.first().waitFor({ state: 'visible' });
-    // Bounded so a folder that refuses to expand fails the test instead of looping forever
-    for (let attempt = 0; attempt < 50; attempt++) {
-      if ((await collapsedFolders.count()) === 0) {
-        return;
-      }
-      // Work bottom-up: expanding a folder only pushes the rows below it, so the remaining collapsed folders
-      // stay inside the virtualized list's rendered window
-      const folder = collapsedFolders.last();
-      const testId = (await folder.getAttribute('data-testid')) ?? '';
-      const folderName = testId.replace(/^request-node-/, '');
-      await folder.getByRole('button', { name: `Expand ${folderName}`, exact: true }).click();
-      await expect(this.navigationTree.getByTestId(testId).first()).toHaveAttribute('data-expanded', 'true');
-    }
-    throw new Error('Could not expand all folders in the navigation sidebar');
   }
 
   // ===========================================================================
