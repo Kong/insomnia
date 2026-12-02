@@ -69,8 +69,6 @@ test('All built-in template tags render their expected preview value', async ({ 
   await page.locator('[data-test-id="import-from-clipboard"]').click();
   await page.getByRole('button', { name: 'Scan' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
-  // Imported folders start collapsed
-  await insomnia.navigationSidebar.expandAllFolders();
 
   await page.getByTestId('settings-button').click();
   await page.getByTestId('dataFolders').fill(getFixturePath('files/template-file.txt'));
@@ -156,8 +154,6 @@ test('Prompt tag caches values under the storage key and re-prompts once cleared
   await page.locator('[data-test-id="import-from-clipboard"]').click();
   await page.getByRole('button', { name: 'Scan' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
-  // Imported folders start collapsed
-  await insomnia.navigationSidebar.expandAllFolders();
 
   await insomnia.navigationSidebar.requestRow('Prompt Tag Masked').click({ modifiers: ['ControlOrMeta'] });
   await expect.soft(page.getByLabel('Insomnia Tabs').getByText('Prompt Tag Masked', { exact: true })).toBeVisible();
@@ -222,8 +218,6 @@ test('File tag renders a legible error for a non-existent file path', async ({ p
   await page.locator('[data-test-id="import-from-clipboard"]').click();
   await page.getByRole('button', { name: 'Scan' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
-  // Imported folders start collapsed
-  await insomnia.navigationSidebar.expandAllFolders();
 
   await insomnia.navigationSidebar.requestRow('File Tag Error').click({ modifiers: ['ControlOrMeta'] });
   await expect.soft(page.getByLabel('Insomnia Tabs').getByText('File Tag Error', { exact: true })).toBeVisible();
@@ -257,8 +251,6 @@ test('Cookie tag renders a legible error for a cookie not present in the jar', a
   await page.locator('[data-test-id="import-from-clipboard"]').click();
   await page.getByRole('button', { name: 'Scan' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
-  // Imported folders start collapsed
-  await insomnia.navigationSidebar.expandAllFolders();
 
   await insomnia.navigationSidebar.requestRow('Cookie Tag Error').click({ modifiers: ['ControlOrMeta'] });
   await expect.soft(page.getByLabel('Insomnia Tabs').getByText('Cookie Tag Error', { exact: true })).toBeVisible();
@@ -290,8 +282,6 @@ test('Response tag trigger behaviors control when the dependent request is resen
   await page.locator('[data-test-id="import-from-clipboard"]').click();
   await page.getByRole('button', { name: 'Scan' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
-  // Imported folders start collapsed
-  await insomnia.navigationSidebar.expandAllFolders();
 
   const statusTag = page.locator('[data-testid="response-status-tag"]:visible');
   const responseBody = page.locator('[data-testid="response-pane"] >> [data-testid="CodeEditor"]:visible');

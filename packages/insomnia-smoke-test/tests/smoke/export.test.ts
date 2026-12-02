@@ -303,8 +303,6 @@ test.describe('Export', () => {
     test('Can export a single request from the request context menu', async ({ insomnia, page }) => {
       await insomnia.projectPage.createProject('Export Request Context Menu', 'local');
       await insomnia.projectPage.importFixture(FOLDERS_FIXTURE);
-      // Imported folders start collapsed
-      await insomnia.navigationSidebar.expandAllFolders();
       const tempDir = createTempExportDir();
       const exportFilePath = path.join(tempDir, 'single-request.yaml');
 

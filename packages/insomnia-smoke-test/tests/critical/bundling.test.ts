@@ -24,8 +24,6 @@ test('can use bundled plugins, node-libcurl, httpsnippet, hidden browser window'
   await page.locator('[data-test-id="import-from-clipboard"]').click();
   await page.getByRole('button', { name: 'Scan' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
-  // Imported folders start collapsed
-  await insomnia.navigationSidebar.expandAllFolders();
 
   await insomnia.navigationSidebar.clickRequestOrFolder('send JSON request');
   await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
@@ -58,8 +56,6 @@ test('can use external modules in scripts', async ({ app, page, insomnia }) => {
   await page.locator('[data-test-id="import-from-clipboard"]').click();
   await page.getByRole('button', { name: 'Scan' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
-  // Imported folders start collapsed
-  await insomnia.navigationSidebar.expandAllFolders();
 
   // select request
   await insomnia.navigationSidebar.clickRequestOrFolder('use external modules');

@@ -9,7 +9,7 @@ import { test } from '../../playwright/test';
 test.describe('pre-request features tests', () => {
   test.slow(process.platform === 'darwin' || process.platform === 'win32', 'Slow app start on these platforms');
 
-  test.beforeEach(async ({ app, page, insomnia }) => {
+  test.beforeEach(async ({ app, page }) => {
     const text = await loadFixture('pre-request-collection.yaml');
     await app.evaluate(async ({ clipboard }, text) => clipboard.writeText(text), text);
 
@@ -17,8 +17,6 @@ test.describe('pre-request features tests', () => {
     await page.locator('[data-test-id="import-from-clipboard"]').click();
     await page.getByRole('button', { name: 'Scan' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
-    // Imported folders start collapsed
-    await insomnia.navigationSidebar.expandAllFolders();
   });
 
   const testCases = [
@@ -532,6 +530,7 @@ test.describe('pre-request features tests', () => {
 
     await page.getByLabel('Pre-request Scripts', { exact: true }).click();
     // go to request collection
+    await insomnia.navigationSidebar.revealRequestOrFolder('persist global environment');
     await insomnia.navigationSidebar.requestRow('persist global environment').click({
       modifiers: ['ControlOrMeta'],
     });
@@ -666,7 +665,7 @@ test.describe('pre-request features tests', () => {
 test.describe('unhappy paths', () => {
   test.slow(process.platform === 'darwin' || process.platform === 'win32', 'Slow app start on these platforms');
 
-  test.beforeEach(async ({ app, page, insomnia }) => {
+  test.beforeEach(async ({ app, page }) => {
     const text = await loadFixture('pre-request-collection.yaml');
     await app.evaluate(async ({ clipboard }, text) => clipboard.writeText(text), text);
 
@@ -674,8 +673,6 @@ test.describe('unhappy paths', () => {
     await page.locator('[data-test-id="import-from-clipboard"]').click();
     await page.getByRole('button', { name: 'Scan' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
-    // Imported folders start collapsed
-    await insomnia.navigationSidebar.expandAllFolders();
   });
 
   test('custom errors are returned', async ({ page, insomnia }) => {
@@ -737,7 +734,7 @@ test.describe('unhappy paths', () => {
 test.describe('sandbox features', () => {
   test.slow(process.platform === 'darwin' || process.platform === 'win32', 'Slow app start on these platforms');
 
-  test.beforeEach(async ({ app, page, insomnia }) => {
+  test.beforeEach(async ({ app, page }) => {
     const text = await loadFixture('pre-request-collection.yaml');
     await app.evaluate(async ({ clipboard }, text) => clipboard.writeText(text), text);
 
@@ -745,8 +742,6 @@ test.describe('sandbox features', () => {
     await page.locator('[data-test-id="import-from-clipboard"]').click();
     await page.getByRole('button', { name: 'Scan' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
-    // Imported folders start collapsed
-    await insomnia.navigationSidebar.expandAllFolders();
   });
 
   // Blocked Roots / Scopes group: 'this' is blocked.

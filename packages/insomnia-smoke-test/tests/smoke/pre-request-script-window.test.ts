@@ -24,8 +24,6 @@ test.describe('test hidden window handling', () => {
     await page.locator('[data-test-id="import-from-clipboard"]').click();
     await page.getByRole('button', { name: 'Scan' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
-    // Imported folders start collapsed
-    await insomnia.navigationSidebar.expandAllFolders();
 
     await insomnia.navigationSidebar.openWorkspaceActionsDropdown('Pre-request Scripts');
     await page.getByRole('menuitemradio', { name: 'Export', exact: true }).click();
@@ -64,8 +62,6 @@ test.describe('test hidden window handling', () => {
     await page.locator('[data-test-id="import-from-clipboard"]').click();
     await page.getByRole('button', { name: 'Scan' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
-    // Imported folders start collapsed
-    await insomnia.navigationSidebar.expandAllFolders();
 
     await page.getByTestId('settings-button').click();
     await page.getByLabel('Request timeout (ms)').fill('1000');
@@ -103,8 +99,6 @@ test.describe('test hidden window handling', () => {
     await page.locator('[data-test-id="import-from-clipboard"]').click();
     await page.getByRole('button', { name: 'Scan' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
-    // Imported folders start collapsed
-    await insomnia.navigationSidebar.expandAllFolders();
 
     // update timeout
     await page.getByTestId('settings-button').click();
