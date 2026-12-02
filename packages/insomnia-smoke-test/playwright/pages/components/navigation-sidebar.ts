@@ -184,7 +184,8 @@ export class NavigationSidebar {
    * Makes a request or folder row reachable: expands the folders above it and scrolls the tree until it is rendered.
    * Folders start collapsed until they are toggled in the app (e.g. after an import or a sync), and the tree is
    * virtualized, so rows below the rendered window are not in the DOM at all.
-   * Expands the folder chain of every request or folder with this name in the open collection (or in `workspaceName`).
+   * Expands the folder chain of every request or folder with this name in `workspaceName`, else in the open collection,
+   * else anywhere in the tree.
    */
   async revealRequestOrFolder(requestOrGroupName: string, workspaceName?: string): Promise<void> {
     const findFolderChains = () =>
@@ -201,22 +202,24 @@ export class NavigationSidebar {
           const docs = (
             await Promise.all(types.map(type => window.database.invoke<Doc[]>('find', type, query)))
           ).flat();
-          const chains: string[][] = [];
+          const chains: { inActiveWorkspace: boolean; folderNames: string[] }[] = [];
           for (const doc of docs) {
             // Leaf to root, starting with the doc itself
             const ancestors = await window.database.invoke<Doc[]>('withAncestors', doc, ['RequestGroup', 'Workspace']);
             const workspace = ancestors.find(ancestor => ancestor.type === 'Workspace');
-            const inScope = workspaceName ? workspace?.name === workspaceName : workspace?._id === activeWorkspaceId;
-            if (inScope || (!workspaceName && !activeWorkspaceId)) {
-              chains.push(
-                ancestors
+            if (!workspaceName || workspace?.name === workspaceName) {
+              chains.push({
+                inActiveWorkspace: workspace?._id === activeWorkspaceId,
+                folderNames: ancestors
                   .filter(ancestor => ancestor.type === 'RequestGroup' && ancestor._id !== doc._id)
                   .map(folder => folder.name)
                   .reverse(),
-              );
+              });
             }
           }
-          return chains;
+          // Prefer the open collection; other collections can be in the tree too
+          const activeChains = chains.filter(chain => chain.inActiveWorkspace);
+          return (activeChains.length > 0 ? activeChains : chains).map(chain => chain.folderNames);
         },
         {
           name: requestOrGroupName,
@@ -232,7 +235,7 @@ export class NavigationSidebar {
           folderChains = await findFolderChains();
           return folderChains.length;
         },
-        { message: `"${requestOrGroupName}" should exist in the open collection` },
+        { message: `"${requestOrGroupName}" should exist` },
       )
       .toBeGreaterThan(0);
 
