@@ -13,12 +13,14 @@ import { models } from 'insomnia-data';
 import type { PlatformKeyCombinations } from 'insomnia-data/common';
 import React, { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Collection, Header, Menu, MenuItem, MenuSection, MenuTrigger, Popover } from 'react-aria-components';
-import { useParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 
 import type { SerializableActionMeta } from '~/common/plugins/bridge-types';
 import { findSpecOperationForRequest, type SpecOperationLocation } from '~/common/spec-operation';
 import { useRequestDuplicateActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.request.$requestId.duplicate';
 import { AnalyticsEvent } from '~/ui/analytics';
+import { useCreateExample } from '~/ui/hooks/use-example-mutations';
+import { buildResourceUrl } from '~/ui/hooks/use-insomnia-navigation';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { plugins } from '~/ui/plugins/renderer-bridge';
@@ -69,10 +71,11 @@ export const RequestActionsDropdown = ({
   const { hotKeyRegistry } = settings;
   const [actionPlugins, setActionPlugins] = useState<SerializableActionMeta[]>([]);
   const duplicateRequestFetcher = useRequestDuplicateActionFetcher();
-
   const { organizationId } = useParams() as {
     organizationId: string;
   };
+  const createExampleMutation = useCreateExample();
+  const navigate = useNavigate();
 
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
@@ -92,6 +95,15 @@ export const RequestActionsDropdown = ({
         shouldNavigate: true,
       },
     );
+  };
+
+  const addExample = async () => {
+    try {
+      const example = await createExampleMutation.mutateAsync({ requestId: request._id });
+      navigate(buildResourceUrl({ organizationId, projectId, workspaceId, resource: example }));
+    } catch {
+      // The mutation has already reported the failure.
+    }
   };
 
   const specPosition = useMemo<SpecOperationLocation | null>(() => {
@@ -300,6 +312,16 @@ export const RequestActionsDropdown = ({
           icon: 'thumbtack',
           hint: hotKeyRegistry.request_togglePin,
         },
+        ...(isRequest(request) && models.example.canHostExamples(request)
+          ? [
+              {
+                id: 'AddExample',
+                name: 'Add Example',
+                action: addExample,
+                icon: 'code' as IconName,
+              },
+            ]
+          : []),
         {
           id: 'Duplicate',
           name: 'Duplicate',
