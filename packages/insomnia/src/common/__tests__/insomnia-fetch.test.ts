@@ -29,6 +29,53 @@ describe('insomniaFetch', () => {
     expect(init.headers['X-Session-Id']).toBe('ses_123');
   });
 
+  it('JSON-encodes plain data and sets the JSON content type', async () => {
+    const impl = vi.fn().mockResolvedValue(jsonResponse({}));
+    setFetchImplementation(impl);
+
+    await insomniaFetch({
+      method: 'POST',
+      path: '/v1/test',
+      sessionId: null,
+      origin: 'https://api.test',
+      data: { a: 1 },
+    });
+
+    const [, init] = impl.mock.calls[0];
+    expect(init.body).toBe('{"a":1}');
+    expect(init.headers['Content-Type']).toBe('application/json');
+  });
+
+  it('sends raw bodies untouched and does not force the JSON content type', async () => {
+    const impl = vi.fn().mockResolvedValue(jsonResponse({}));
+    setFetchImplementation(impl);
+    const data = new URLSearchParams({ grant_type: 'refresh_token' });
+
+    await insomniaFetch({ method: 'POST', path: '/token', sessionId: null, origin: 'https://auth.test', data });
+
+    const [, init] = impl.mock.calls[0];
+    expect(init.body).toBe(data);
+    expect(init.headers).not.toHaveProperty('Content-Type');
+  });
+
+  it('keeps a caller-provided content type', async () => {
+    const impl = vi.fn().mockResolvedValue(jsonResponse({}));
+    setFetchImplementation(impl);
+
+    await insomniaFetch({
+      method: 'POST',
+      path: '/x',
+      sessionId: null,
+      origin: 'https://api.test',
+      data: { a: 1 },
+      headers: { 'content-type': 'application/vnd.api+json' },
+    });
+
+    const [, init] = impl.mock.calls[0];
+    expect(init.headers['content-type']).toBe('application/vnd.api+json');
+    expect(init.headers).not.toHaveProperty('Content-Type');
+  });
+
   it('appends the error cause to opaque fetch failures', async () => {
     setFetchImplementation(() => {
       const err = new TypeError('fetch failed');
