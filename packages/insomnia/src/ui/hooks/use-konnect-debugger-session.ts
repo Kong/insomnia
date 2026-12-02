@@ -14,7 +14,7 @@ import {
 } from '~/konnect/debug-session-query';
 import { type DebugSessionState, deriveSessionState, getDebugSessionStartedAt } from '~/konnect/debug-trace-helper';
 import { useServerDataQueryClient } from '~/ui/context/app/server-data-context';
-import uiEventBus, { KONNECT_PAT_CHANGE } from '~/ui/event-bus';
+import uiEventBus, { KONNECT_AUTH_CHANGE } from '~/ui/event-bus';
 import { useServerQuery } from '~/ui/hooks/use-query';
 
 const AUTH_KINDS = new Set(['unauthorized', 'forbidden']);
@@ -48,7 +48,7 @@ export function useKonnectDebuggerSession({
 
   // Subscribe to Konnect PAT changes and update accordingly
   useEffect(() => {
-    return uiEventBus.on(KONNECT_PAT_CHANGE, (newPat: string) => {
+    return uiEventBus.on(KONNECT_AUTH_CHANGE, (newPat: string) => {
       setPat(newPat);
     });
   }, []);
