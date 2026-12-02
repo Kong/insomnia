@@ -77,6 +77,7 @@ import {
   upsertLiveItem,
 } from '~/ui/runner-execution-store';
 import { moveAfter, moveBefore } from '~/ui/utils';
+import { redirectIfResourceMoved } from '~/ui/utils/resource-location';
 
 import type { Route } from './+types/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.runner';
 
@@ -908,6 +909,19 @@ export const Runner: FC = () => {
 };
 
 export default Runner;
+
+// A folder runner's URL captures the folder's collection and project once, so it goes stale when the
+// folder is moved to another collection (or a collection in another project) while the tab is open.
+// Redirect to the same runner at the folder's real location so the page and its breadcrumb follow it.
+export async function clientLoader({ params, request }: Route.ClientLoaderArgs) {
+  const { projectId, workspaceId } = params;
+  const folderId = new URL(request.url).searchParams.get('folder');
+  const folder = folderId ? await services.requestGroup.getById(folderId) : null;
+  if (folder) {
+    await redirectIfResourceMoved(folder, { projectId, workspaceId }, request);
+  }
+  return null;
+}
 
 export interface runCollectionActionParams {
   requests: RequestRow[];

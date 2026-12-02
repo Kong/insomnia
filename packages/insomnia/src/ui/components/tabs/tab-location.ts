@@ -28,7 +28,7 @@ export const buildTabLocationUpdates = (tabs: BaseTab[], location: TabLocation) 
 // the tab wasn't synced, then a route guard redirected to the real location), builds the patch that
 // persists the route's location onto the tab. Returns null unless the route is known to be accurate:
 // its workspace belongs to its project, and its resource lives in that workspace (routes without a
-// loader guard, such as a folder runner, can still sit on a stale workspace).
+// loader guard can still sit on a stale workspace).
 export const getRouteTabLocationUpdate = async (
   tab: BaseTab,
   { project, workspace, resource }: NavigationResources,
