@@ -108,6 +108,12 @@ export const getOauthRelayUrl = () => env.OAUTH_RELAY_URL || 'https://app.insomn
 
 // API
 export const getApiBaseURL = () => env.INSOMNIA_API_URL || 'https://api.insomnia.rest';
+// Dev-only: routes insomnia-api requests to a dev swimlane deployment
+export const getApiSwimlane = () => env.INSOMNIA_API_LANE || '';
+export const getApiSwimlaneHeaders = (): Record<string, string> => {
+  const lane = getApiSwimlane();
+  return lane ? { 'X-Insomnia-Lane': lane } : {};
+};
 export const getMockServiceURL = () => env.INSOMNIA_MOCK_API_URL || 'https://mock.insomnia.run';
 
 export const getMockServiceBinURL = (mockServer: MockServer, path: string) => {
