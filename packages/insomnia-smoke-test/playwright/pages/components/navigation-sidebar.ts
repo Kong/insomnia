@@ -187,37 +187,54 @@ export class NavigationSidebar {
    * Expands the folder chain of every request or folder with this name in the open collection (or in `workspaceName`).
    */
   async revealRequestOrFolder(requestOrGroupName: string, workspaceName?: string): Promise<void> {
-    const activeWorkspaceId = /\/workspace\/(wrk_[^/?#]+)/.exec(this.page.url())?.[1];
-    const folderChains = await this.page.evaluate(
-      async ({ name, workspaceName, activeWorkspaceId }) => {
-        interface Doc {
-          _id: string;
-          type: string;
-          name: string;
-        }
-        const types = ['Request', 'GrpcRequest', 'WebSocketRequest', 'SocketIORequest', 'RequestGroup'];
-        // Rows are labelled with the name, or the URL for an unnamed request
-        const query = { $or: [{ name }, { name: '', url: name }] };
-        const docs = (await Promise.all(types.map(type => window.database.invoke<Doc[]>('find', type, query)))).flat();
-        const chains: string[][] = [];
-        for (const doc of docs) {
-          // Leaf to root, starting with the doc itself
-          const ancestors = await window.database.invoke<Doc[]>('withAncestors', doc, ['RequestGroup', 'Workspace']);
-          const workspace = ancestors.find(ancestor => ancestor.type === 'Workspace');
-          const inScope = workspaceName ? workspace?.name === workspaceName : workspace?._id === activeWorkspaceId;
-          if (inScope || (!workspaceName && !activeWorkspaceId)) {
-            chains.push(
-              ancestors
-                .filter(ancestor => ancestor.type === 'RequestGroup' && ancestor._id !== doc._id)
-                .map(folder => folder.name)
-                .reverse(),
-            );
+    const findFolderChains = () =>
+      this.page.evaluate(
+        async ({ name, workspaceName, activeWorkspaceId }) => {
+          interface Doc {
+            _id: string;
+            type: string;
+            name: string;
           }
-        }
-        return chains;
-      },
-      { name: requestOrGroupName, workspaceName, activeWorkspaceId },
-    );
+          const types = ['Request', 'GrpcRequest', 'WebSocketRequest', 'SocketIORequest', 'RequestGroup'];
+          // Rows are labelled with the name, or the URL for an unnamed request
+          const query = { $or: [{ name }, { name: '', url: name }] };
+          const docs = (
+            await Promise.all(types.map(type => window.database.invoke<Doc[]>('find', type, query)))
+          ).flat();
+          const chains: string[][] = [];
+          for (const doc of docs) {
+            // Leaf to root, starting with the doc itself
+            const ancestors = await window.database.invoke<Doc[]>('withAncestors', doc, ['RequestGroup', 'Workspace']);
+            const workspace = ancestors.find(ancestor => ancestor.type === 'Workspace');
+            const inScope = workspaceName ? workspace?.name === workspaceName : workspace?._id === activeWorkspaceId;
+            if (inScope || (!workspaceName && !activeWorkspaceId)) {
+              chains.push(
+                ancestors
+                  .filter(ancestor => ancestor.type === 'RequestGroup' && ancestor._id !== doc._id)
+                  .map(folder => folder.name)
+                  .reverse(),
+              );
+            }
+          }
+          return chains;
+        },
+        {
+          name: requestOrGroupName,
+          workspaceName,
+          activeWorkspaceId: /\/workspace\/(wrk_[^/?#]+)/.exec(this.page.url())?.[1],
+        },
+      );
+    // Right after an import the documents may not be written yet, so wait until the target exists
+    let folderChains: string[][] = [];
+    await expect
+      .poll(
+        async () => {
+          folderChains = await findFolderChains();
+          return folderChains.length;
+        },
+        { message: `"${requestOrGroupName}" should exist in the open collection` },
+      )
+      .toBeGreaterThan(0);
 
     for (const folderName of new Set(folderChains.flat())) {
       const folderRow = await this.scrollRowIntoView(this.requestRow(folderName, workspaceName));
