@@ -428,7 +428,7 @@ async function performLogin(organizationId: string) {
   }
 
   const existing = await services.oAuth2Token.getOrCreateByParentId(organizationId);
-  await services.oAuth2Token.update(existing, toTokenPatch(tokenResponse));
+  await services.oAuth2Token.update(existing, toTokenPatch(tokenResponse, existing.refreshToken));
 }
 
 export async function login(organizationId: string): Promise<KonnectOAuthLoginResult> {
