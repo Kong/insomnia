@@ -192,7 +192,7 @@ function ErrorState({
 export const RequestPluginsTab = ({ activeRequest, activeWorkspace, activeProject }: Props) => {
   const [deckModal, setDeckModal] = useState<DeckModalState | null>(null);
   const syncedRoute = resolveKonnectSyncedRoute(activeRequest, activeWorkspace, activeProject);
-  const { status, plugins, availableSuggestionNames, availabilityStatus, error, missingPat, isRefreshing, refresh } =
+  const { status, plugins, availableSuggestionNames, availabilityStatus, error, missingAuth, isRefreshing, refresh } =
     useKonnectPlugins(syncedRoute);
 
   if (!activeProject?.konnectControlPlaneId) {
@@ -224,9 +224,11 @@ export const RequestPluginsTab = ({ activeRequest, activeWorkspace, activeProjec
   if (status === 'error') {
     return (
       <ErrorState
-        title={missingPat ? 'Konnect personal access token required' : 'Failed to load plugins'}
+        title={
+          missingAuth ? 'No Konnect credential is configured or the existing one is invalid' : 'Failed to load plugins'
+        }
         detail={
-          missingPat
+          missingAuth
             ? 'Configure a personal access token in Kong Konnect settings, then retry.'
             : (error ?? 'Konnect did not return an error message.')
         }
@@ -306,9 +308,9 @@ export const RequestPluginsTab = ({ activeRequest, activeWorkspace, activeProjec
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-xs font-medium text-(--color-danger)">Failed to refresh plugins.</span>
             <span className="text-xs text-(--hl)">{error}</span>
-            {missingPat && (
+            {missingAuth && (
               <span className="text-xs text-(--hl)">
-                Configure a Konnect personal access token in Kong Konnect settings.
+                Sign in Konnect or configure a personal access token in Kong Konnect settings.
               </span>
             )}
           </div>
