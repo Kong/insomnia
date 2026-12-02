@@ -288,7 +288,7 @@ describe('importRaw()', () => {
 
   describe('collection-level properties when importing to an existing workspace', () => {
     const existingProperties = {
-      headers: [{ name: 'X-Existing', value: 'keep' }],
+      headers: [{ id: 'h-existing', name: 'X-Existing', value: 'keep' }],
       preRequestScript: 'console.log("existing before");',
       afterResponseScript: 'console.log("existing after");',
       authentication: { type: 'basic', username: 'existing', password: 'existing' } as const,
@@ -302,16 +302,22 @@ describe('importRaw()', () => {
       return scanResult;
     };
 
-    it('discards the imported properties by default', async () => {
+    it('appends headers but discards scripts and authentication by default', async () => {
       const existingWorkspace = await services.workspace.create(existingProperties);
       await scanCollectionPropertiesFixture();
 
       await importUtil.importResourcesToWorkspace({ workspaceId: existingWorkspace._id });
 
-      expect(await services.workspace.getById(existingWorkspace._id)).toMatchObject(existingProperties);
+      expect(await services.workspace.getById(existingWorkspace._id)).toMatchObject({
+        ...existingProperties,
+        headers: [
+          { id: 'h-existing', name: 'X-Existing', value: 'keep' },
+          { name: 'X-Collection', value: 'shared' },
+        ],
+      });
     });
 
-    it('replaces headers, scripts and authentication when overrideCollectionProperties is true', async () => {
+    it('appends headers and replaces scripts and authentication when overrideCollectionProperties is true', async () => {
       const existingWorkspace = await services.workspace.create(existingProperties);
       await scanCollectionPropertiesFixture();
 
@@ -321,13 +327,43 @@ describe('importRaw()', () => {
       });
 
       const expected = {
-        headers: [{ name: 'X-Collection', value: 'shared' }],
+        headers: [
+          { id: 'h-existing', name: 'X-Existing', value: 'keep' },
+          { name: 'X-Collection', value: 'shared' },
+        ],
         preRequestScript: 'console.log("before");',
         afterResponseScript: 'console.log("after");',
         authentication: { type: 'basic', username: 'user', password: 'pass' },
       };
       expect(await services.workspace.getById(existingWorkspace._id)).toMatchObject(expected);
       expect(returned).toMatchObject(expected);
+    });
+
+    it('replaces the description when overrideCollectionProperties is true', async () => {
+      const existingWorkspace = await services.workspace.create({ ...existingProperties, description: 'old docs' });
+      const content = [
+        'type: collection.insomnia.rest/5.0',
+        'name: Description Only',
+        'meta:',
+        '  id: wrk_description_only',
+        '  description: new docs',
+        'schema_version: "5.1"',
+        'collection: []',
+        '',
+      ].join('\n');
+      const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+      expect(scanResult[0].errors.length).toBe(0);
+      expect(scanResult[0].workspaces?.some(importUtil.hasCollectionLevelProperties)).toBe(true);
+
+      await importUtil.importResourcesToWorkspace({
+        workspaceId: existingWorkspace._id,
+        overrideCollectionProperties: true,
+      });
+
+      expect(await services.workspace.getById(existingWorkspace._id)).toMatchObject({
+        ...existingProperties,
+        description: 'new docs',
+      });
     });
 
     it('keeps existing properties that the import does not define', async () => {
@@ -354,7 +390,77 @@ describe('importRaw()', () => {
 
       expect(await services.workspace.getById(existingWorkspace._id)).toMatchObject({
         ...existingProperties,
-        headers: [{ name: 'X-Imported', value: 'imported' }],
+        headers: [
+          { id: 'h-existing', name: 'X-Existing', value: 'keep' },
+          { name: 'X-Imported', value: 'imported' },
+        ],
+      });
+    });
+
+    describe('header appending', () => {
+      const importHeaders = async (headers: { name: string; value: string; disabled?: boolean }[]) => {
+        const content = JSON.stringify({
+          _type: 'export',
+          __export_format: 4,
+          resources: [
+            { _id: 'wrk_header_merge', _type: 'workspace', parentId: null, name: 'Header Merge', scope: 'collection', headers },
+          ],
+        });
+        const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+        expect(scanResult[0].errors.length).toBe(0);
+      };
+
+      it('always appends imported headers without an id, even when the name already exists', async () => {
+        const existingWorkspace = await services.workspace.create({
+          headers: [{ id: 'h-same', name: 'X-Same', value: 'existing' }],
+        });
+        await importHeaders([{ name: 'X-Same', value: 'imported' }]);
+
+        await importUtil.importResourcesToWorkspace({
+          workspaceId: existingWorkspace._id,
+          overrideCollectionProperties: true,
+        });
+
+        expect((await services.workspace.getById(existingWorkspace._id))?.headers).toMatchObject([
+          { id: 'h-same', name: 'X-Same', value: 'existing' },
+          { name: 'X-Same', value: 'imported' },
+        ]);
+      });
+
+      it('appends into a workspace that has no headers yet', async () => {
+        const existingWorkspace = await services.workspace.create({});
+        await importHeaders([
+          { name: 'X-One', value: '1' },
+          { name: 'X-Two', value: '2' },
+        ]);
+
+        await importUtil.importResourcesToWorkspace({
+          workspaceId: existingWorkspace._id,
+          overrideCollectionProperties: true,
+        });
+
+        expect((await services.workspace.getById(existingWorkspace._id))?.headers).toMatchObject([
+          { name: 'X-One', value: '1' },
+          { name: 'X-Two', value: '2' },
+        ]);
+      });
+
+      it('appends imported headers when overrideCollectionProperties is false', async () => {
+        const existingWorkspace = await services.workspace.create({
+          headers: [{ id: 'h-first', name: 'X-First', value: 'old' }],
+        });
+        await importHeaders([
+          { name: 'X-First', value: 'new' },
+          { name: 'X-Imported', value: 'imported' },
+        ]);
+
+        await importUtil.importResourcesToWorkspace({ workspaceId: existingWorkspace._id });
+
+        expect((await services.workspace.getById(existingWorkspace._id))?.headers).toMatchObject([
+          { id: 'h-first', name: 'X-First', value: 'old' },
+          { name: 'X-First', value: 'new' },
+          { name: 'X-Imported', value: 'imported' },
+        ]);
       });
     });
   });
@@ -403,12 +509,45 @@ describe('importRaw()', () => {
 
     const projectWorkspaces = await services.workspace.listByParentId(projectToImportTo._id);
 
-    const requestGroups = await services.requestGroup.findByParentId(projectWorkspaces[0]._id);
-    const requests = await services.request.findByParentId(requestGroups[0]._id);
+    expect(await services.requestGroup.findByParentId(projectWorkspaces[0]._id)).toHaveLength(0);
+    const requests = await services.request.findByParentId(projectWorkspaces[0]._id);
 
     expect(requests[0]).toMatchObject({
       url: 'https://insomnia.rest',
     });
+  });
+
+  it('should import postman collection auth and scripts to the new workspace', async () => {
+    const fixturePath = path.join(
+      __dirname,
+      '..',
+      '__fixtures__',
+      'postman',
+      'collection-with-auth-and-scripts-v2_1-input.json',
+    );
+    const content = fs.readFileSync(fixturePath, 'utf8').toString();
+    const projectToImportTo = await services.project.create();
+
+    const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+    expect(scanResult[0].type?.id).toBe('postman');
+    expect(scanResult[0].errors.length).toBe(0);
+
+    await importUtil.importResourcesToProject({ projectId: projectToImportTo._id });
+
+    const [workspace] = await services.workspace.listByParentId(projectToImportTo._id);
+    expect(workspace).toMatchObject({
+      name: 'Collection With Auth And Scripts',
+      description: 'Collection docs',
+      scope: 'collection',
+      authentication: { type: 'bearer', token: 'collection-token' },
+    });
+    expect(workspace.preRequestScript).toContain('collection pre');
+    expect(workspace.afterResponseScript).toContain('collection post');
+
+    const folders = await services.requestGroup.findByParentId(workspace._id);
+    expect(folders.map(f => f.name)).toEqual(['Folder']);
+    const topLevelRequests = await services.request.findByParentId(workspace._id);
+    expect(topLevelRequests.map(r => r.name)).toEqual(['Top level request']);
   });
 
   it('should import a postman collection to an existing workspace', async () => {
@@ -430,8 +569,7 @@ describe('importRaw()', () => {
       workspaceId: existingWorkspace._id,
     });
 
-    const requestGroups = await services.requestGroup.findByParentId(existingWorkspace._id);
-    const requests = await services.request.findByParentId(requestGroups[0]._id);
+    const requests = await services.request.findByParentId(existingWorkspace._id);
 
     expect(requests[0]).toMatchObject({
       url: 'https://insomnia.rest',
