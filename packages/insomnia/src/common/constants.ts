@@ -136,6 +136,8 @@ export const getCioCdnUrl = () => 'https://cdp-eu.customer.io';
 export const getKonnectApiUrl = () => env.KONNECT_API_URL || 'api.konghq.com';
 export const getKonnectCloudOrigin = () =>
   (env.KONNECT_CLOUD_ORIGIN || 'https://cloud.konghq.com').replace(/\/+$/, '');
+export const getKonnectGlobalAuthServer = () =>
+  (env.KONNECT_GLOBAL_AUTH_SERVER || 'https://konnect-global.us.identity.konghq.com').replace(/\/+$/, '');
 export const getKongDocsOrigin = () =>
   (env.KONG_DOCS_ORIGIN || 'https://developer.konghq.com').replace(/\/+$/, '');
 export const getKonnectApiRegions = (): string[] => {
