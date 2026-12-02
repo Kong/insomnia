@@ -2,7 +2,15 @@ import { initDatabase, services } from 'insomnia-data';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mainDatabase } from '../../database.main';
-import { discoverOIDCConfiguration, getDiscoveryUrl, login } from '../oauth';
+import {
+  clearOIDCConfigurationCache,
+  discoverOIDCConfiguration,
+  getAccessToken,
+  getDiscoveryUrl,
+  getTokenStatus,
+  login,
+  logout,
+} from '../oauth';
 
 const { secrets, browser } = vi.hoisted(() => ({
   secrets: new Map<string, string>(),
@@ -86,6 +94,7 @@ const approve = (authorizationUrl: URL, overrides: Record<string, string> = {}) 
 beforeEach(async () => {
   await initDatabase(mainDatabase, { inMemoryOnly: true }, true);
   secrets.clear();
+  clearOIDCConfigurationCache();
   calls = [];
   routes = {
     [getDiscoveryUrl()]: () => ({ body: discoveryDocument }),
@@ -112,6 +121,30 @@ describe('discoverOIDCConfiguration', () => {
     expect(callsTo(`${AUTH_SERVER}/auth/.well-known/openid-configuration`)).toHaveLength(1);
     expect(config.tokenEndpoint).toBe(discoveryDocument.token_endpoint);
     expect(config.scope).toBe('openid konnect:read konnect:write offline_access');
+  });
+
+  it('caches the configuration until the TTL expires', async () => {
+    vi.useFakeTimers();
+    try {
+      await discoverOIDCConfiguration();
+      await discoverOIDCConfiguration();
+      expect(callsTo(getDiscoveryUrl())).toHaveLength(1);
+
+      vi.advanceTimersByTime(60 * 60 * 1000 + 1);
+      await discoverOIDCConfiguration();
+      expect(callsTo(getDiscoveryUrl())).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not cache failures', async () => {
+    routes[getDiscoveryUrl()] = () => ({ status: 503 });
+    await expect(discoverOIDCConfiguration()).rejects.toMatchObject({ code: 'discovery_failed' });
+    routes[getDiscoveryUrl()] = () => ({ body: discoveryDocument });
+    await expect(discoverOIDCConfiguration()).resolves.toMatchObject({
+      tokenEndpoint: discoveryDocument.token_endpoint,
+    });
   });
 
   it('drops optional scopes the server does not support', async () => {
@@ -320,6 +353,183 @@ describe('login', () => {
       body: { error: 'invalid_client', error_description: 'unknown client' },
     });
     expect(await login(ORG_ID)).toMatchObject({ ok: false, code: 'token_exchange_failed' });
+    expect(secrets.has('konnectDynamicOAuthClient')).toBe(false);
+  });
+});
+
+describe('getAccessToken', () => {
+  const seedClient = (client: Record<string, unknown> = {}) =>
+    secrets.set(
+      'konnectDynamicOAuthClient',
+      JSON.stringify({
+        authServer: AUTH_SERVER,
+        redirectUri: REDIRECT_URI,
+        scope: 'openid konnect:read konnect:write offline_access',
+        clientId: 'client-1',
+        tokenEndpointAuthMethod: 'none',
+        ...client,
+      }),
+    );
+  const seedToken = async (patch: Record<string, unknown>) => {
+    const token = await services.oAuth2Token.getOrCreateByParentId(ORG_ID);
+    await services.oAuth2Token.update(token, patch);
+  };
+
+  it('returns null when nothing is stored', async () => {
+    expect(await getAccessToken(ORG_ID)).toBeNull();
+  });
+
+  it('returns a still-valid token without calling the network', async () => {
+    const expiresAt = Date.now() + 3_600_000;
+    await seedToken({ accessToken: 'valid', refreshToken: 'r', expiresAt });
+    expect(await getAccessToken(ORG_ID)).toEqual({ accessToken: 'valid', expiresAt });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refreshes an expired token and keeps the refresh token when none is rotated in', async () => {
+    seedClient();
+    await seedToken({ accessToken: 'old', refreshToken: 'refresh-1', expiresAt: Date.now() - 1000 });
+    routes[discoveryDocument.token_endpoint] = () => ({ body: { access_token: 'new', expires_in: 3600 } });
+
+    expect((await getAccessToken(ORG_ID))?.accessToken).toBe('new');
+
+    expect(bodyOf(callsTo(discoveryDocument.token_endpoint)[0].init)).toMatchObject({
+      grant_type: 'refresh_token',
+      refresh_token: 'refresh-1',
+      client_id: 'client-1',
+    });
+    expect(await services.oAuth2Token.getByParentId(ORG_ID)).toMatchObject({
+      accessToken: 'new',
+      refreshToken: 'refresh-1',
+    });
+  });
+
+  it('refreshes with client_secret_basic for a stored confidential client', async () => {
+    seedClient({ clientSecret: 'secret-1', tokenEndpointAuthMethod: 'client_secret_basic' });
+    await seedToken({ accessToken: 'old', refreshToken: 'refresh-1', expiresAt: Date.now() - 1000 });
+    routes[getDiscoveryUrl()] = () => ({
+      body: { ...discoveryDocument, token_endpoint_auth_methods_supported: ['client_secret_basic'] },
+    });
+    routes[discoveryDocument.token_endpoint] = () => ({ body: { access_token: 'new', expires_in: 3600 } });
+
+    expect((await getAccessToken(ORG_ID))?.accessToken).toBe('new');
+
+    const { init } = callsTo(discoveryDocument.token_endpoint)[0];
+    expect((init?.headers as Record<string, string>).Authorization).toBe(
+      `Basic ${Buffer.from('client-1:secret-1').toString('base64')}`,
+    );
+    const body = bodyOf(init);
+    expect(body).toMatchObject({ grant_type: 'refresh_token', refresh_token: 'refresh-1' });
+    expect(body).not.toHaveProperty('client_secret');
+    expect(body).not.toHaveProperty('client_id');
+  });
+
+  it('refreshes with client_secret_post for a stored confidential client', async () => {
+    seedClient({ clientSecret: 'secret-1', tokenEndpointAuthMethod: 'client_secret_post' });
+    await seedToken({ accessToken: 'old', refreshToken: 'refresh-1', expiresAt: Date.now() - 1000 });
+    routes[getDiscoveryUrl()] = () => ({
+      body: { ...discoveryDocument, token_endpoint_auth_methods_supported: ['client_secret_post'] },
+    });
+    routes[discoveryDocument.token_endpoint] = () => ({ body: { access_token: 'new', expires_in: 3600 } });
+
+    expect((await getAccessToken(ORG_ID))?.accessToken).toBe('new');
+
+    const { init } = callsTo(discoveryDocument.token_endpoint)[0];
+    expect((init?.headers as Record<string, string>).Authorization).toBeUndefined();
+    expect(bodyOf(init)).toMatchObject({ client_id: 'client-1', client_secret: 'secret-1' });
+  });
+
+  it('returns null without calling the network when the stored client has no auth method', async () => {
+    secrets.set(
+      'konnectDynamicOAuthClient',
+      JSON.stringify({ authServer: AUTH_SERVER, clientId: 'legacy', clientSecret: 's' }),
+    );
+    await seedToken({ accessToken: 'old', refreshToken: 'refresh-1', expiresAt: Date.now() - 1000 });
+
+    expect(await getAccessToken(ORG_ID)).toBeNull();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('stores a rotated refresh token', async () => {
+    seedClient();
+    await seedToken({ accessToken: 'old', refreshToken: 'refresh-1', expiresAt: Date.now() - 1000 });
+    routes[discoveryDocument.token_endpoint] = () => ({
+      body: { access_token: 'new', refresh_token: 'refresh-2', expires_in: 3600 },
+    });
+    await getAccessToken(ORG_ID);
+    expect((await services.oAuth2Token.getByParentId(ORG_ID))?.refreshToken).toBe('refresh-2');
+  });
+
+  it('shares one refresh between concurrent callers', async () => {
+    seedClient();
+    await seedToken({ accessToken: 'old', refreshToken: 'refresh-1', expiresAt: Date.now() - 1000 });
+    routes[discoveryDocument.token_endpoint] = () => ({ body: { access_token: 'new', expires_in: 3600 } });
+
+    const results = await Promise.all([getAccessToken(ORG_ID), getAccessToken(ORG_ID), getAccessToken(ORG_ID)]);
+
+    expect(results.every(r => r?.accessToken === 'new')).toBe(true);
+    expect(callsTo(discoveryDocument.token_endpoint)).toHaveLength(1);
+  });
+
+  it('signs in again with the browser when the refresh token is rejected', async () => {
+    seedClient();
+    await seedToken({ accessToken: 'old', refreshToken: 'revoked', expiresAt: Date.now() - 1000 });
+    routes[discoveryDocument.token_endpoint] = init =>
+      bodyOf(init).grant_type === 'refresh_token'
+        ? { status: 400, body: { error: 'invalid_grant' } }
+        : { body: { access_token: 'access-2', refresh_token: 'refresh-2', expires_in: 3600 } };
+
+    expect((await getAccessToken(ORG_ID))?.accessToken).toBe('access-2');
+    expect(await services.oAuth2Token.getByParentId(ORG_ID)).toMatchObject({
+      accessToken: 'access-2',
+      refreshToken: 'refresh-2',
+    });
+  });
+
+  it('forgets a revoked client on refresh and signs in again with a freshly registered one', async () => {
+    seedClient({ clientId: 'revoked-client' });
+    await seedToken({ accessToken: 'old', refreshToken: 'refresh-1', expiresAt: Date.now() - 1000 });
+    routes[discoveryDocument.token_endpoint] = init =>
+      bodyOf(init).client_id === 'revoked-client'
+        ? { status: 401, body: { error: 'invalid_client' } }
+        : { body: { access_token: 'access-2', refresh_token: 'refresh-2', expires_in: 3600 } };
+
+    expect((await getAccessToken(ORG_ID))?.accessToken).toBe('access-2');
+
+    expect(callsTo(discoveryDocument.registration_endpoint)).toHaveLength(1);
+    expect(JSON.parse(secrets.get('konnectDynamicOAuthClient')!).clientId).toBe('client-1');
+  });
+
+  it('drops the rejected token and surfaces the error when signing in again fails', async () => {
+    seedClient();
+    await seedToken({ accessToken: 'old', refreshToken: 'revoked', expiresAt: Date.now() - 1000 });
+    routes[discoveryDocument.token_endpoint] = () => ({ status: 400, body: { error: 'invalid_grant' } });
+    browser.respond = () => new Error('Canceled by user.');
+
+    await expect(getAccessToken(ORG_ID)).rejects.toMatchObject({ code: 'cancelled' });
+    expect(await services.oAuth2Token.getByParentId(ORG_ID)).toBeFalsy();
+  });
+
+  it('keeps the token and throws on a transient failure', async () => {
+    seedClient();
+    await seedToken({ accessToken: 'old', refreshToken: 'refresh-1', expiresAt: Date.now() - 1000 });
+    routes[discoveryDocument.token_endpoint] = () => ({ status: 503 });
+
+    await expect(getAccessToken(ORG_ID)).rejects.toMatchObject({ code: 'refresh_failed' });
+    expect((await services.oAuth2Token.getByParentId(ORG_ID))?.refreshToken).toBe('refresh-1');
+  });
+});
+
+describe('getTokenStatus / logout', () => {
+  it('reports connected after login and disconnected after logout', async () => {
+    expect((await getTokenStatus(ORG_ID)).state).toBe('none');
+    await login(ORG_ID);
+    expect((await getTokenStatus(ORG_ID)).state).toBe('valid');
+
+    await logout(ORG_ID);
+
+    expect((await getTokenStatus(ORG_ID)).state).toBe('none');
+    expect(await services.oAuth2Token.getByParentId(ORG_ID)).toBeFalsy();
     expect(secrets.has('konnectDynamicOAuthClient')).toBe(false);
   });
 });
