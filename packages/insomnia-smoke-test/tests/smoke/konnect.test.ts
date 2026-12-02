@@ -377,8 +377,10 @@ test.describe('Konnect plugin info', () => {
       page.getByRole('dialog', { name: 'The local encryption key is not available' }),
       async () => page.getByTestId('field-encryption-continue').click(),
     );
+    const plainRoute = { ...route, id: 'route-plain-e2e', name: 'flights-plain', paths: ['/flights-plain'] };
     await setKonnectFixtures(request, {
       controlPlanes: [{ ...controlPlane, proxy_urls: [{ host: '127.0.0.1', port: 4010, protocol: 'http' }] }],
+      routes: [...fixtures.routes, plainRoute],
       plugins: [
         plugin({
           id: 'plugin-service-rate-limit',
@@ -421,6 +423,8 @@ test.describe('Konnect plugin info', () => {
     await expect.soft(pane.getByText('16 of 20 left this minute')).toBeVisible();
     // The configured limit is 999; a config-derived number would fail here.
     await expect.soft(pane.getByText(/999/)).toBeHidden();
+    await pane.getByRole('button', { name: 'inferred' }).hover();
+    await expect.soft(page.getByText('Inferred from the response headers.')).toBeVisible();
 
     await page.getByRole('button', { name: 'Hide Plugins' }).click();
     await expect.soft(pane).toBeHidden();
@@ -430,56 +434,19 @@ test.describe('Konnect plugin info', () => {
 
     await page.getByRole('button', { name: 'Show Plugins' }).click();
     await expect.soft(pane).toBeVisible();
-  });
 
-  test('hides the plugins pane when the response has no rate limit headers', async ({ page, request }) => {
-    test.setTimeout(120_000);
-    await page.addLocatorHandler(
-      page.getByRole('dialog', { name: 'The local encryption key is not available' }),
-      async () => page.getByTestId('field-encryption-continue').click(),
-    );
-    const plainRoute = { ...route, id: 'route-plain-e2e', name: 'flights-plain', paths: ['/flights-plain'] };
-    await setKonnectFixtures(request, {
-      controlPlanes: [{ ...controlPlane, proxy_urls: [{ host: '127.0.0.1', port: 4010, protocol: 'http' }] }],
-      routes: [...fixtures.routes, plainRoute],
-      plugins: [
-        plugin({
-          id: 'plugin-plain-rate-limit',
-          name: 'rate-limiting',
-          route: { id: 'route-plain-e2e' },
-          config: { minute: 20 },
-        }),
-      ],
-    });
-
-    await page.getByRole('button', { name: 'Organizations' }).click();
-    await page.getByRole('option', { name: 'Control Planes' }).click();
-    await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByLabel('Personal Access Token').fill('kpat_test');
-    await page.getByRole('button', { name: 'Connect & Sync' }).click();
-
-    await expect.soft(page.getByTestId('project-node-E2E Control Plane')).toBeVisible({ timeout: 30_000 });
-    await dismissKonnectOnboarding(page);
-    await page.getByTestId('project-node-E2E Control Plane').click();
-    await page.getByTestId('workspace-node-flights-svc').click();
-    await page
-      .getByLabel('Expand flights-svc')
-      .click({ timeout: 1000 })
-      .catch(() => {});
     await page
       .getByLabel('Expand flights-plain')
       .click({ timeout: 1000 })
       .catch(() => {});
-
-    const requestRow = page.getByTestId('request-node-/flights-plain').first();
-    await expect.soft(requestRow).toBeVisible();
-    await requestRow.click();
-    await dismissKonnectOnboarding(page);
-
+    const plainRequestRow = page.getByTestId('request-node-/flights-plain').first();
+    await expect.soft(plainRequestRow).toBeVisible();
+    await plainRequestRow.click();
+    await expect.soft(page.getByText('http://127.0.0.1:4010/flights-plain')).toBeVisible();
     await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
 
     await expect.soft(page.getByText('200 OK')).toBeVisible({ timeout: 30_000 });
-    await expect.soft(page.getByTestId('konnect-plugins-pane')).toBeHidden();
+    await expect.soft(pane).toBeHidden();
     await expect.soft(page.getByRole('button', { name: /^Show Plugins$/ })).toBeHidden();
     await expect.soft(page.getByRole('button', { name: /^Hide Plugins$/ })).toBeHidden();
   });
