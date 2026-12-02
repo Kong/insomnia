@@ -21,6 +21,46 @@ describe('readRateLimitObservation', () => {
     ]);
   });
 
+  it('reads custom numeric window sizes from rate-limiting-advanced and orders windows by duration', () => {
+    const observation = readRateLimitObservation(
+      headers(
+        ['X-RateLimit-Limit-hour', '10'],
+        ['X-RateLimit-Remaining-hour', '3'],
+        ['X-RateLimit-Limit-minute', '5'],
+        ['X-RateLimit-Remaining-minute', '4'],
+        ['Retry-After', '46'],
+        ['RateLimit-Reset', '46'],
+        ['RateLimit-Remaining', '0'],
+        ['RateLimit-Limit', '1'],
+        ['X-RateLimit-Limit-10', '1'],
+        ['X-RateLimit-Remaining-10', '0'],
+      ),
+    );
+
+    expect(observation).toEqual({
+      windows: [
+        { unit: '10s', limit: 1, remaining: 0 },
+        { unit: 'minute', limit: 5, remaining: 4 },
+        { unit: 'hour', limit: 10, remaining: 3 },
+      ],
+      resetSeconds: 46,
+      retryAfterSeconds: 46,
+      headersUsed: [
+        'X-RateLimit-Limit-10',
+        'X-RateLimit-Remaining-10',
+        'X-RateLimit-Limit-Minute',
+        'X-RateLimit-Remaining-Minute',
+        'X-RateLimit-Limit-Hour',
+        'X-RateLimit-Remaining-Hour',
+        'RateLimit-Reset',
+        'Retry-After',
+      ],
+    });
+    expect(formatRateLimitObservation(observation!)).toBe(
+      '0 of 1 left in 10s, 4 of 5 left this minute, 3 of 10 left this hour, reset 46s after this response',
+    );
+  });
+
   it('keeps a window that only reports a remaining count', () => {
     const observation = readRateLimitObservation(headers(['X-RateLimit-Remaining-Minute', '4']));
 
