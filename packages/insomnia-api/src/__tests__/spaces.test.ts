@@ -10,12 +10,14 @@ const jsonResponse = (body: unknown) =>
 // against was the v3 SDK bypassing it and using Node's global fetch, which ignores the proxy
 // and OS certs, breaking login on proxy-restricted networks.
 const fetchApi = vi.fn();
+let extraHeaders: Record<string, string> = {};
 
 // `configureV3Client` is a one-time singleton, so configure it once for the whole file.
 configureV3Client({
   getBaseURL: () => 'https://api.example.test',
   getClientString: () => 'insomnia/test',
   generateRequestId: () => 'req_test',
+  getExtraHeaders: () => extraHeaders,
   fetchApi,
 });
 
@@ -23,6 +25,7 @@ describe('getSpaces', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     fetchApi.mockReset();
+    extraHeaders = {};
   });
 
   it('routes SDK requests through the configured proxy-aware fetch, not the global fetch', async () => {
@@ -65,5 +68,15 @@ describe('getSpaces', () => {
 
     expect(fetchApi).toHaveBeenCalledTimes(2);
     expect(spaces.map(s => s.id)).toEqual(['org_1', 'org_2']);
+  });
+
+  it('adds the configured extra headers to SDK requests', async () => {
+    extraHeaders = { 'X-Insomnia-Lane': 'sl' };
+    fetchApi.mockResolvedValue(jsonResponse({ data: [], meta: { page: { next: null } } }));
+
+    await getSpaces({ sessionId: 'sess_xyz' });
+
+    const [, init] = fetchApi.mock.calls[0];
+    expect(new Headers(init.headers).get('X-Insomnia-Lane')).toBe('sl');
   });
 });

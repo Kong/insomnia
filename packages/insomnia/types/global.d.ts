@@ -25,6 +25,7 @@ type RendererEnv = {
   OAUTH_REDIRECT_URL: string | undefined;
   OAUTH_RELAY_URL: string | undefined;
   INSOMNIA_API_URL: string | undefined;
+  INSOMNIA_API_LANE: string | undefined;
   INSOMNIA_MOCK_API_URL: string | undefined;
   INSOMNIA_AI_URL: string | undefined;
   KONNECT_API_URL: string | undefined;

@@ -489,6 +489,8 @@ const env: Window['env'] = {
   OAUTH_RELAY_URL: process.env.OAUTH_RELAY_URL,
   // Service URL overrides: allow dev/CI to target local or staging backends
   INSOMNIA_API_URL: process.env.INSOMNIA_API_URL,
+  // Dev swimlane name: sent as X-Insomnia-Lane on insomnia-api requests
+  INSOMNIA_API_LANE: process.env.INSOMNIA_API_LANE,
   INSOMNIA_MOCK_API_URL: process.env.INSOMNIA_MOCK_API_URL,
   INSOMNIA_AI_URL: process.env.INSOMNIA_AI_URL,
   KONNECT_API_URL: process.env.KONNECT_API_URL,

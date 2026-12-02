@@ -1,6 +1,12 @@
 import { type FetchConfig, ResponseFailError } from 'insomnia-api';
 
-import { getApiBaseURL, getClientString, INSOMNIA_FETCH_TIME_OUT, PLAYWRIGHT_TEST } from './constants';
+import {
+  getApiBaseURL,
+  getApiSwimlaneHeaders,
+  getClientString,
+  INSOMNIA_FETCH_TIME_OUT,
+  PLAYWRIGHT_TEST,
+} from './constants';
 import { generateId } from './misc';
 
 type FetchImplementation = (input: string, init?: RequestInit) => Promise<Response>;
@@ -45,6 +51,8 @@ export async function insomniaFetch<T = void>({
       ...(data ? { 'Content-Type': 'application/json' } : {}),
       ...(organizationId ? { 'X-Insomnia-Org-Id': organizationId } : {}),
       ...(PLAYWRIGHT_TEST ? { 'X-Mockbin-Test': 'true' } : {}),
+      // Only attach the lane header to insomnia-api, not to other origins passed in
+      ...(!origin || origin === getApiBaseURL() ? getApiSwimlaneHeaders() : {}),
     },
     ...(data ? { body: JSON.stringify(data) } : {}),
     signal: AbortSignal.timeout(timeout),
