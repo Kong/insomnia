@@ -1,8 +1,8 @@
-import { initDatabase } from 'insomnia-data';
+import { initDatabase, services } from 'insomnia-data';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mainDatabase } from '../../database.main';
-import { getDiscoveryUrl, login } from '../oauth';
+import { getAccessToken, getDiscoveryUrl, login } from '../oauth';
 
 const { secrets, browser } = vi.hoisted(() => ({
   secrets: new Map<string, string>(),
@@ -155,5 +155,30 @@ describe('login with a stored client', () => {
     expect(await login(ORG_ID)).toMatchObject({ ok: false, code: 'token_exchange_failed' });
 
     expect(secrets.has(CLIENT_KEY)).toBe(false);
+  });
+});
+
+describe('refresh with a revoked client', () => {
+  it('forgets the client and signs in again with a freshly registered one', async () => {
+    seedClient('revoked-client');
+    const token = await services.oAuth2Token.getOrCreateByParentId(ORG_ID);
+    await services.oAuth2Token.update(token, {
+      accessToken: 'old',
+      refreshToken: 'refresh-1',
+      expiresAt: Date.now() - 1000,
+    });
+    routes[TOKEN_URL] = body => {
+      if (body.client_id === 'revoked-client') {
+        return unknownClient();
+      }
+      return { body: { access_token: 'access-2', refresh_token: 'refresh-2', expires_in: 3600 } };
+    };
+
+    expect((await getAccessToken(ORG_ID))?.accessToken).toBe('access-2');
+
+    expect(callsTo(REGISTER_URL)).toHaveLength(1);
+    expect(browser.opened).toHaveLength(1);
+    expect(browser.opened[0].searchParams.get('client_id')).toBe('new-client');
+    expect(storedClientId()).toBe('new-client');
   });
 });
