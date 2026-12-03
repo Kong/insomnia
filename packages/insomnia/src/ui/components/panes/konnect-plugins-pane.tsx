@@ -51,7 +51,11 @@ export const KonnectPluginsPane = ({
                 offset={8}
               >
                 <div className="flex flex-col gap-1 text-left">
-                  <span>Inferred from the response headers.</span>
+                  <span>
+                    {entry.id === 'acl'
+                      ? 'Inferred from the response status and body.'
+                      : 'Inferred from the response headers.'}
+                  </span>
                   <span>Read from:</span>
                   <div className="flex flex-col">
                     {entry.headersUsed.map(name => (
