@@ -442,6 +442,7 @@ export const GitBranchesModal: FC<Props> = ({ currentBranch, branches, onClose }
                       id={item.id}
                       key={item.key}
                       textValue={item.name}
+                      data-testid={`git-legacy-local-branch-${item.name}`}
                       className="w-full p-2 transition-colors focus:bg-(--hl-sm) focus:outline-hidden"
                     >
                       <LocalBranchItem
