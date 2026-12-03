@@ -162,7 +162,7 @@ export const RequestGroupPane: FC = () => {
             <RequestHeadersEditor
               bulk={false}
               request={activeRequestGroup}
-              onChange={patch => patchGroup(activeRequestGroup._id, { headers: patch.headers })}
+              onChange={patch => patchGroup(activeRequestGroup._id, patch)}
             />
           </ErrorBoundary>
         </TabPanel>

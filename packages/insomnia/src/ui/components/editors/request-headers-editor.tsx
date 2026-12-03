@@ -8,7 +8,7 @@ import {
   type WebSocketRequest,
   type Workspace,
 } from 'insomnia-data';
-import React, { type FC, useCallback } from 'react';
+import React, { type FC, useCallback, useMemo } from 'react';
 
 import { getAppVersion } from '~/common/constants';
 import { CodeEditor } from '~/ui/components/.client/codemirror/code-editor';
@@ -16,11 +16,12 @@ import { CodeEditor } from '~/ui/components/.client/codemirror/code-editor';
 import { getCommonHeaderNames, getCommonHeaderValues } from '../../../common/common-headers';
 import { generateId } from '../../../common/misc';
 import { KeyValueEditor } from '../key-value-editor/key-value-editor';
+import { isWebSocketHeaderDocument } from './request-headers-kind';
 
 type HeaderDocument = Request | RequestGroup | Workspace | WebSocketRequest | SocketIORequest | McpRequest;
 
-export interface HeaderPatch {
-  headers: RequestHeader[];
+interface HeaderPatch {
+  headers?: RequestHeader[];
   disableUserAgentHeader?: boolean;
 }
 
@@ -46,11 +47,11 @@ export const readOnlyHttpPairs = [
 ].map(pair => ({ ...pair, id: generateId('pair') }));
 
 export const RequestHeadersEditor: FC<Props> = ({ request, onChange, bulk, isDisabled, onDescriptionToggle }) => {
-  const headers = request.headers || [];
+  const headers = useMemo(() => request.headers ?? [], [request.headers]);
   const id = request._id;
   const isRequestGroup = models.requestGroup.isRequestGroup(request);
   const isWorkspace = models.workspace.isWorkspace(request);
-  const isWebSocketRequest = models.webSocketRequest.isWebSocketRequest(request);
+  const isWebSocketRequest = isWebSocketHeaderDocument(request);
   const disableUserAgentHeader = 'disableUserAgentHeader' in request ? request.disableUserAgentHeader : undefined;
   const showUserAgentReadOnly =
     !isRequestGroup && !isWorkspace && !headers.some(h => h.name.toLowerCase() === 'user-agent');
@@ -140,7 +141,7 @@ export const RequestHeadersEditor: FC<Props> = ({ request, onChange, bulk, isDis
       readOnlyPairs={readOnlyPairs}
       readOnlyDisabledByName={showUserAgentReadOnly ? { 'user-agent': !!disableUserAgentHeader } : undefined}
       onReadOnlyDisabledChange={
-        showUserAgentReadOnly ? (_name, disabled) => onChange({ headers, disableUserAgentHeader: disabled }) : undefined
+        showUserAgentReadOnly ? (_name, disabled) => onChange({ disableUserAgentHeader: disabled }) : undefined
       }
       onDescriptionToggle={onDescriptionToggle}
     />
