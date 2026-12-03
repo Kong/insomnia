@@ -1,7 +1,7 @@
 import type { ResponseHeader } from 'insomnia-data';
 
 export interface ResponsePluginEntry {
-  id: 'rate-limiting' | 'cors';
+  id: 'rate-limiting' | 'cors' | 'acl';
   title: string;
   detail: string;
   warning?: string;

@@ -1,5 +1,13 @@
 import type { ResponseHeader } from 'insomnia-data';
 
+import {
+  ACL_RESTRICTED_MESSAGE,
+  type AclObservation,
+  buildAclPluginEntry,
+  formatAclObservation,
+  MAX_ACL_ERROR_BODY_BYTES,
+  readAclObservation,
+} from './acl';
 import { buildCorsPluginEntry, type CorsObservation, formatCorsObservation, readCorsObservation } from './cors';
 import type { ResponsePluginEntry } from './headers';
 import {
@@ -11,18 +19,27 @@ import {
 } from './rate-limiting';
 
 export {
+  ACL_RESTRICTED_MESSAGE,
+  type AclObservation,
   type CorsObservation,
+  formatAclObservation,
   formatCorsObservation,
   formatRateLimitObservation,
+  MAX_ACL_ERROR_BODY_BYTES,
   type RateLimitObservation,
   type RateLimitWindowObservation,
+  readAclObservation,
   readCorsObservation,
   readRateLimitObservation,
   type ResponsePluginEntry,
 };
 
-/** Collects all plugin diagnostic entries inferred from a response's headers and status code. */
-export function readResponsePluginEntries(headers: ResponseHeader[], statusCode: number): ResponsePluginEntry[] {
+/** Collects all plugin diagnostic entries inferred from a response's headers, status code, and body. */
+export function readResponsePluginEntries(
+  headers: ResponseHeader[],
+  statusCode: number,
+  responseBodyText?: string | null,
+): ResponsePluginEntry[] {
   const entries: ResponsePluginEntry[] = [];
 
   const rateLimitEntry = buildRateLimitPluginEntry(headers, statusCode);
@@ -33,6 +50,11 @@ export function readResponsePluginEntries(headers: ResponseHeader[], statusCode:
   const corsEntry = buildCorsPluginEntry(headers);
   if (corsEntry !== null) {
     entries.push(corsEntry);
+  }
+
+  const aclEntry = buildAclPluginEntry(statusCode, responseBodyText);
+  if (aclEntry !== null) {
+    entries.push(aclEntry);
   }
 
   return entries;
