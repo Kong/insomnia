@@ -54,7 +54,7 @@ export function useDiscoverableGitProjects(organizationId: string): Discoverable
 
   useEffect(() => {
     if (error) {
-      console.warn(`[git-discovery] Failed to load discoverable Git projects for ${organizationId}`, error);
+      console.warn('[git-discovery] Failed to load discoverable Git projects for', organizationId, error);
     }
   }, [error, organizationId]);
 

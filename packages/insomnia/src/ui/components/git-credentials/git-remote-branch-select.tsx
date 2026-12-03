@@ -25,7 +25,8 @@ export const GitRemoteBranchSelect = ({
   onStatusChange?: (status: GitRemoteBranchesStatus) => void;
 }) => {
   const uri = useDeferredValue(url);
-  const remoteBranchesFetcher = useGitRemoteBranchesActionFetcher({ key: `branch-select:${uri}` });
+  // Keyed by credentials too, so switching credentials re-checks the repository instead of keeping the old result.
+  const remoteBranchesFetcher = useGitRemoteBranchesActionFetcher({ key: `branch-select:${uri}:${credentialsId}` });
   const remoteBranches = remoteBranchesFetcher.data?.branches || [];
   const isLoadingRemoteBranches = remoteBranchesFetcher.state !== 'idle';
   const isComboboxDisabled = remoteBranches.length === 0 || isLoadingRemoteBranches || !uri || isDisabled;
