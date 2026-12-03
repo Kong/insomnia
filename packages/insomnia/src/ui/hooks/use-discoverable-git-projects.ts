@@ -9,6 +9,7 @@ import { useEffect } from 'react';
 
 import { useServerDataQueryClient } from '~/ui/context/app/server-data-context';
 import uiEventBus, { DISCOVERABLE_GIT_PROJECTS_CHANGE } from '~/ui/event-bus';
+import { useIsGitSyncEnabled } from '~/ui/hooks/use-organization-features';
 import { useServerQuery } from '~/ui/hooks/use-query';
 
 export interface DiscoverableGitProjects {
@@ -39,7 +40,10 @@ export const fetchDiscoverableGitProjects = async (organizationId: string): Prom
  * project creation and the sidebar behave exactly as they did before the feature existed.
  */
 export function useDiscoverableGitProjects(organizationId: string): DiscoverableGitProjects {
-  const isEnabled = !!organizationId && !models.organization.isLocalOrganizationId(organizationId);
+  const isGitSyncEnabled = useIsGitSyncEnabled(organizationId);
+  // Without Git Sync the organization cannot create Git projects, so there is nothing to discover or clone.
+  const isEnabled =
+    !!organizationId && !models.organization.isLocalOrganizationId(organizationId) && isGitSyncEnabled;
 
   const { data, error } = useServerQuery({
     queryKey: discoverableGitProjectsKey(organizationId),

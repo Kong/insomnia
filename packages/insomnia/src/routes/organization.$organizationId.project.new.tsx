@@ -165,7 +165,7 @@ const createProjectImpl = async (organizationId: string, newProjectData: CreateP
       throw new Error(errors.join(', '));
     }
     reportGitProjectCount(organizationId, sessionId);
-    reportDiscoverableGitProject(organizationId, sessionId, newProjectData);
+    void reportDiscoverableGitProject(organizationId, sessionId, newProjectData);
 
     return projectId;
   }
