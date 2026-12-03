@@ -26,7 +26,7 @@ export function readResponsePluginEntries(
     entries.push(corsEntry);
   }
 
-  const aclEntry = buildAclPluginEntry(statusCode, responseBodyText);
+  const aclEntry = buildAclPluginEntry(statusCode, responseBodyText, headers);
   if (aclEntry !== null) {
     entries.push(aclEntry);
   }
