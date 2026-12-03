@@ -16,11 +16,10 @@ export interface ExampleEditorContextValue {
 }
 
 /**
- * What the example editor's panes and their editors read and write. Keeping it in
- * one place means no editor receives its document through props, so an editor can
- * be pointed at another document type by swapping the provider. When absent, every
- * shared editor keeps its default behavior of reading the request route loader
- * data and patching the parent request.
+ * What the example editor's panes and their editors read and write, for the
+ * editors that still read the open example implicitly. The shared headers and
+ * parameters editors are controlled instead: they receive their document and
+ * write-backs through props, so they work for any document the caller passes.
  */
 export const ExampleEditorContext = createContext<ExampleEditorContextValue | null>(null);
 
