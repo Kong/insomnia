@@ -964,7 +964,16 @@ export const getGitBranches = async ({
   }
 };
 
-export const gitFetchAction = async ({ projectId, workspaceId }: { projectId: string; workspaceId?: string }) => {
+export const gitFetchAction = async ({
+  projectId,
+  workspaceId,
+  background = false,
+}: {
+  projectId: string;
+  workspaceId?: string;
+  /** Periodic fetch without user action: must not start interactive sign-ins. */
+  background?: boolean;
+}) => {
   try {
     await assertBranchOnOrigin('fetch');
     const gitRepository = await getGitRepository({ projectId, workspaceId });
@@ -972,6 +981,7 @@ export const gitFetchAction = async ({ projectId, workspaceId }: { projectId: st
       singleBranch: true,
       depth: 1,
       credentialsId: gitRepository.credentialsId,
+      interactive: !background,
     });
 
     return {
@@ -3182,6 +3192,8 @@ export async function pullFromGitRemote({ projectId, workspaceId }: { projectId:
 
     return {
       success: true,
+      // Non-Insomnia files whose conflicts were resolved without asking the user, so the UI can tell them
+      autoResolvedConflicts: 'autoResolvedConflicts' in pullResult ? pullResult.autoResolvedConflicts : undefined,
     };
   } catch (err: unknown) {
     if (err instanceof MergeConflictError) {
@@ -3750,7 +3762,11 @@ const getRepositoryDirectoryTree = async ({
     return emptyTree;
   }
 
-  const rootContents = await fs.promises.readdir(GIT_CLONE_DIR);
+  // Never expose the `.git` directory (or a submodule's `.git` file): it must not be selectable as a
+  // destination for workspace files, and walking its object store is expensive for large repositories.
+  const withoutGitDir = (entries: string[]) => entries.filter(entry => entry !== '.git');
+
+  const rootContents = withoutGitDir(await fs.promises.readdir(GIT_CLONE_DIR));
 
   const folderList: Record<string, string[]> = {
     '': rootContents,
@@ -3762,7 +3778,7 @@ const getRepositoryDirectoryTree = async ({
         const fileOrDirPath = path.join(parentPath, file);
         const stats = await fs.promises.lstat(fileOrDirPath);
         if (await stats.isDirectory()) {
-          const subDirectoryContents = await fs.promises.readdir(fileOrDirPath);
+          const subDirectoryContents = withoutGitDir(await fs.promises.readdir(fileOrDirPath));
           folderList[fileOrDirPath] = subDirectoryContents;
           return {
             id: fileOrDirPath,

@@ -425,6 +425,20 @@ export function insomniaSchemaTypeToScope(type: InsomniaFile['type']): Workspace
   return 'mock-server';
 }
 
+function getCollectionOrSpecProperties(
+  file: InsomniaFile,
+): Pick<Workspace, 'headers' | 'preRequestScript' | 'afterResponseScript' | 'authentication'> {
+  if (file.type !== 'collection.insomnia.rest/5.0' && file.type !== 'spec.insomnia.rest/5.0') {
+    return {};
+  }
+  return {
+    headers: mapHeaders(file.headers),
+    preRequestScript: file.scripts?.preRequest || '',
+    afterResponseScript: file.scripts?.afterResponse || '',
+    authentication: file.authentication || {},
+  };
+}
+
 function getWorkspace(file: InsomniaFile): WithExportType<Workspace> {
   return {
     ...mapMetaToInsomniaMeta(
@@ -437,6 +451,7 @@ function getWorkspace(file: InsomniaFile): WithExportType<Workspace> {
     name: file.name || 'Imported API Collection',
     parentId: '',
     scope: insomniaSchemaTypeToScope(file.type),
+    ...getCollectionOrSpecProperties(file),
   };
 }
 
@@ -666,7 +681,15 @@ function getCollection(
   file: InsomniaFile,
 ): (Request | WebSocketRequest | WebSocketPayload | SocketIORequest | SocketIOPayload | GrpcRequest | RequestGroup)[] {
   if (file.type === 'collection.insomnia.rest/5.0' || file.type === 'spec.insomnia.rest/5.0') {
-    const resources: (Request | WebSocketRequest | WebSocketPayload | SocketIORequest | SocketIOPayload | GrpcRequest | RequestGroup)[] = [];
+    const resources: (
+      | Request
+      | WebSocketRequest
+      | WebSocketPayload
+      | SocketIORequest
+      | SocketIOPayload
+      | GrpcRequest
+      | RequestGroup
+    )[] = [];
 
     function walkCollection(
       collection: Extract<InsomniaFile, { type: 'collection.insomnia.rest/5.0' }>['collection'],
@@ -1044,11 +1067,15 @@ export async function getInsomniaV5DataExport({
   workspaceId,
   includePrivateEnvironments,
   requestIds,
+  includeCookies = true,
+  includeEnvironments = true,
   db = database,
 }: {
   workspaceId: string;
   includePrivateEnvironments: boolean;
   requestIds?: string[];
+  includeCookies?: boolean;
+  includeEnvironments?: boolean;
   db?: IDatabase;
 }) {
   try {
@@ -1082,8 +1109,37 @@ export async function getInsomniaV5DataExport({
       exportableResources.filter(models.socketIOPayload.isSocketIOPayload).map(payload => [payload.parentId, payload]),
     );
     const webSocketPayloadsByRequestId = new Map(
-      exportableResources.filter(models.webSocketPayload.isWebSocketPayload).map(payload => [payload.parentId, payload]),
+      exportableResources
+        .filter(models.webSocketPayload.isWebSocketPayload)
+        .map(payload => [payload.parentId, payload]),
     );
+
+    // When exporting a subset of requests, only keep the folders that contain at least one of them.
+    // Selecting every request is not a subset, so all folders (including empty ones) are kept.
+    const selectedRequestIds = new Set(requestIds);
+    const isSubsetExport =
+      !!requestIds &&
+      requestIds.length > 0 &&
+      !exportableResources
+        .filter(
+          resource =>
+            models.request.isRequest(resource) ||
+            models.grpcRequest.isGrpcRequest(resource) ||
+            models.webSocketRequest.isWebSocketRequest(resource) ||
+            models.socketIORequest.isSocketIORequest(resource),
+        )
+        .every(resource => selectedRequestIds.has(resource._id));
+    const requestGroupIdsToKeep = new Set<string>();
+    if (requestIds && isSubsetExport) {
+      const parentIdById = new Map(exportableResources.map(resource => [resource._id, resource.parentId]));
+      for (const requestId of requestIds) {
+        let parentId = parentIdById.get(requestId);
+        while (parentId && !requestGroupIdsToKeep.has(parentId)) {
+          requestGroupIdsToKeep.add(parentId);
+          parentId = parentIdById.get(parentId);
+        }
+      }
+    }
 
     /**
      * Recursively builds a collection structure from flat resource list
@@ -1103,9 +1159,12 @@ export async function getInsomniaV5DataExport({
       // Filter resources based on requestIds filter and parent relationship
       resources
         .filter(resource => {
-          // Include all request groups, or filter by requestIds if specified
-          if (!requestIds || requestIds.length === 0 || models.requestGroup.isRequestGroup(resource)) {
+          // Include everything, or filter by requestIds if specified (folders are kept only if they contain a selected request)
+          if (!requestIds || requestIds.length === 0) {
             return true;
+          }
+          if (models.requestGroup.isRequestGroup(resource)) {
+            return !isSubsetExport || requestGroupIdsToKeep.has(resource._id);
           }
 
           return requestIds.includes(resource._id);
@@ -1213,7 +1272,7 @@ export async function getInsomniaV5DataExport({
       return collection;
     }
 
-    function getScriptFromResources(resource: Request | RequestGroup) {
+    function getScriptFromResources(resource: Request | RequestGroup | Workspace) {
       const hasPreRequest = !!resource?.preRequestScript;
       const hasAfterResponse = !!resource?.afterResponseScript;
 
@@ -1436,6 +1495,9 @@ export async function getInsomniaV5DataExport({
         schema_version: INSOMNIA_SCHEMA_VERSION,
         name: workspace.name,
         meta: mapWorkspaceMeta(workspace),
+        headers: mapHeaders(workspace.headers),
+        authentication: workspace.authentication,
+        scripts: getScriptFromResources(workspace),
         collection: getCollectionFromResources(
           exportableResources.filter(
             resource =>
@@ -1447,11 +1509,15 @@ export async function getInsomniaV5DataExport({
           ),
           workspace._id,
         ),
-        cookieJar: getCookieJarFromResources(exportableResources.filter(models.cookieJar.isCookieJar)),
-        environments: getEnvironmentsFromResources(
-          exportableResources.filter(models.environment.isEnvironment),
-          includePrivateEnvironments,
-        ),
+        cookieJar: includeCookies
+          ? getCookieJarFromResources(exportableResources.filter(models.cookieJar.isCookieJar))
+          : undefined,
+        environments: includeEnvironments
+          ? getEnvironmentsFromResources(
+              exportableResources.filter(models.environment.isEnvironment),
+              includePrivateEnvironments,
+            )
+          : undefined,
         spec: collectionApiSpec.length > 0 ? getSpecFromResources(collectionApiSpec) : {},
         testSuites: getTestSuitesFromResources(collectionTestSuites),
       };
@@ -1465,6 +1531,9 @@ export async function getInsomniaV5DataExport({
         schema_version: INSOMNIA_SCHEMA_VERSION,
         name: workspace.name,
         meta: mapWorkspaceMeta(workspace),
+        headers: mapHeaders(workspace.headers),
+        authentication: workspace.authentication,
+        scripts: getScriptFromResources(workspace),
         collection: getCollectionFromResources(
           exportableResources.filter(
             resource =>
@@ -1476,11 +1545,15 @@ export async function getInsomniaV5DataExport({
           ),
           workspace._id,
         ),
-        cookieJar: getCookieJarFromResources(exportableResources.filter(models.cookieJar.isCookieJar)),
-        environments: getEnvironmentsFromResources(
-          exportableResources.filter(models.environment.isEnvironment),
-          includePrivateEnvironments,
-        ),
+        cookieJar: includeCookies
+          ? getCookieJarFromResources(exportableResources.filter(models.cookieJar.isCookieJar))
+          : undefined,
+        environments: includeEnvironments
+          ? getEnvironmentsFromResources(
+              exportableResources.filter(models.environment.isEnvironment),
+              includePrivateEnvironments,
+            )
+          : undefined,
         spec: getSpecFromResources(exportableResources.filter(models.apiSpec.isApiSpec)),
         testSuites: getTestSuitesFromResources(
           exportableResources.filter(

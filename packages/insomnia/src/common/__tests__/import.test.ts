@@ -8,7 +8,12 @@ import { parse } from 'yaml';
 
 import * as importUtil from '../import';
 import { INSOMNIA_SCHEMA_VERSION } from '../insomnia-schema-migrations/schema-version';
-import { getInsomniaV5DataExport, mcpUrlToInsomniaV5Yaml, tryImportV5Data } from '../insomnia-v5';
+import {
+  getInsomniaV5DataExport,
+  importInsomniaV5Data,
+  mcpUrlToInsomniaV5Yaml,
+  tryImportV5Data,
+} from '../insomnia-v5';
 import { generateId } from '../misc';
 
 describe('pathPatternMatches', () => {
@@ -202,6 +207,57 @@ describe('importRaw()', () => {
     );
   });
 
+  it('should persist collection-level headers, scripts and authentication when importing a v5 collection', async () => {
+    const authentication = { type: 'basic', username: 'user', password: 'pass' };
+    const fixturePath = path.join(
+      __dirname,
+      '..',
+      '__fixtures__',
+      'insomnia-v5-collection-properties',
+      'collection.yaml',
+    );
+    const content = fs.readFileSync(fixturePath, 'utf8').toString();
+    const projectToImportTo = await services.project.create();
+
+    const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+    expect(scanResult[0].errors.length).toBe(0);
+
+    await importUtil.importResourcesToProject({ projectId: projectToImportTo._id });
+
+    const [workspace] = await services.workspace.listByParentId(projectToImportTo._id);
+    expect(workspace).toMatchObject({
+      name: 'With Collection Props',
+      headers: [{ name: 'X-Collection', value: 'shared' }],
+      preRequestScript: 'console.log("before");',
+      afterResponseScript: 'console.log("after");',
+      authentication,
+    });
+  });
+
+  it.each([
+    ['mcp client', 'mcp', 'mcp.yaml'],
+    ['mock server', 'mock-server', 'mock-server.yaml'],
+  ])(
+    'should not set collection-level properties when importing an %s workspace',
+    async (_label, scope, fixtureName) => {
+      const fixturePath = path.join(__dirname, '..', '__fixtures__', 'insomnia-v5-collection-properties', fixtureName);
+      const content = fs.readFileSync(fixturePath, 'utf8').toString();
+      const projectToImportTo = await services.project.create();
+
+      const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+      expect(scanResult[0].errors.length).toBe(0);
+
+      await importUtil.importResourcesToProject({ projectId: projectToImportTo._id });
+
+      const [workspace] = await services.workspace.listByParentId(projectToImportTo._id);
+      expect(workspace.scope).toBe(scope);
+      expect(workspace.headers).toBeUndefined();
+      expect(workspace.preRequestScript).toBeUndefined();
+      expect(workspace.afterResponseScript).toBeUndefined();
+      expect(workspace.authentication).toBeUndefined();
+    },
+  );
+
   it('should import a curl request to an existing workspace', async () => {
     const fixturePath = path.join(__dirname, '..', '__fixtures__', 'curl', 'complex-input.sh');
     const content = fs.readFileSync(fixturePath, 'utf8').toString();
@@ -230,6 +286,210 @@ describe('importRaw()', () => {
     });
   });
 
+  describe('collection-level properties when importing to an existing workspace', () => {
+    const existingProperties = {
+      headers: [{ id: 'h-existing', name: 'X-Existing', value: 'keep' }],
+      preRequestScript: 'console.log("existing before");',
+      afterResponseScript: 'console.log("existing after");',
+      authentication: { type: 'basic', username: 'existing', password: 'existing' } as const,
+    };
+
+    const scanCollectionPropertiesFixture = async (fixtureName = 'collection.yaml') => {
+      const fixturePath = path.join(__dirname, '..', '__fixtures__', 'insomnia-v5-collection-properties', fixtureName);
+      const content = fs.readFileSync(fixturePath, 'utf8').toString();
+      const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+      expect(scanResult[0].errors.length).toBe(0);
+      return scanResult;
+    };
+
+    it('appends headers but discards scripts and authentication by default', async () => {
+      const existingWorkspace = await services.workspace.create(existingProperties);
+      await scanCollectionPropertiesFixture();
+
+      await importUtil.importResourcesToWorkspace({ workspaceId: existingWorkspace._id });
+
+      expect(await services.workspace.getById(existingWorkspace._id)).toMatchObject({
+        ...existingProperties,
+        headers: [
+          { id: 'h-existing', name: 'X-Existing', value: 'keep' },
+          { name: 'X-Collection', value: 'shared' },
+        ],
+      });
+    });
+
+    it('appends headers and replaces scripts and authentication when overrideCollectionProperties is true', async () => {
+      const existingWorkspace = await services.workspace.create(existingProperties);
+      await scanCollectionPropertiesFixture();
+
+      const [returned] = await importUtil.importResourcesToWorkspace({
+        workspaceId: existingWorkspace._id,
+        overrideCollectionProperties: true,
+      });
+
+      const expected = {
+        headers: [
+          { id: 'h-existing', name: 'X-Existing', value: 'keep' },
+          { name: 'X-Collection', value: 'shared' },
+        ],
+        preRequestScript: 'console.log("before");',
+        afterResponseScript: 'console.log("after");',
+        authentication: { type: 'basic', username: 'user', password: 'pass' },
+      };
+      expect(await services.workspace.getById(existingWorkspace._id)).toMatchObject(expected);
+      expect(returned).toMatchObject(expected);
+    });
+
+    it('replaces the description when overrideCollectionProperties is true', async () => {
+      const existingWorkspace = await services.workspace.create({ ...existingProperties, description: 'old docs' });
+      const content = [
+        'type: collection.insomnia.rest/5.0',
+        'name: Description Only',
+        'meta:',
+        '  id: wrk_description_only',
+        '  description: new docs',
+        'schema_version: "5.1"',
+        'collection: []',
+        '',
+      ].join('\n');
+      const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+      expect(scanResult[0].errors.length).toBe(0);
+      expect(scanResult[0].workspaces?.some(importUtil.hasCollectionLevelProperties)).toBe(true);
+
+      await importUtil.importResourcesToWorkspace({
+        workspaceId: existingWorkspace._id,
+        overrideCollectionProperties: true,
+      });
+
+      expect(await services.workspace.getById(existingWorkspace._id)).toMatchObject({
+        ...existingProperties,
+        description: 'new docs',
+      });
+    });
+
+    it('keeps existing properties that the import does not define', async () => {
+      const existingWorkspace = await services.workspace.create(existingProperties);
+      const content = [
+        'type: collection.insomnia.rest/5.0',
+        'name: Headers Only',
+        'meta:',
+        '  id: wrk_headers_only',
+        'schema_version: "5.1"',
+        'collection: []',
+        'headers:',
+        '  - name: X-Imported',
+        '    value: imported',
+        '',
+      ].join('\n');
+      const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+      expect(scanResult[0].errors.length).toBe(0);
+
+      await importUtil.importResourcesToWorkspace({
+        workspaceId: existingWorkspace._id,
+        overrideCollectionProperties: true,
+      });
+
+      expect(await services.workspace.getById(existingWorkspace._id)).toMatchObject({
+        ...existingProperties,
+        headers: [
+          { id: 'h-existing', name: 'X-Existing', value: 'keep' },
+          { name: 'X-Imported', value: 'imported' },
+        ],
+      });
+    });
+
+    describe('header appending', () => {
+      const importHeaders = async (headers: { name: string; value: string; disabled?: boolean }[]) => {
+        const content = JSON.stringify({
+          _type: 'export',
+          __export_format: 4,
+          resources: [
+            { _id: 'wrk_header_merge', _type: 'workspace', parentId: null, name: 'Header Merge', scope: 'collection', headers },
+          ],
+        });
+        const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+        expect(scanResult[0].errors.length).toBe(0);
+      };
+
+      it('always appends imported headers without an id, even when the name already exists', async () => {
+        const existingWorkspace = await services.workspace.create({
+          headers: [{ id: 'h-same', name: 'X-Same', value: 'existing' }],
+        });
+        await importHeaders([{ name: 'X-Same', value: 'imported' }]);
+
+        await importUtil.importResourcesToWorkspace({
+          workspaceId: existingWorkspace._id,
+          overrideCollectionProperties: true,
+        });
+
+        expect((await services.workspace.getById(existingWorkspace._id))?.headers).toMatchObject([
+          { id: 'h-same', name: 'X-Same', value: 'existing' },
+          { name: 'X-Same', value: 'imported' },
+        ]);
+      });
+
+      it('appends into a workspace that has no headers yet', async () => {
+        const existingWorkspace = await services.workspace.create({});
+        await importHeaders([
+          { name: 'X-One', value: '1' },
+          { name: 'X-Two', value: '2' },
+        ]);
+
+        await importUtil.importResourcesToWorkspace({
+          workspaceId: existingWorkspace._id,
+          overrideCollectionProperties: true,
+        });
+
+        expect((await services.workspace.getById(existingWorkspace._id))?.headers).toMatchObject([
+          { name: 'X-One', value: '1' },
+          { name: 'X-Two', value: '2' },
+        ]);
+      });
+
+      it('appends imported headers when overrideCollectionProperties is false', async () => {
+        const existingWorkspace = await services.workspace.create({
+          headers: [{ id: 'h-first', name: 'X-First', value: 'old' }],
+        });
+        await importHeaders([
+          { name: 'X-First', value: 'new' },
+          { name: 'X-Imported', value: 'imported' },
+        ]);
+
+        await importUtil.importResourcesToWorkspace({ workspaceId: existingWorkspace._id });
+
+        expect((await services.workspace.getById(existingWorkspace._id))?.headers).toMatchObject([
+          { id: 'h-first', name: 'X-First', value: 'old' },
+          { name: 'X-First', value: 'new' },
+          { name: 'X-Imported', value: 'imported' },
+        ]);
+      });
+    });
+  });
+
+  describe('hasCollectionLevelProperties()', () => {
+    it('detects headers, scripts and authentication on collection workspaces only', async () => {
+      const [withProps] = await importUtil.scanResources([
+        {
+          contentStr: fs
+            .readFileSync(
+              path.join(__dirname, '..', '__fixtures__', 'insomnia-v5-collection-properties', 'collection.yaml'),
+              'utf8',
+            )
+            .toString(),
+        },
+      ]);
+      expect(withProps.workspaces?.some(importUtil.hasCollectionLevelProperties)).toBe(true);
+
+      const base = models.workspace.init();
+      expect(importUtil.hasCollectionLevelProperties({ ...base, scope: 'collection' } as any)).toBe(false);
+      expect(
+        importUtil.hasCollectionLevelProperties({ ...base, scope: 'collection', authentication: {}, headers: [] } as any),
+      ).toBe(false);
+      expect(importUtil.hasCollectionLevelProperties({ ...base, scope: 'mcp', preRequestScript: 'x' } as any)).toBe(
+        false,
+      );
+    });
+  });
+
   it('should import a postman collection to a new workspace', async () => {
     const fixturePath = path.join(__dirname, '..', '__fixtures__', 'postman', 'aws-signature-auth-v2_0-input.json');
     const content = fs.readFileSync(fixturePath, 'utf8').toString();
@@ -249,12 +509,45 @@ describe('importRaw()', () => {
 
     const projectWorkspaces = await services.workspace.listByParentId(projectToImportTo._id);
 
-    const requestGroups = await services.requestGroup.findByParentId(projectWorkspaces[0]._id);
-    const requests = await services.request.findByParentId(requestGroups[0]._id);
+    expect(await services.requestGroup.findByParentId(projectWorkspaces[0]._id)).toHaveLength(0);
+    const requests = await services.request.findByParentId(projectWorkspaces[0]._id);
 
     expect(requests[0]).toMatchObject({
       url: 'https://insomnia.rest',
     });
+  });
+
+  it('should import postman collection auth and scripts to the new workspace', async () => {
+    const fixturePath = path.join(
+      __dirname,
+      '..',
+      '__fixtures__',
+      'postman',
+      'collection-with-auth-and-scripts-v2_1-input.json',
+    );
+    const content = fs.readFileSync(fixturePath, 'utf8').toString();
+    const projectToImportTo = await services.project.create();
+
+    const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+    expect(scanResult[0].type?.id).toBe('postman');
+    expect(scanResult[0].errors.length).toBe(0);
+
+    await importUtil.importResourcesToProject({ projectId: projectToImportTo._id });
+
+    const [workspace] = await services.workspace.listByParentId(projectToImportTo._id);
+    expect(workspace).toMatchObject({
+      name: 'Collection With Auth And Scripts',
+      description: 'Collection docs',
+      scope: 'collection',
+      authentication: { type: 'bearer', token: 'collection-token' },
+    });
+    expect(workspace.preRequestScript).toContain('collection pre');
+    expect(workspace.afterResponseScript).toContain('collection post');
+
+    const folders = await services.requestGroup.findByParentId(workspace._id);
+    expect(folders.map(f => f.name)).toEqual(['Folder']);
+    const topLevelRequests = await services.request.findByParentId(workspace._id);
+    expect(topLevelRequests.map(r => r.name)).toEqual(['Top level request']);
   });
 
   it('should import a postman collection to an existing workspace', async () => {
@@ -276,8 +569,7 @@ describe('importRaw()', () => {
       workspaceId: existingWorkspace._id,
     });
 
-    const requestGroups = await services.requestGroup.findByParentId(existingWorkspace._id);
-    const requests = await services.request.findByParentId(requestGroups[0]._id);
+    const requests = await services.request.findByParentId(existingWorkspace._id);
 
     expect(requests[0]).toMatchObject({
       url: 'https://insomnia.rest',
@@ -619,6 +911,48 @@ describe('export/import round-trip is deterministic', () => {
     expect(parsed?.openapi).toBe('3.0.4');
     expect(parsed?.info?.title).toBe('Bookings API');
     expect(parsed?.paths?.['/bookings']).toBeTruthy();
+  });
+
+  it('preserves the collection description', async () => {
+    const sourceWorkspace = await services.workspace.create({
+      name: 'Described',
+      scope: 'collection',
+      description: '# About\nThis collection has a description.',
+    });
+    await services.environment.getOrCreateForParentId(sourceWorkspace._id);
+
+    const { workspace } = await roundTrip(sourceWorkspace._id);
+
+    expect(workspace.description).toBe('# About\nThis collection has a description.');
+  });
+
+  it('preserves the description when duplicating a workspace the way the move route does', async () => {
+    const sourceWorkspace = await services.workspace.create({
+      name: 'Described',
+      scope: 'collection',
+      description: 'Move me with my description',
+    });
+    await services.environment.getOrCreateForParentId(sourceWorkspace._id);
+    const targetProject = await services.project.create();
+
+    const exported = await getInsomniaV5DataExport({
+      workspaceId: sourceWorkspace._id,
+      includePrivateEnvironments: true,
+    });
+    const data = importInsomniaV5Data(exported);
+    const newWorkspace = await importUtil.importResourcesToNewWorkspace({
+      projectId: targetProject._id,
+      workspaceToImport: { ...sourceWorkspace, name: 'Described (moved)' },
+      resourceCacheItem: {
+        resources: data,
+        content: JSON.stringify(data, null, 2),
+        importer: { id: 'insomnia-v5', name: 'Insomnia v5 Importer', description: '' },
+      },
+    });
+
+    expect(newWorkspace.name).toBe('Described (moved)');
+    expect(newWorkspace.description).toBe('Move me with my description');
+    expect((await services.workspace.getById(newWorkspace._id))?.description).toBe('Move me with my description');
   });
 
   it('preserves a collection with a folder and request', async () => {

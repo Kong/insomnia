@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils as webUtilities } from 'electron';
+import type * as Har from 'har-format';
 import type { AuthTypeOAuth2, OAuth2Token, RequestHeader, ResponseTimelineEntry } from 'insomnia-data';
 
 import type {
@@ -252,6 +253,7 @@ const main: Window['main'] = {
   writeFile: options => invokeWithNormalizedError('writeFile', options),
   deleteCompiledRuleset: options => invokeWithNormalizedError('deleteCompiledRuleset', options),
   refreshCompiledRuleset: options => invokeWithNormalizedError('refreshCompiledRuleset', options),
+  ensureCompiledRuleset: options => invokeWithNormalizedError('ensureCompiledRuleset', options),
   writeResponseBodyToFile: options => invokeWithNormalizedError('writeResponseBodyToFile', options),
   getAuthHeader: (
     renderedRequest: RenderedRequest,
@@ -368,7 +370,7 @@ const main: Window['main'] = {
       useDynamicMockResponses,
       mockServerAdditionalFiles,
     ),
-  generateCodeSnippet: (options: { har: object; target: string; client: string }) =>
+  generateCodeSnippet: (options: { har: Har.Request; target: string; client: string }) =>
     invokeWithNormalizedError('generateCodeSnippet', options),
   getCodeSnippetTargets: () => invokeWithNormalizedError('getCodeSnippetTargets'),
   exportHarWithRequest: (options: { requestId: string; environmentId?: string; addContentLength?: boolean; purpose?: RenderPurpose }) =>
@@ -474,6 +476,8 @@ const env: Window['env'] = {
   INSOMNIA_VAULT_SRP_SECRET: process.env.INSOMNIA_VAULT_SRP_SECRET,
   // App environment: gates dev features and selects analytics keys
   INSOMNIA_ENV: process.env.INSOMNIA_ENV,
+  // Overrides the app data directory (main process falls back to Electron's userData when unset)
+  INSOMNIA_DATA_PATH: process.env.INSOMNIA_DATA_PATH,
   // Injected at build time; shown in the About screen
   BUILD_DATE: process.env.BUILD_DATE,
   // Windows portable binary sentinel: presence disables auto-updates
@@ -485,10 +489,14 @@ const env: Window['env'] = {
   OAUTH_RELAY_URL: process.env.OAUTH_RELAY_URL,
   // Service URL overrides: allow dev/CI to target local or staging backends
   INSOMNIA_API_URL: process.env.INSOMNIA_API_URL,
+  // Dev swimlane name: sent as X-Insomnia-Lane on insomnia-api requests
+  INSOMNIA_API_LANE: process.env.INSOMNIA_API_LANE,
   INSOMNIA_MOCK_API_URL: process.env.INSOMNIA_MOCK_API_URL,
   INSOMNIA_AI_URL: process.env.INSOMNIA_AI_URL,
   KONNECT_API_URL: process.env.KONNECT_API_URL,
   KONNECT_API_REGIONS: process.env.KONNECT_API_REGIONS,
+  KONNECT_CLOUD_ORIGIN: process.env.KONNECT_CLOUD_ORIGIN,
+  KONG_DOCS_ORIGIN: process.env.KONG_DOCS_ORIGIN,
   INSOMNIA_APP_WEBSITE_URL: process.env.INSOMNIA_APP_WEBSITE_URL,
   // GitHub API URL overrides for GitHub Enterprise targets
   INSOMNIA_GITHUB_REST_API_URL: process.env.INSOMNIA_GITHUB_REST_API_URL,

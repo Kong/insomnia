@@ -9,6 +9,7 @@ import { v4 } from 'uuid';
 
 import {
   getApiBaseURL,
+  getApiSwimlaneHeaders,
   INSOMNIA_GITLAB_CLIENT_ID,
   INSOMNIA_GITLAB_REDIRECT_URI,
   PLAYWRIGHT_TEST,
@@ -68,6 +69,7 @@ async function getGitLabConfig() {
 
   const configResponse = await net.fetch(getApiBaseURL() + '/v1/oauth/gitlab/config', {
     method: 'GET',
+    headers: getApiSwimlaneHeaders(),
   });
 
   const { applicationId: clientId, redirectUri } = (await configResponse.json()) as {

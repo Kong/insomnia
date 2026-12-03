@@ -137,6 +137,20 @@ export interface ScanResult {
   errors: string[];
 }
 
+// Whether a workspace parsed from an import file carries a collection-level description, headers, scripts or authentication.
+export function hasCollectionLevelProperties(workspace: Workspace) {
+  return (
+    ['collection', 'design'].includes(workspace.scope) &&
+    !!(
+      workspace.headers?.length ||
+      workspace.preRequestScript ||
+      workspace.afterResponseScript ||
+      Object.keys(workspace.authentication ?? {}).length ||
+      !!workspace.description
+    )
+  );
+}
+
 export function isApiSpecScanResult(scanResult: ScanResult) {
   return (
     (scanResult.apiSpecs?.length ?? 0) > 0 || scanResult.type?.id === 'openapi3' || scanResult.type?.id === 'swagger2'
@@ -345,22 +359,7 @@ export async function importResourcesToProject({
     const { resources, importer } = resourceCacheItem;
     const bufferId = await db.bufferChanges();
 
-    // if the resource is postman collection
-    const postmanTopLevelFolder = resources.find(
-      resource => isRequestGroup(resource) && resource.parentId === '__WORKSPACE_ID__',
-    ) as Workspace | undefined;
-    if (importer.id === 'postman' && postmanTopLevelFolder) {
-      const newWorkspace = await importResourcesToNewWorkspace({
-        projectId,
-        resourceCacheItem,
-        workspaceToImport: postmanTopLevelFolder,
-        syncNewWorkspaceIfNeeded,
-      });
-      importedWorkspaces.push(newWorkspace);
-      continue;
-    }
-
-    // if the resource is postman environment,
+    // if the resource is postman environment
     if (importer.id === postmanEnvImporterId && resources.find(models.environment.isEnvironment)) {
       const newWorkspaces = await Promise.all(
         resources.filter(models.environment.isEnvironment).map(resource =>
@@ -455,12 +454,15 @@ function filterResourcesInWorkspace(resources: BaseModel[], workspace: Workspace
 export const importResourcesToWorkspace = async ({
   workspaceId,
   overrideBaseEnvironmentData = true,
+  overrideCollectionProperties = false,
 }: {
   workspaceId: string;
   overrideBaseEnvironmentData?: boolean;
+  // Apply the imported collection-level description, scripts and authentication (replacing existing ones). Defaults to discarding them.
+  overrideCollectionProperties?: boolean;
 }) => {
   invariant(resourceCacheList.length > 0, 'No resources to import');
-  const existingWorkspace = await services.workspace.getById(workspaceId);
+  let existingWorkspace = await services.workspace.getById(workspaceId);
 
   for (const resourceCacheItem of resourceCacheList) {
     const resources = resourceCacheItem.resources;
@@ -473,6 +475,24 @@ export const importResourcesToWorkspace = async ({
     ResourceIdMap.set('__WORKSPACE_ID__', existingWorkspace._id);
     const toImport = resources.find(models.workspace.isWorkspace);
     toImport && ResourceIdMap.set(toImport._id, existingWorkspace._id);
+
+    if (toImport && hasCollectionLevelProperties(toImport)) {
+      if (toImport.headers && toImport.headers.length > 0) {
+        // Append imported headers to the existing workspace headers
+        existingWorkspace = await services.workspace.update(existingWorkspace, {
+          ...(toImport.headers?.length ? { headers: [...(existingWorkspace.headers ?? []), ...toImport.headers] } : {}),
+        });
+      }
+      // Handle other collection-level properties if overrideCollectionProperties is true.
+      if (overrideCollectionProperties) {
+        existingWorkspace = await services.workspace.update(existingWorkspace, {
+          ...(toImport.description ? { description: toImport.description } : {}),
+          ...(toImport.preRequestScript ? { preRequestScript: toImport.preRequestScript } : {}),
+          ...(toImport.afterResponseScript ? { afterResponseScript: toImport.afterResponseScript } : {}),
+          ...(Object.keys(toImport.authentication ?? {}).length ? { authentication: toImport.authentication } : {}),
+        });
+      }
+    }
 
     const optionalResources = resources.filter(
       resource =>
@@ -606,6 +626,19 @@ export const importResourcesToNewWorkspace = async ({
   const resources = resourceCacheItem.resources;
   const ResourceIdMap = new Map();
   let newWorkspace: Workspace;
+  // Collection-level headers, scripts and authentication parsed from the import file.
+  const collectionProperties =
+    workspaceToImport &&
+    ['collection', 'design'].includes(workspaceToImport.scope) &&
+    models.workspace.isWorkspace(workspaceToImport)
+      ? {
+          headers: workspaceToImport.headers,
+          preRequestScript: workspaceToImport.preRequestScript,
+          afterResponseScript: workspaceToImport.afterResponseScript,
+          authentication: workspaceToImport.authentication,
+          description: workspaceToImport.description || '',
+        }
+      : {};
   // support import from both insomnia export and api spec yaml
   const apiSpecResource = resources.find(isApiSpec);
   if (apiSpecResource || isApiSpecImport(resourceCacheItem.importer)) {
@@ -613,6 +646,7 @@ export const importResourcesToNewWorkspace = async ({
       name: workspaceToImport?.name,
       scope: workspaceToImport?.scope ?? 'collection',
       parentId: projectId,
+      ...collectionProperties,
     });
 
     // For an Insomnia v5 export the parsed spec resource already holds just the
@@ -629,6 +663,7 @@ export const importResourcesToNewWorkspace = async ({
       name: workspaceToImport?.name || 'Imported API Collection',
       scope: workspaceToImport?.scope || 'collection',
       parentId: projectId,
+      ...collectionProperties,
     });
   }
 

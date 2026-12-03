@@ -108,6 +108,16 @@ export const getOauthRelayUrl = () => env.OAUTH_RELAY_URL || 'https://app.insomn
 
 // API
 export const getApiBaseURL = () => env.INSOMNIA_API_URL || 'https://api.insomnia.rest';
+// Dev-only: routes insomnia-api requests to a dev swimlane deployment. Lanes only exist on a dev API host.
+// Same lane-name rule as insomnia-api; anything else (e.g. a stray newline) is ignored so it can't break request headers.
+const API_LANE_PATTERN = /^[a-z0-9]([a-z0-9-]{0,18}[a-z0-9])?$/;
+export const getApiSwimlaneHeaders = (): Record<string, string> => {
+  const lane = env.INSOMNIA_API_LANE || '';
+  if (!API_LANE_PATTERN.test(lane) || !URL.parse(getApiBaseURL())?.hostname.includes('dev')) {
+    return {};
+  }
+  return { 'X-Insomnia-Lane': lane };
+};
 export const getMockServiceURL = () => env.INSOMNIA_MOCK_API_URL || 'https://mock.insomnia.run';
 
 export const getMockServiceBinURL = (mockServer: MockServer, path: string) => {
@@ -124,6 +134,10 @@ export const getAIServiceURL = () => env.INSOMNIA_AI_URL || 'https://ai-helper.i
 // Customer.io CDP (analytics/in-app messaging) — see ui/hooks/use-cio.tsx
 export const getCioCdnUrl = () => 'https://cdp-eu.customer.io';
 export const getKonnectApiUrl = () => env.KONNECT_API_URL || 'api.konghq.com';
+export const getKonnectCloudOrigin = () =>
+  (env.KONNECT_CLOUD_ORIGIN || 'https://cloud.konghq.com').replace(/\/+$/, '');
+export const getKongDocsOrigin = () =>
+  (env.KONG_DOCS_ORIGIN || 'https://developer.konghq.com').replace(/\/+$/, '');
 export const getKonnectApiRegions = (): string[] => {
   const regions = (env.KONNECT_API_REGIONS ?? '')
     .split(',')

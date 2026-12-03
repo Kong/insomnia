@@ -16,6 +16,7 @@ import {
   utilityProcess,
 } from 'electron';
 import type { UtilityProcess } from 'electron/main';
+import type * as Har from 'har-format';
 import { availableTargets, HTTPSnippet } from 'httpsnippet';
 import iconv from 'iconv-lite';
 import type {
@@ -43,6 +44,7 @@ import type { RenderedRequest, RenderPurpose } from '~/common/templating/types';
 import { convertHarRequestKeepingMask } from '~/common/utils/url/confidential-mask';
 import { bundleSpectralRuleset } from '~/main/bundle-spectral-ruleset';
 import { initializeWorkspaceBackendProject, syncNewWorkspaceIfNeeded } from '~/main/cloud-sync/initialization';
+import { toCodeSnippetError } from '~/main/code-snippet';
 import {
   exportHarCurrentRequest,
   exportHarRequest,
@@ -92,6 +94,7 @@ import {
 import type { SocketIOBridgeAPI } from '../network/socket-io';
 import type { WebSocketBridgeAPI } from '../network/websocket';
 import { registerPluginIpcHandlers } from '../plugin-window';
+import { writeFileForRenderer, type WriteFileForRendererOptions } from '../write-file-for-renderer';
 import type { CookiesBridgeAPI } from './cookies';
 import { ipcMainHandle, ipcMainOn, type RendererOnChannels } from './electron';
 import type { electronStorageBridgeAPI } from './electron-storage';
@@ -242,9 +245,10 @@ export interface RendererToMainBridgeAPI {
   initializeWorkspaceBackendProject: typeof initializeWorkspaceBackendProject;
   parseImport: typeof convert;
   multipartBufferToArray: (options: { bodyBuffer: Uint8Array | null; contentType: string }) => Promise<Part[]>;
-  writeFile: (options: { path: string; content: string | Uint8Array }) => Promise<string>;
+  writeFile: (options: WriteFileForRendererOptions) => Promise<string>;
   deleteCompiledRuleset: (options: { projectId: string }) => Promise<void>;
   refreshCompiledRuleset: (options: { projectId: string; rulesetContent: string }) => Promise<{ compiledPath: string }>;
+  ensureCompiledRuleset: (options: { projectId: string; rulesetContent: string }) => Promise<{ compiledPath: string }>;
   writeResponseBodyToFile: (options: {
     sourcePath: string;
     destinationPath: string;
@@ -323,14 +327,14 @@ export interface RendererToMainBridgeAPI {
     useDynamicMockResponses: boolean,
     mockServerAdditionalFiles: string[],
   ) => Promise<{ error: string; routes: MockRouteData[] }>;
-  generateCodeSnippet: (options: { har: object; target: string; client: string }) => Promise<string>;
+  generateCodeSnippet: (options: { har: Har.Request; target: string; client: string }) => Promise<string>;
   getCodeSnippetTargets: () => Promise<{ key: string; title: string; clients: { key: string; title: string }[] }[]>;
   exportHarWithRequest: (options: {
     requestId: string;
     environmentId?: string;
     addContentLength?: boolean;
     purpose?: RenderPurpose;
-  }) => Promise<any>;
+  }) => Promise<Har.Request>;
   exportHarRequest: (options: {
     requestId: string;
     environmentOrWorkspaceId: string;
@@ -465,12 +469,9 @@ export function registerMainHandlers() {
       return initializeWorkspaceBackendProject(options);
     },
   );
-  ipcMainHandle('writeFile', async (_, options: { path: string; content: string | Uint8Array }) => {
+  ipcMainHandle('writeFile', async (_, options: WriteFileForRendererOptions) => {
     try {
-      const dir = path.dirname(options.path);
-      await fs.promises.mkdir(dir, { recursive: true });
-      await fs.promises.writeFile(options.path, options.content);
-      return options.path;
+      return await writeFileForRenderer(options);
     } catch (err) {
       throw new Error(err);
     }
@@ -482,6 +483,10 @@ export function registerMainHandlers() {
     invalidateCompiledRulesetCache(options.projectId);
     return writeCompiledRuleset(options.projectId, options.rulesetContent);
   });
+  // Unlike refreshCompiledRuleset, keeps the content-hash cache so an unchanged ruleset isn't recompiled or re-fetched.
+  ipcMainHandle('ensureCompiledRuleset', (_, options: { projectId: string; rulesetContent: string }) =>
+    writeCompiledRuleset(options.projectId, options.rulesetContent),
+  );
   ipcMainHandle('writeResponseBodyToFile', writeResponseBodyToFile);
   ipcMainHandle('getAuthHeader', (_, renderedRequest: RenderedRequest, url: string) => {
     return getAuthHeaderInMain(renderedRequest, url);
@@ -570,11 +575,15 @@ export function registerMainHandlers() {
     },
   );
 
-  ipcMainHandle('generateCodeSnippet', async (_, options: { har: object; target: string; client: string }) => {
-    return convertHarRequestKeepingMask(
-      options.har as any,
-      har => new HTTPSnippet(har).convert(options.target, options.client) || '',
-    );
+  ipcMainHandle('generateCodeSnippet', async (_, options: { har: Har.Request; target: string; client: string }) => {
+    try {
+      return convertHarRequestKeepingMask(
+        options.har,
+        har => new HTTPSnippet(har).convert(options.target, options.client) || '',
+      );
+    } catch (error) {
+      throw toCodeSnippetError(error);
+    }
   });
 
   ipcMainHandle('getCodeSnippetTargets', async () => {

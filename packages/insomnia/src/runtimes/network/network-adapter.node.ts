@@ -32,8 +32,12 @@ const attachPluginToError = (error: Error, plugin: unknown): void => {
 };
 
 export const getTimelinePath = async (responseId: string): Promise<string> => {
-  const electron = require('electron') as { app: { getPath: (name: string) => string } };
-  const dataDir = process.env['INSOMNIA_DATA_PATH'] || electron.app.getPath('userData');
+  let dataDir = process.env['INSOMNIA_DATA_PATH'];
+  if (!dataDir) {
+    // Required lazily: loading electron outside the Electron runtime can trigger a binary download.
+    const electron = require('electron') as { app: { getPath: (name: string) => string } };
+    dataDir = electron.app.getPath('userData');
+  }
   const base = nodePath.resolve(dataDir, 'responses');
   const target = nodePath.resolve(base, responseId + '.timeline');
   const relative = nodePath.relative(base, target);

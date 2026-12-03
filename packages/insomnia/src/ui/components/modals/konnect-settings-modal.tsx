@@ -2,10 +2,12 @@ import { services } from 'insomnia-data';
 import { useEffect, useState } from 'react';
 import { Button, Dialog, Form, Heading, Modal, ModalOverlay } from 'react-aria-components';
 
+import { isDevelopment } from '~/common/constants';
 import { database } from '~/common/database';
 import { fetchKonnectOrganizationId, validatePat } from '~/konnect/api';
+import { getProjectFilter, setProjectFilter } from '~/konnect/project-filter';
 import { AnalyticsEvent } from '~/ui/analytics';
-import uiEventBus, { KONNECT_SYNC_TRIGGER } from '~/ui/event-bus';
+import uiEventBus, { KONNECT_PAT_CHANGE, KONNECT_SYNC_TRIGGER } from '~/ui/event-bus';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 import { useSettingsPatcher } from '../../hooks/use-request';
@@ -15,6 +17,7 @@ export const KonnectSettingsModal = ({
   onClose,
   onDisconnect,
   konnectSyncEnabled = true,
+  onlyUpdateKonnectPat = false,
 }: {
   onClose: () => void;
   onDisconnect?: () => void;
@@ -22,6 +25,8 @@ export const KonnectSettingsModal = ({
    * when false, mirroring the sidebar's Sync button — connecting a PAT here would validate and
    * store it but syncing still could not run. */
   konnectSyncEnabled?: boolean;
+  // Whether the modal is only for updating the Konnect PAT, without affecting sync settings.
+  onlyUpdateKonnectPat?: boolean;
 }) => {
   const { settings } = useRootLoaderData()!;
   const patchSettings = useSettingsPatcher();
@@ -66,8 +71,11 @@ export const KonnectSettingsModal = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Dev only, and irrelevant when the modal just refreshes the PAT (no sync runs).
+  const showProjectFilter = isDevelopment() && !onlyUpdateKonnectPat;
+
   // Validate the PAT, persist it to secure storage, and trigger an initial sync.
-  const handleConnect = async () => {
+  const handleConnect = async (projectFilter: string) => {
     const trimmed = pat.trim();
     if (!trimmed) {
       return;
@@ -79,9 +87,15 @@ export const KonnectSettingsModal = ({
       return;
     }
     await window.main.secretStorage.setSecret('konnectPat', trimmed);
+    if (showProjectFilter) {
+      setProjectFilter(projectFilter);
+    }
+    uiEventBus.emit(KONNECT_PAT_CHANGE, trimmed);
     setConnectedPat(trimmed);
     patchSettings({ hasKonnectPat: true, konnectOrganizationId: orgId ?? null });
-    uiEventBus.emit(KONNECT_SYNC_TRIGGER, orgId ?? null);
+    if (!onlyUpdateKonnectPat) {
+      uiEventBus.emit(KONNECT_SYNC_TRIGGER, orgId ?? null);
+    }
     onClose();
   };
 
@@ -166,7 +180,7 @@ export const KonnectSettingsModal = ({
                   className="contents"
                   onSubmit={e => {
                     e.preventDefault();
-                    handleConnect();
+                    handleConnect(String(new FormData(e.currentTarget).get('projectFilter') ?? ''));
                   }}
                 >
                   <div className="flex flex-col gap-3">
@@ -215,6 +229,27 @@ export const KonnectSettingsModal = ({
                       </Button>
                     </div>
 
+                    {showProjectFilter && (
+                      <div className="flex flex-col gap-1">
+                        <label className="text-sm font-semibold" htmlFor="konnect-modal-project-filter">
+                          Project filter (dev only)
+                        </label>
+                        <p className="text-sm text-(--hl)">
+                          Only sync control planes whose name contains one of these comma-separated terms. Leave empty
+                          to sync all.
+                        </p>
+                        <input
+                          id="konnect-modal-project-filter"
+                          type="text"
+                          className="w-full rounded-xs border border-solid border-(--hl-sm) bg-(--color-bg) px-2 py-1.5 text-(--color-font) focus:border-(--hl-lg) focus:outline-hidden"
+                          placeholder="e.g. my-cp, staging"
+                          name="projectFilter"
+                          defaultValue={getProjectFilter()}
+                          autoComplete="off"
+                        />
+                      </div>
+                    )}
+
                     {status === 'invalid' && (
                       <p className="text-sm text-(--color-danger)">
                         {validationError ?? 'Invalid PAT. Check your input and try again.'}
@@ -231,9 +266,20 @@ export const KonnectSettingsModal = ({
                     <Button
                       type="submit"
                       className="rounded-xs border border-solid border-(--hl-sm) px-3 py-1.5 text-sm text-(--color-font) hover:bg-(--hl-xs) disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50"
-                      isDisabled={!pat.trim() || status === 'validating' || isPatUnchanged || !konnectSyncEnabled}
+                      isDisabled={
+                        !pat.trim() ||
+                        status === 'validating' ||
+                        (isPatUnchanged && !showProjectFilter) ||
+                        !konnectSyncEnabled
+                      }
                     >
-                      {status === 'validating' ? <Icon icon="spinner" className="animate-spin" /> : 'Connect & Sync'}
+                      {status === 'validating' ? (
+                        <Icon icon="spinner" className="animate-spin" />
+                      ) : onlyUpdateKonnectPat ? (
+                        'Update PAT'
+                      ) : (
+                        'Connect & Sync'
+                      )}
                     </Button>
                     {hasStoredPat && (
                       <Button

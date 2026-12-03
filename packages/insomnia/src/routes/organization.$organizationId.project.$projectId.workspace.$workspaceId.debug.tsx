@@ -1,14 +1,12 @@
-import type { ServiceError, StatusObject } from '@grpc/grpc-js';
 import type { ChangeBufferEvent, Request } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 import type { OpenAPIV3 } from 'openapi-types';
 import React, { useEffect, useRef, useState } from 'react';
 import { type ImperativePanelGroupHandle, Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
-import { href, redirect, useLoaderData, useMatch, useParams } from 'react-router';
+import { href, redirect, useLoaderData, useMatch, useParams, useSearchParams } from 'react-router';
 import YAML from 'yaml';
 
 import { generateId } from '~/common/misc';
-import type { GrpcMethodInfo } from '~/main/ipc/grpc';
 import {
   useWorkspaceLoaderData,
   WORKSPACE_CONTENT_WRAPPER,
@@ -44,31 +42,20 @@ import { RealtimeResponsePane } from '~/ui/components/websockets/realtime-respon
 import { WebSocketRequestPane } from '~/ui/components/websockets/websocket-request-pane';
 import WorkspacePaneHeader from '~/ui/components/workspace/workspace-pane-header';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
+import { usePaneDirection } from '~/ui/hooks/use-pane-direction';
 import { type CreateRequestType, useRequestMetaPatcher } from '~/ui/hooks/use-request';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { resolveGitRepoBaseDir } from '~/ui/utils/git-repo-path';
-import { getGrpcConnectionErrorDetails, isGrpcConnectionError } from '~/ui/utils/grpc';
+import {
+  getGrpcConnectionErrorDetails,
+  type GrpcRequestState,
+  isGrpcConnectionError,
+} from '~/ui/utils/grpc';
 
 import type { Route } from './+types/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug';
 
 const { isEventStreamRequest, isGraphqlSubscriptionRequest, isRequest, isRequestId } = models.request;
 const { isRequestGroupId } = models.requestGroup;
-
-export interface GrpcMessage {
-  id: string;
-  text: string;
-  created: number;
-}
-
-export interface GrpcRequestState {
-  requestId: string;
-  running: boolean;
-  requestMessages: GrpcMessage[];
-  responseMessages: GrpcMessage[];
-  status?: StatusObject;
-  error?: ServiceError;
-  methods: GrpcMethodInfo[];
-}
 
 const INITIAL_GRPC_REQUEST_STATE = {
   running: false,
@@ -199,6 +186,9 @@ const Debug = () => {
     requestGroupId?: string;
     panel?: string;
   };
+  const [searchParams] = useSearchParams();
+  const collectionActiveTab = searchParams.get('collectionActiveTab') || 'spec';
+  const showSpecView = collectionActiveTab === 'spec';
 
   const isRunner = Boolean(
     useMatch('/organization/:organizationId/project/:projectId/workspace/:workspaceId/debug/runner'),
@@ -450,29 +440,7 @@ const Debug = () => {
       },
     });
 
-  const [direction, setDirection] = useState<'horizontal' | 'vertical'>(
-    settings.forceVerticalLayout ? 'vertical' : 'horizontal',
-  );
-  useEffect(() => {
-    if (settings.forceVerticalLayout) {
-      setDirection('vertical');
-      return () => {};
-    }
-    // Listen on media query changes
-    const mediaQuery = window.matchMedia('(max-width: 880px)');
-    setDirection(mediaQuery.matches ? 'vertical' : 'horizontal');
-
-    const handleChange = (e: MediaQueryListEvent) => {
-      setDirection(e.matches ? 'vertical' : 'horizontal');
-    };
-
-    mediaQuery.addEventListener('change', handleChange);
-
-    return () => {
-      mediaQuery.removeEventListener('change', handleChange);
-    };
-  }, [settings.forceVerticalLayout, direction]);
-
+  const direction = usePaneDirection();
   const tabNavigate = useTabNavigate();
 
   return (
@@ -531,24 +499,26 @@ const Debug = () => {
                             organizationId={organizationId}
                             projectId={projectId}
                             workspaceId={workspaceId}
-                            activeItemId="spec"
+                            activeItemId={collectionActiveTab}
                             enableLegacyUnitTests={settings.enableLegacyUnitTests}
                             hasLegacyUnitTests={hasLegacyUnitTests}
                           />
-                          <div className="min-h-0 flex-1">
-                            <SpecView
-                              organizationId={organizationId}
-                              projectId={projectId}
-                              workspaceId={workspaceId}
-                              gitSyncRulesetPath={gitSyncRulesetPath}
-                              isConnectedGitProject={isConnectedGitProject}
-                              rulesetContent={rulesetContent}
-                              rulesetLastCompiledAt={rulesetLastCompiledAt}
-                              rulesetImportIssue={rulesetImportIssue}
-                              parsedSpec={parsedSpec}
-                              apiSpec={apiSpec}
-                            />
-                          </div>
+                          {showSpecView && (
+                            <div className="min-h-0 flex-1">
+                              <SpecView
+                                organizationId={organizationId}
+                                projectId={projectId}
+                                workspaceId={workspaceId}
+                                gitSyncRulesetPath={gitSyncRulesetPath}
+                                isConnectedGitProject={isConnectedGitProject}
+                                rulesetContent={rulesetContent}
+                                rulesetLastCompiledAt={rulesetLastCompiledAt}
+                                rulesetImportIssue={rulesetImportIssue}
+                                parsedSpec={parsedSpec}
+                                apiSpec={apiSpec}
+                              />
+                            </div>
+                          )}
                         </div>
                       )}
                       {isRequestSettingsModalOpen && activeRequest && (

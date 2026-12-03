@@ -18,6 +18,7 @@ import {
   clearResourceCache,
   findExistingImportedWorkspace,
   findRequestInExistingWorkspace,
+  hasCollectionLevelProperties,
   type ImportSourceType,
   isApiSpecScanResult,
   requiresNewWorkspace,
@@ -333,18 +334,14 @@ export const ImportModal: FC<ImportModalProps> = ({
     );
   }, [scanResourcesFetcherData]);
   const shouldImportToWorkspace = !!defaultWorkspaceId && totalWorkspacesCount <= 1 && !mustCreateNewWorkspace;
-  // Check if base environment is being imported to existing workspace
-  const isImportingBaseEnvironmentToWorkspace =
-    shouldImportToWorkspace &&
-    scanResourcesFetcherData?.some(data =>
-      data.environments?.some(env => env.parentId && env.parentId.startsWith('__WORKSPACE_ID__')),
-    );
+
   // TODO: need to add a more strong way to inform users that resources will be imported into project rather than current workspace
-  const header = shouldImportToWorkspace && workspaceName
-    ? `Import to "${workspaceName}" Workspace`
-    : projectName
-      ? `Import to "${projectName}" Project`
-      : 'Import';
+  const header =
+    shouldImportToWorkspace && workspaceName
+      ? `Import to "${workspaceName}" Workspace`
+      : projectName
+        ? `Import to "${projectName}" Project`
+        : 'Import';
   const isScratchPad =
     defaultProjectId &&
     models.project.isScratchpadProject({
@@ -380,9 +377,9 @@ export const ImportModal: FC<ImportModalProps> = ({
             disabled={importErrors.length > 0}
             defaultProjectId={defaultProjectId}
             defaultWorkspaceId={defaultWorkspaceId}
-            isImportingBaseEnvironmentToWorkspace={!!isImportingBaseEnvironmentToWorkspace}
             onImport={async (
               overrideBaseEnvironmentData: boolean,
+              overrideCollectionProperties: boolean,
               selectedProjectId?: string,
               selectedWorkspaceId?: string,
               newProjectName?: string,
@@ -411,6 +408,7 @@ export const ImportModal: FC<ImportModalProps> = ({
                 skipImportIfDuplicate: autoScan,
                 options: {
                   overrideBaseEnvironmentData,
+                  overrideCollectionProperties,
                 },
               });
               scanResourcesFetcherData
@@ -643,12 +641,12 @@ const ImportResourcesForm = ({
   loading,
   defaultProjectId,
   defaultWorkspaceId,
-  isImportingBaseEnvironmentToWorkspace,
 }: {
   scanResults: ScanResult[];
   errors?: string[];
   onImport: (
     overrideBaseEnvironmentData: boolean,
+    overrideCollectionProperties: boolean,
     selectedProjectId?: string,
     selectedWorkspaceId?: string,
     newProjectName?: string,
@@ -657,13 +655,12 @@ const ImportResourcesForm = ({
   loading: boolean;
   defaultProjectId: string;
   defaultWorkspaceId?: string;
-  isImportingBaseEnvironmentToWorkspace: boolean;
 }) => {
   const { organizationId } = useParams() as {
     organizationId: string;
   };
   const formId = useId();
-  const [overrideBaseEnvironmentData, setOverrideBaseEnvironmentData] = useState(true);
+  const [overrideCollectionSettings, setOverrideCollectionSettings] = useState(false);
   const workspacesFetcher = useProjectListWorkspacesLoaderFetcher();
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState('');
   const [selectedProjectId, setSelectedProjectId] = useState(defaultProjectId);
@@ -697,8 +694,7 @@ const ImportResourcesForm = ({
       return;
     }
     const isOffered = workspacesFetcher.data.files.some(
-      file =>
-        file.workspace?._id === defaultWorkspaceId && (file.scope === 'collection' || file.scope === 'design'),
+      file => file.workspace?._id === defaultWorkspaceId && (file.scope === 'collection' || file.scope === 'design'),
     );
     if (isOffered) {
       didPreselectRef.current = true;
@@ -716,10 +712,21 @@ const ImportResourcesForm = ({
         .filter(isNotNullOrUndefined)
         .filter(w => w.scope === 'collection' || w.scope === 'design') || [];
   const shouldShowWorkspaceSelect = !scanResults.some(requiresNewWorkspace) && workspacesForActiveProject.length > 0;
+  const hasSelectedWorkspace = shouldShowWorkspaceSelect && !!selectedWorkspaceId;
+  const containsCollectionLevelPropertiesToImport = scanResults.some(result =>
+    result.workspaces?.some(hasCollectionLevelProperties),
+  );
+  const isImportingCollectionPropertiesToWorkspace = hasSelectedWorkspace && containsCollectionLevelPropertiesToImport;
+
+  const containsBaseEnvironmentToImport = scanResults.some(result =>
+    result.environments?.some(env => env.parentId && env.parentId.startsWith('__WORKSPACE_ID__')),
+  );
+  const isImportingBaseEnvironmentToWorkspace = hasSelectedWorkspace && containsBaseEnvironmentToImport;
 
   const handleImport = () =>
     onImport(
-      overrideBaseEnvironmentData,
+      isImportingBaseEnvironmentToWorkspace && overrideCollectionSettings,
+      isImportingCollectionPropertiesToWorkspace && overrideCollectionSettings,
       selectedProjectId,
       selectedWorkspaceId,
       selectedNewProject ? newProjectName || 'New Project' : undefined,
@@ -729,7 +736,7 @@ const ImportResourcesForm = ({
     <Fragment>
       <Form
         id={formId}
-        className="flex max-h-[50vh] flex-col gap-(--padding-md) overflow-auto"
+        className="flex max-h-[55vh] flex-col gap-(--padding-md) overflow-auto"
         onSubmit={e => {
           e.preventDefault();
           if (!disabled && !loading) {
@@ -807,17 +814,21 @@ const ImportResourcesForm = ({
           <div className="mt-4 w-full items-center gap-4 text-wrap outline-hidden">
             ⚠️ Make sure that you trust the import source before continuing.
           </div>
-          {isImportingBaseEnvironmentToWorkspace && (
-            <Checkbox
-              isSelected={overrideBaseEnvironmentData}
-              onChange={checked => setOverrideBaseEnvironmentData(checked)}
-              className="mt-1"
-            >
-              Override Base Environment On Name Conflict
-              <HelpTooltip className="space-left">
-                Override existing variables in the base environment if the same variable names are found during import.
-              </HelpTooltip>
-            </Checkbox>
+          {(isImportingBaseEnvironmentToWorkspace || isImportingCollectionPropertiesToWorkspace) && (
+            <div className="mt-3">
+              <Checkbox isSelected={overrideCollectionSettings} onChange={setOverrideCollectionSettings}>
+                Override existing settings
+                <HelpTooltip>
+                  <div className="flex flex-col gap-2 text-left">
+                    <p>
+                      Whether to overwrite the existing Collection’s settings with the imported values. Values will be
+                      merged where possible (env vars), and replaced otherwise (scripts, auth, description, etc.)
+                    </p>
+                    <p>We suggest to create a new API Collection for imports to avoid overriding existing settings.</p>
+                  </div>
+                </HelpTooltip>
+              </Checkbox>
+            </div>
           )}
         </div>
 
