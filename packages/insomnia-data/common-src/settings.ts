@@ -49,6 +49,7 @@ export type KeyboardShortcut =
   | 'sidebar_showCreateDropdown'
   | 'sidebar_toggle'
   | 'sidebar_rename'
+  | 'sidebar_collapseAll'
   | 'response_focus'
   | 'showCookiesEditor'
   | 'request_createHTTP'

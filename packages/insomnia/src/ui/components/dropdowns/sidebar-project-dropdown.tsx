@@ -51,6 +51,8 @@ interface Props {
   onSortOrderChange: (newOrder: WorkspaceSortOrder) => void;
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
+  // Collapse the project's collections; the menu item is hidden when omitted
+  onCollapseAll?: () => void;
   onDelete: () => void;
 }
 
@@ -72,6 +74,7 @@ export const ProjectDropdown: FC<Props> = ({
   onSortOrderChange,
   isOpen,
   onOpenChange,
+  onCollapseAll,
   onDelete,
 }) => {
   const [isProjectSettingsModalOpen, setIsProjectSettingsModalOpen] = useState(false);
@@ -153,6 +156,16 @@ export const ProjectDropdown: FC<Props> = ({
         action: () => onSortOrderChange(order),
       })),
     },
+    ...(onCollapseAll
+      ? [
+          {
+            id: 'collapse-all',
+            name: 'Collapse All',
+            icon: 'down-left-and-up-right-to-center' as IconProp,
+            action: onCollapseAll,
+          },
+        ]
+      : []),
     {
       id: 'delete',
       name: 'Delete',
