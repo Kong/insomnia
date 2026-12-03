@@ -253,12 +253,13 @@ test.describe('Focus and keyboard navigation', () => {
       await page.getByTestId('request-node-innerFolder').and(page.locator('[data-expanded="true"]')).waitFor();
     });
 
-    test('collapses the collections of the selected project', async ({ page }) => {
+    test('collapses the collections of the focused project', async ({ page }) => {
       const collectionNode = page.getByTestId('workspace-node-Environment Cascade');
       await collectionNode.and(page.locator('[data-expanded="true"]')).waitFor();
       const projectName = await collectionNode.getAttribute('data-project');
 
-      await page.getByTestId(`project-node-${projectName}`).click();
+      // Keyboard focus, not a click: clicking a project opens the project page, which moves focus to its request input
+      await rowOf(page, `project-node-${projectName}`).focus();
       await page.keyboard.press('Shift+ArrowLeft');
 
       await expect.soft(collectionNode).toHaveAttribute('data-expanded', 'false');
