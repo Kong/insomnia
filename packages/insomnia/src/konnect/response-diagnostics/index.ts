@@ -2,6 +2,7 @@ import type { ResponseHeader } from 'insomnia-data';
 
 import {
   ACL_RESTRICTED_MESSAGE,
+  ACL_UNAUTHORIZED_MESSAGE,
   type AclObservation,
   buildAclPluginEntry,
   formatAclObservation,
@@ -20,6 +21,7 @@ import {
 
 export {
   ACL_RESTRICTED_MESSAGE,
+  ACL_UNAUTHORIZED_MESSAGE,
   type AclObservation,
   type CorsObservation,
   formatAclObservation,
@@ -52,7 +54,7 @@ export function readResponsePluginEntries(
     entries.push(corsEntry);
   }
 
-  const aclEntry = buildAclPluginEntry(statusCode, responseBodyText);
+  const aclEntry = buildAclPluginEntry(statusCode, responseBodyText, headers);
   if (aclEntry !== null) {
     entries.push(aclEntry);
   }

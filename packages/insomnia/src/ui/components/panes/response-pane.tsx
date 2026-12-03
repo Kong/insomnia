@@ -62,7 +62,7 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
   const [pluginsPaneHidden, setPluginsPaneHidden] = reactUse.useLocalStorage('konnect-plugins-pane-hidden', false);
   const aclResponseBodyText =
     isKonnectRequest &&
-    activeResponse?.statusCode === 403 &&
+    (activeResponse?.statusCode === 401 || activeResponse?.statusCode === 403) &&
     activeResponse.bodyBuffer &&
     activeResponse.bodyBuffer.byteLength <= MAX_ACL_ERROR_BODY_BYTES
       ? bodyBufferToUtf8(activeResponse.bodyBuffer)
