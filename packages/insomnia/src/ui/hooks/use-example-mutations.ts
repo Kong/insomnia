@@ -1,5 +1,5 @@
 import { useMutation, type UseMutationResult } from '@tanstack/react-query';
-import type { Example, ExamplePatch, ExampleRequest, ExampleResponse } from 'insomnia-data';
+import type { Example, ExamplePatch, ExampleRequest, ExampleResponse, Request } from 'insomnia-data';
 import { services } from 'insomnia-data';
 import { RESPONSE_CODE_REASONS } from 'insomnia-data/common';
 
@@ -29,6 +29,12 @@ export interface CreateExampleVariables {
   name?: string;
   request?: Partial<ExampleRequest>;
   response?: Partial<ExampleResponse>;
+}
+
+/** Variables accepted by `useCreateRequestFromExample().mutate`. */
+export interface CreateRequestFromExampleVariables {
+  exampleId: string;
+  parentId: string;
 }
 
 // The default name mirrors the HTTP reason phrases used across the app
@@ -107,6 +113,26 @@ export const useCreateExample = (): UseMutationResult<Example, Error, CreateExam
           request,
           response,
         }),
+      onError: error => showError({ error }),
+    },
+    queryClient,
+  );
+};
+
+/**
+ * Promote an example back into a first-class request. The service owns the
+ * sibling sort-key placement; the caller decides where to go afterwards. The
+ * created request enters the sidebar via the DB change listener.
+ */
+export const useCreateRequestFromExample = (): UseMutationResult<Request, Error, CreateRequestFromExampleVariables> => {
+  const queryClient = useDBQueryClient();
+
+  return useMutation(
+    {
+      mutationKey: ['example', 'create-request'],
+      scope: { id: 'example' },
+      mutationFn: ({ exampleId, parentId }: CreateRequestFromExampleVariables) =>
+        services.request.createFromExample(exampleId, parentId),
       onError: error => showError({ error }),
     },
     queryClient,
