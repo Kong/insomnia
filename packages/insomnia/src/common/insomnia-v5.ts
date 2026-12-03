@@ -293,6 +293,7 @@ function mapExampleResourcesToInsomniaExamples(examples: Example[]): Insomnia_Ex
       headers: mapHeaders(example.request.headers),
       body: mapBody(example.request.body),
       disableUserAgentHeader: example.request.disableUserAgentHeader,
+      authentication: example.request.authentication,
     },
     response: {
       statusCode: example.response.statusCode,
@@ -816,6 +817,7 @@ function getCollection(
                 headers: mapHeaders(example.request.headers),
                 body: mapBody(example.request.body),
                 disableUserAgentHeader: example.request.disableUserAgentHeader,
+                authentication: example.request.authentication ?? {},
               },
               response: {
                 statusCode: example.response.statusCode ?? 200,

@@ -46,6 +46,7 @@ describe('Example Service', () => {
         parameters: [],
         headers: [],
         body: {},
+        authentication: {},
       },
       response: {
         statusCode: 200,
@@ -85,6 +86,7 @@ describe('Example Service', () => {
       pathParameters: undefined,
       headers: [],
       body: {},
+      authentication: {},
     });
     expect(example.response).toEqual({ statusCode: 200, statusMessage: '', headers: [], body: '' });
   });
@@ -261,6 +263,7 @@ describe('Example Service validated write paths', () => {
         parameters: [],
         headers: [],
         body: {},
+        authentication: {},
       },
       response: {
         statusCode: 200,
@@ -514,6 +517,7 @@ describe('Request Service createFromExample', () => {
         parameters: [],
         headers: [],
         body: {},
+        authentication: {},
       } satisfies Partial<ExampleRequest>,
     })) as Example;
 

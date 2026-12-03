@@ -62,14 +62,24 @@ export async function createFromRequest(requestId: string, payload: CreateExampl
   if (!models.example.canHostExamples(parentRequest)) {
     throw new Error('Examples are only supported for plain HTTP requests');
   }
-  const { method, url, parameters, pathParameters, headers, body, disableUserAgentHeader } = parentRequest;
+  const { method, url, parameters, pathParameters, headers, body, authentication, disableUserAgentHeader } = parentRequest;
   const { response: defaultResponse } = models.example.init();
 
   return create({
     parentId: requestId,
     name: payload.name,
     isPrivate: parentRequest.isPrivate,
-    request: { method, url, parameters, pathParameters, headers, body, disableUserAgentHeader, ...payload.request },
+    request: {
+      method,
+      url,
+      parameters,
+      pathParameters,
+      headers,
+      body,
+      authentication,
+      disableUserAgentHeader,
+      ...payload.request,
+    },
     response: { ...defaultResponse, ...payload.response },
   });
 }
