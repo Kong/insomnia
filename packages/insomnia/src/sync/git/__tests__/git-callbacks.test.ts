@@ -14,7 +14,7 @@ vi.mock('insomnia-data', async importOriginal => {
 
 import { services } from 'insomnia-data';
 
-import { gitRemoteProviderRegistry } from '~/sync/git/providers';
+import { gitRemoteProviderRegistry } from '~/sync/git/providers/registry';
 
 import { gitCallbacks } from '../utils';
 
