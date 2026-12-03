@@ -36,7 +36,7 @@ export interface RunTagInSandboxOptions {
   discover?: boolean;
   /** Bulk-copied state passed to the rebuilt in-sandbox context. */
   envelope: ContextEnvelope;
-  /** Host side of the async bridge — runs the real work for each `__hostBridge` call. Ignored when `discover` is set. */
+  /** Host side of the async bridge — runs the real work for each `__hostBridge` call. Discovery ignores it; omitting it fails every bridge call inside the sandbox. */
   bridge?: HostBridge;
   /** Sync crypto backing for the in-sandbox `require('crypto')` shim. Omit to disable crypto. */
   hostCrypto?: HostCrypto;
