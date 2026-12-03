@@ -1,5 +1,5 @@
 import type { Example, ExamplePatch, ExampleResponse, Request } from 'insomnia-data';
-import { models } from 'insomnia-data';
+import { models, services } from 'insomnia-data';
 import { useCallback, useMemo } from 'react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { href, redirect, useParams } from 'react-router';
@@ -15,6 +15,7 @@ import { ExampleEditorContext } from '~/ui/context/example-editor-context';
 import { useDebouncedCallback } from '~/ui/hooks/use-debounced-callback';
 import { exampleQueryOptions, useExampleQuery } from '~/ui/hooks/use-example-data';
 import { useUpdateExample } from '~/ui/hooks/use-example-mutations';
+import { useTryExample } from '~/ui/hooks/use-example-try-it';
 import { usePaneDirection } from '~/ui/hooks/use-pane-direction';
 import { requestQueryOptions, useRequestQuery } from '~/ui/hooks/use-request-data';
 
@@ -73,6 +74,12 @@ const ExampleRoute = () => {
   const queryClient = useDBQueryClient();
   const example = useExampleQuery(exampleId).data;
   const parentRequest = useRequestQuery(requestId).data;
+  const tryExample = useTryExample();
+  const { mutate: runTryExample } = tryExample;
+  const tryIt = useCallback(() => {
+    services.stats.incrementExecutedRequests();
+    runTryExample({ requestId, exampleId });
+  }, [exampleId, requestId, runTryExample]);
   const direction = usePaneDirection();
 
   const request = useMemo(
@@ -152,13 +159,24 @@ const ExampleRoute = () => {
         <WorkspacePaneHeader hasSettings />
         <PanelGroup autoSaveId="insomnia-example-panels" className="min-h-0 flex-1 text-(--color-font)" direction={direction}>
           <Panel minSize={10} className="pane-one theme--pane">
-            <ExampleRequestPane />
+            <ExampleRequestPane
+              canTryIt={Boolean(parentRequest && models.example.canHostExamples(parentRequest))}
+              onTryIt={tryIt}
+            />
           </Panel>
           <PanelResizeHandle
             className={direction === 'horizontal' ? 'h-full w-px bg-(--hl-md)' : 'h-px w-full bg-(--hl-md)'}
           />
           <Panel minSize={10} className="pane-two theme--pane">
-            <ExampleResponsePane />
+            <ExampleResponsePane
+              tryItResult={
+                // The mutation outlives the route params: opening another example
+                // of the same request must not show (or apply) the previous
+                // example's result.
+                tryExample.data && tryExample.variables?.exampleId === example._id ? tryExample.data : null
+              }
+              isSending={tryExample.isPending}
+            />
           </Panel>
         </PanelGroup>
       </div>
