@@ -168,10 +168,6 @@ export const exportProjectToFile = (activeProjectName: string, workspacesForActi
               return;
             }
 
-            if (!dirPath) {
-              return;
-            }
-
             const projectName = activeProjectName.replace(/ /g, '-');
             const insomniaProjectExportFolder = window.path.join(
               dirPath,
