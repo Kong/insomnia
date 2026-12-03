@@ -31,7 +31,7 @@ export const KonnectSettingsModal = ({
   onClose,
   onDisconnect,
   konnectSyncEnabled = true,
-  onlyUpdateKonnectPat = false,
+  onlyUpdateKonnectAuth = false,
 }: {
   onClose: () => void;
   onDisconnect?: () => void;
@@ -39,54 +39,69 @@ export const KonnectSettingsModal = ({
    * when false, mirroring the sidebar's Sync button — connecting a PAT here would validate and
    * store it but syncing still could not run. */
   konnectSyncEnabled?: boolean;
-  // Whether the modal is only for updating the Konnect PAT, without affecting sync settings.
-  onlyUpdateKonnectPat?: boolean;
+  // Whether the modal is only for updating the Konnect Auth, without affecting sync settings.
+  onlyUpdateKonnectAuth?: boolean;
 }) => {
   const { settings, userSession } = useRootLoaderData()!;
   const patchSettings = useSettingsPatcher();
   const konnectOrganizationId = getKonnectOrganizationIdForAccount(userSession.accountId);
 
   const [method, setMethod] = useState<'oauth' | 'pat'>(settings.hasKonnectPat ? 'pat' : 'oauth');
+  // Konnect OAuth token status: 'none' | 'valid' | 'invalid'
   const [oauthState, setOauthState] = useState<OAuthTokenState>('none');
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [oauthError, setOauthError] = useState<string | null>(null);
+  // Konnect Pat status: 'idle' | 'validating' | 'valid' | 'invalid'
+  const [patStatus, setPatStatus] = useState<'idle' | 'validating' | 'valid' | 'invalid'>('idle');
+  const [patValidationError, setPatValidationError] = useState<string | null>(null);
 
   const [pat, setPat] = useState('');
   const [connectedPat, setConnectedPat] = useState(''); // The last PAT known to be connected, so we can tell if pat state above was actually edited.
   const [isPatVisible, setIsPatVisible] = useState(false);
-  // 'idle' | 'validating' | 'valid' | 'invalid'
-  const [status, setStatus] = useState<'idle' | 'validating' | 'valid' | 'invalid'>('idle');
-  const [validationError, setValidationError] = useState<string | null>(null);
+
   // Controls whether the disconnect confirmation screen is shown
   const [showDisconnectConfirm, setShowDisconnectConfirm] = useState(false);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
 
-  const hasStoredPat = settings.hasKonnectPat && status !== 'invalid';
+  const hasStoredPat = settings.hasKonnectPat && patStatus !== 'invalid';
   const isPatUnchanged = hasStoredPat && pat.trim() === connectedPat.trim();
   const otherMethodRemains = method === 'oauth' ? settings.hasKonnectPat : oauthState === 'valid';
   const credentialName = method === 'oauth' ? 'Konnect sign in' : 'Personal Access Token';
+  // Dev only, and irrelevant when the modal just refreshes the PAT (no sync runs).
+  const showProjectFilter = isDevelopment() && !onlyUpdateKonnectAuth;
 
-  const validateAndSetStatus = async (
-    trimmed: string,
-    authMethod: 'oauth' | 'pat' = 'pat',
-  ): Promise<{ valid: boolean; orgId?: string; error?: string }> => {
-    const result = await validatePat(trimmed);
-    const orgId = result.valid ? await fetchKonnectOrganizationId(trimmed) : undefined;
+  // Shared part of both sign-in methods
+  const authenticateWithKonnect = async ({
+    accessToken,
+    method: authMethod,
+    persist,
+    extraSettings,
+  }: {
+    accessToken: string;
+    method: 'oauth' | 'pat';
+    persist?: () => Promise<any>;
+    extraSettings?: { hasKonnectPat?: boolean };
+  }): Promise<{ valid: boolean; error?: string }> => {
+    const result = await validatePat(accessToken);
+    const orgId = result.valid ? await fetchKonnectOrganizationId(accessToken) : undefined;
     window.main.trackAnalyticsEvent({
-      event: AnalyticsEvent.kongKonnectPatValidated,
+      event: authMethod === 'oauth' ? AnalyticsEvent.kongKonnectOAuthSignIn : AnalyticsEvent.kongKonnectPatValidated,
       properties: {
-        auth_method: authMethod,
         validation_status: result.valid ? 'valid' : 'invalid',
         ...(orgId ? { konnect_organization_id: orgId } : {}),
       },
     });
-    if (authMethod === 'pat') {
-      setStatus(result.valid ? 'valid' : 'invalid');
-      if (!result.valid) {
-        setValidationError(result.error ?? 'Invalid PAT. Check your input and try again.');
-      }
+    if (!result.valid) {
+      return { valid: false, error: result.error };
     }
-    return { valid: result.valid, orgId, error: result.error };
+    await persist?.();
+    patchSettings({ ...extraSettings, konnectOrganizationId: orgId ?? null });
+    uiEventBus.emit(KONNECT_AUTH_CHANGE, accessToken);
+    if (!onlyUpdateKonnectAuth) {
+      uiEventBus.emit(KONNECT_SYNC_TRIGGER, orgId ?? null);
+    }
+    onClose();
+    return { valid: true };
   };
 
   // On mount: if a PAT is already stored, load it into the input field.
@@ -129,19 +144,16 @@ export const KonnectSettingsModal = ({
         setOauthError('Konnect did not return an access token. Try signing in again.');
         return;
       }
-      const { valid, orgId, error } = await validateAndSetStatus(credential.accessToken, 'oauth');
-      if (!valid) {
+      const { valid, error } = await authenticateWithKonnect({
+        accessToken: credential.accessToken,
+        method: 'oauth',
+      });
+      if (valid) {
+        setOauthState('valid');
+      } else {
         await window.main.konnectOAuth.logout(konnectOrganizationId);
         setOauthError(error ?? 'The Konnect access token was rejected.');
-        return;
       }
-      setOauthState('valid');
-      patchSettings({ konnectOrganizationId: orgId ?? null });
-      uiEventBus.emit(KONNECT_AUTH_CHANGE, credential.accessToken);
-      if (!onlyUpdateKonnectPat) {
-        uiEventBus.emit(KONNECT_SYNC_TRIGGER, orgId ?? null);
-      }
-      onClose();
     } catch (err) {
       setOauthError(err instanceof Error ? err.message : 'Sign in failed.');
     } finally {
@@ -149,32 +161,27 @@ export const KonnectSettingsModal = ({
     }
   };
 
-  // Dev only, and irrelevant when the modal just refreshes the PAT (no sync runs).
-  const showProjectFilter = isDevelopment() && !onlyUpdateKonnectPat;
-
   // Validate the PAT, persist it to secure storage, and trigger an initial sync.
-  const handleConnect = async (projectFilter: string) => {
+  const handleConnect = async () => {
     const trimmed = pat.trim();
     if (!trimmed) {
       return;
     }
-    setStatus('validating');
-    setValidationError(null);
-    const { valid, orgId } = await validateAndSetStatus(trimmed);
+    setPatStatus('validating');
+    setPatValidationError(null);
+    const { valid, error } = await authenticateWithKonnect({
+      accessToken: trimmed,
+      method: 'pat',
+      extraSettings: { hasKonnectPat: true },
+      persist: async () => {
+        await window.main.secretStorage.setSecret('konnectPat', trimmed);
+        setConnectedPat(trimmed);
+      },
+    });
+    setPatStatus(valid ? 'valid' : 'invalid');
     if (!valid) {
-      return;
+      setPatValidationError(error ?? 'Invalid PAT. Check your input and try again.');
     }
-    await window.main.secretStorage.setSecret('konnectPat', trimmed);
-    if (showProjectFilter) {
-      setProjectFilter(projectFilter);
-    }
-    uiEventBus.emit(KONNECT_AUTH_CHANGE, trimmed);
-    setConnectedPat(trimmed);
-    patchSettings({ hasKonnectPat: true, konnectOrganizationId: orgId ?? null });
-    if (!onlyUpdateKonnectPat) {
-      uiEventBus.emit(KONNECT_SYNC_TRIGGER, orgId ?? null);
-    }
-    onClose();
   };
 
   // Remove the credential for the active tab. Synced projects are deleted only when it was the last one.
@@ -204,6 +211,35 @@ export const KonnectSettingsModal = ({
       setIsDisconnecting(false);
     }
   };
+
+  const handleLoginSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const projectFilter = String(new FormData(e.currentTarget).get('projectFilter') ?? '');
+    setProjectFilter(projectFilter);
+    await (method === 'oauth' ? handleOAuthSignIn() : handleConnect());
+  };
+
+  // Dev only project filter input
+  const ProjectFilterInput = () =>
+    showProjectFilter ? (
+      <div className="flex flex-col gap-1">
+        <label className="text-sm font-semibold" htmlFor="konnect-modal-project-filter">
+          Project filter (dev only)
+        </label>
+        <p className="text-sm text-(--hl)">
+          Only sync control planes whose name contains one of these comma-separated terms. Leave empty to sync all.
+        </p>
+        <input
+          id="konnect-modal-project-filter"
+          type="text"
+          className="w-full rounded-xs border border-solid border-(--hl-sm) bg-(--color-bg) px-2 py-1.5 text-(--color-font) focus:border-(--hl-lg) focus:outline-hidden"
+          placeholder="e.g. my-cp, staging"
+          name="projectFilter"
+          defaultValue={getProjectFilter()}
+          autoComplete="off"
+        />
+      </div>
+    ) : null;
 
   return (
     <ModalOverlay
@@ -288,62 +324,57 @@ export const KonnectSettingsModal = ({
                     ))}
                   </TabList>
                   <TabPanel id="oauth" className="flex flex-col gap-3 outline-hidden">
-                    <div className="flex flex-col gap-1">
-                      <span className="text-sm font-semibold">Sign in with Konnect</span>
-                      <p className="text-sm text-(--hl)">
-                        Logging in to Konnect to sync your Konnect control planes into Insomnia projects. This is used
-                        instead of a Personal Access Token when both are set up.
-                      </p>
-                    </div>
-                    {oauthState === 'valid' && !oauthError && (
-                      <p className="text-sm text-(--color-success)">You are signed in to Konnect.</p>
-                    )}
-                    {oauthState === 'expired' && !oauthError && (
-                      <p className="text-sm text-(--color-warning)">
-                        Your Konnect session has expired. Sign in again to continue syncing.
-                      </p>
-                    )}
-                    {oauthError && <p className="text-sm text-(--color-danger)">{oauthError}</p>}
-                    {!konnectSyncEnabled && (
-                      <p className="text-sm text-(--color-warning)">
-                        Your account does not have access to Konnect control planes.
-                      </p>
-                    )}
-                    <div className="flex items-center gap-2">
-                      <Button
-                        className="rounded-xs border border-solid border-(--hl-sm) px-3 py-1.5 text-sm text-(--color-font) hover:bg-(--hl-xs) disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50"
-                        isDisabled={isSigningIn || !konnectSyncEnabled}
-                        onPress={handleOAuthSignIn}
-                      >
-                        {isSigningIn ? (
-                          <Icon icon="spinner" className="animate-spin" />
-                        ) : oauthState !== 'none' ? (
-                          'Sign in again'
-                        ) : onlyUpdateKonnectPat ? (
-                          'Sign in'
-                        ) : (
-                          'Sign in & Sync'
-                        )}
-                      </Button>
-                      {oauthState !== 'none' && (
-                        <Button
-                          className="rounded-xs px-3 py-1.5 text-sm text-(--color-font) hover:bg-(--hl-xs)"
-                          onPress={() => setShowDisconnectConfirm(true)}
-                          isDisabled={isSigningIn}
-                        >
-                          Disconnect
-                        </Button>
+                    <Form className="contents" onSubmit={handleLoginSubmit}>
+                      <div className="flex flex-col gap-1">
+                        <span className="text-sm font-semibold">Sign in with Konnect</span>
+                        <p className="text-sm text-(--hl)">
+                          Logging in to Konnect to sync your Konnect control planes into Insomnia projects. This is used
+                          instead of a Personal Access Token when both are set up.
+                        </p>
+                      </div>
+                      {oauthState === 'valid' && !oauthError && !isSigningIn && (
+                        <p className="text-sm text-(--color-success)">You are signed in to Konnect.</p>
                       )}
-                    </div>
+                      {oauthState === 'expired' && !oauthError && (
+                        <p className="text-sm text-(--color-warning)">
+                          Your Konnect session has expired. Sign in again to continue syncing.
+                        </p>
+                      )}
+                      {oauthError && <p className="text-sm text-(--color-danger)">{oauthError}</p>}
+                      {!konnectSyncEnabled && (
+                        <p className="text-sm text-(--color-warning)">
+                          Your account does not have access to Konnect control planes.
+                        </p>
+                      )}
+                      <ProjectFilterInput />
+                      <div className="flex items-center gap-2">
+                        <Button
+                          className="rounded-xs border border-solid border-(--hl-sm) px-3 py-1.5 text-sm text-(--color-font) hover:bg-(--hl-xs) disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50"
+                          isDisabled={isSigningIn || !konnectSyncEnabled}
+                          type="submit"
+                        >
+                          {isSigningIn ? (
+                            <Icon icon="spinner" className="animate-spin" />
+                          ) : onlyUpdateKonnectAuth ? (
+                            'Sign in'
+                          ) : (
+                            'Sign in & Sync'
+                          )}
+                        </Button>
+                        {oauthState !== 'none' && (
+                          <Button
+                            className="rounded-xs px-3 py-1.5 text-sm text-(--color-font) hover:bg-(--hl-xs)"
+                            onPress={() => setShowDisconnectConfirm(true)}
+                            isDisabled={isSigningIn}
+                          >
+                            Disconnect
+                          </Button>
+                        )}
+                      </div>
+                    </Form>
                   </TabPanel>
                   <TabPanel id="pat" className="contents outline-hidden">
-                    <Form
-                      className="contents"
-                      onSubmit={e => {
-                        e.preventDefault();
-                        handleConnect(String(new FormData(e.currentTarget).get('projectFilter') ?? ''));
-                      }}
-                    >
+                    <Form className="contents" onSubmit={handleLoginSubmit}>
                       <div className="flex flex-col gap-3">
                         <div className="flex flex-col gap-1">
                           <label className="text-sm font-semibold" htmlFor="konnect-modal-pat">
@@ -375,9 +406,9 @@ export const KonnectSettingsModal = ({
                             value={pat}
                             onChange={e => {
                               setPat(e.target.value);
-                              if (status !== 'idle') {
-                                setStatus('idle');
-                                setValidationError(null);
+                              if (patStatus !== 'idle') {
+                                setPatStatus('idle');
+                                setPatValidationError(null);
                               }
                             }}
                             autoComplete="off"
@@ -390,31 +421,11 @@ export const KonnectSettingsModal = ({
                             <Icon icon={isPatVisible ? 'eye-slash' : 'eye'} />
                           </Button>
                         </div>
+                        <ProjectFilterInput />
 
-                        {showProjectFilter && (
-                          <div className="flex flex-col gap-1">
-                            <label className="text-sm font-semibold" htmlFor="konnect-modal-project-filter">
-                              Project filter (dev only)
-                            </label>
-                            <p className="text-sm text-(--hl)">
-                              Only sync control planes whose name contains one of these comma-separated terms. Leave
-                              empty to sync all.
-                            </p>
-                            <input
-                              id="konnect-modal-project-filter"
-                              type="text"
-                              className="w-full rounded-xs border border-solid border-(--hl-sm) bg-(--color-bg) px-2 py-1.5 text-(--color-font) focus:border-(--hl-lg) focus:outline-hidden"
-                              placeholder="e.g. my-cp, staging"
-                              name="projectFilter"
-                              defaultValue={getProjectFilter()}
-                              autoComplete="off"
-                            />
-                          </div>
-                        )}
-
-                        {status === 'invalid' && (
+                        {patStatus === 'invalid' && (
                           <p className="text-sm text-(--color-danger)">
-                            {validationError ?? 'Invalid PAT. Check your input and try again.'}
+                            {patValidationError ?? 'Invalid PAT. Check your input and try again.'}
                           </p>
                         )}
                         {!konnectSyncEnabled && (
@@ -430,14 +441,14 @@ export const KonnectSettingsModal = ({
                           className="rounded-xs border border-solid border-(--hl-sm) px-3 py-1.5 text-sm text-(--color-font) hover:bg-(--hl-xs) disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50"
                           isDisabled={
                             !pat.trim() ||
-                            status === 'validating' ||
+                            patStatus === 'validating' ||
                             (isPatUnchanged && !showProjectFilter) ||
                             !konnectSyncEnabled
                           }
                         >
-                          {status === 'validating' ? (
+                          {patStatus === 'validating' ? (
                             <Icon icon="spinner" className="animate-spin" />
-                          ) : onlyUpdateKonnectPat ? (
+                          ) : onlyUpdateKonnectAuth ? (
                             'Update PAT'
                           ) : (
                             'Connect & Sync'
@@ -447,7 +458,7 @@ export const KonnectSettingsModal = ({
                           <Button
                             className="rounded-xs px-3 py-1.5 text-sm text-(--color-font) hover:bg-(--hl-xs)"
                             onPress={() => setShowDisconnectConfirm(true)}
-                            isDisabled={status === 'validating'}
+                            isDisabled={patStatus === 'validating'}
                           >
                             Disconnect
                           </Button>

@@ -429,7 +429,7 @@ const StatusBanners = ({
           <KonnectSettingsModal
             onClose={() => setIsKonnectSettingsModalOpen(false)}
             konnectSyncEnabled={konnectSyncEnabled}
-            onlyUpdateKonnectPat
+            onlyUpdateKonnectAuth
           />
         )}
       </StatusBanner>
