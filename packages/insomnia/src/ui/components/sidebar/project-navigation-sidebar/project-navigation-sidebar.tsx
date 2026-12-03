@@ -30,7 +30,7 @@ import { AnalyticsEvent } from '~/ui/analytics';
 import type { WorkspaceSortOrder } from '~/ui/components/dropdowns/sidebar-project-dropdown';
 import { SidebarShortcutActionsDropdown } from '~/ui/components/dropdowns/sidebar-shortcut-actions-dropdown';
 import { SidebarWorkspaceDropdown } from '~/ui/components/dropdowns/sidebar-workspace-dropdown';
-import { useKeyboardShortcuts } from '~/ui/components/keydown-binder';
+import { matchesKeyBindings, useKeyboardShortcuts } from '~/ui/components/keydown-binder';
 import { showModal } from '~/ui/components/modals';
 import { AlertModal } from '~/ui/components/modals/alert-modal';
 import { NewProjectButton, SidebarSearchField } from '~/ui/components/sidebar/project-navigation-sidebar/components';
@@ -897,24 +897,6 @@ const ProjectNavigationSidebarInner = (
         });
       });
     },
-    sidebar_collapseAll: event => {
-      const { focusedItem, selectedFlatItem } = getFocusedItem();
-      const targetItem = focusedItem ?? selectedFlatItem;
-      if (!targetItem || !idsWithExpandedChildren.has(targetItem.doc._id)) {
-        return;
-      }
-
-      event.preventDefault();
-      event.stopPropagation();
-      window.main.trackAnalyticsEvent({
-        event: AnalyticsEvent.keyboardShortcutUsed,
-        properties: {
-          source: 'navigation-sidebar',
-          action: 'collapseAll',
-        },
-      });
-      collapseAllChildren(targetItem);
-    },
   });
 
   const { hasKonnectPat } = settings;
@@ -1043,10 +1025,36 @@ const ProjectNavigationSidebarInner = (
             className="group/tree flex-1 overflow-y-auto pb-(--padding-sm)"
             data-testid="project-navigation-tree-container"
             onKeyDownCapture={(e: React.KeyboardEvent) => {
+              // Collapse All is handled here rather than with useKeyboardShortcuts: each row's react-aria keyboard
+              // handling runs in React's capture phase and stops arrow keys (with or without modifiers) before a
+              // native listener on this container would see them. Text fields keep their own Shift+Left selection.
+              const target = e.target as HTMLElement;
+              if (
+                !target.isContentEditable &&
+                !target.closest('input, textarea') &&
+                matchesKeyBindings(e, settings.hotKeyRegistry.sidebar_collapseAll)
+              ) {
+                e.preventDefault();
+                e.stopPropagation();
+                const { focusedItem, selectedFlatItem } = getFocusedItem();
+                const targetItem = focusedItem ?? selectedFlatItem;
+                if (!targetItem || !idsWithExpandedChildren.has(targetItem.doc._id)) {
+                  return;
+                }
+                window.main.trackAnalyticsEvent({
+                  event: AnalyticsEvent.keyboardShortcutUsed,
+                  properties: {
+                    source: 'navigation-sidebar',
+                    action: 'collapseAll',
+                  },
+                });
+                collapseAllChildren(targetItem);
+                return;
+              }
               if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Delete') {
                 return;
               }
-              // Modified arrow keys are left to keyboard shortcuts (e.g. Shift+Left collapses all children)
+              // Arrows with a modifier are not plain expand/collapse (e.g. Cmd+Alt+Left switches tabs)
               if (
                 (e.key === 'ArrowRight' || e.key === 'ArrowLeft') &&
                 (e.shiftKey || e.metaKey || e.ctrlKey || e.altKey)

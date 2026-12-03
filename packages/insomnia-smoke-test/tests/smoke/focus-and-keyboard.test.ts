@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 import { loadFixture } from '../../playwright/paths';
 import { test } from '../../playwright/test';
@@ -10,6 +10,7 @@ import { test } from '../../playwright/test';
 // - create/rename/settings dialogs focus the Name field
 // - the navigation sidebar expands/collapses folders with Left/Right arrows
 // - Cmd/Ctrl-N adds the new request inside the selected folder
+// - Shift+Left collapses the expanded children of the selected or focused row
 // - Delete on a focused sidebar row asks to delete it; Backspace never does
 //
 // CodeMirror-backed editors (OneLineEditor) expose focus via `data-focused="on"` on their
@@ -230,6 +231,52 @@ test.describe('Focus and keyboard navigation', () => {
       });
 
       await expect.soft(page.getByRole('dialog').getByRole('textbox', { name: 'Name' })).toBeFocused();
+    });
+  });
+
+  test.describe('Collapse All shortcut (Shift+Left)', () => {
+    const rowOf = (page: Page, testId: string) => page.locator(`[role="row"]:has([data-testid="${testId}"])`);
+
+    test.beforeEach(async ({ app, page }) => {
+      const text = await loadFixture('environment-cascade-collection.yaml');
+      await app.evaluate(async ({ clipboard }, text) => clipboard.writeText(text), text);
+      await page.getByLabel('Import').click();
+      await page.locator('[data-test-id="import-from-clipboard"]').click();
+      await page.getByRole('button', { name: 'Scan' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
+      await page.getByRole('dialog').waitFor({ state: 'hidden' });
+
+      // ArrowRight only ever expands, so this works whether the imported folders start expanded or collapsed
+      await rowOf(page, 'request-node-cascadeFolder').press('ArrowRight');
+      await page.getByTestId('request-node-cascadeFolder').and(page.locator('[data-expanded="true"]')).waitFor();
+      await rowOf(page, 'request-node-innerFolder').press('ArrowRight');
+      await page.getByTestId('request-node-innerFolder').and(page.locator('[data-expanded="true"]')).waitFor();
+    });
+
+    test('collapses the collections of the selected project', async ({ page }) => {
+      const collectionNode = page.getByTestId('workspace-node-Environment Cascade');
+      await collectionNode.and(page.locator('[data-expanded="true"]')).waitFor();
+      const projectName = await collectionNode.getAttribute('data-project');
+
+      await page.getByTestId(`project-node-${projectName}`).click();
+      await page.keyboard.press('Shift+ArrowLeft');
+
+      await expect.soft(collectionNode).toHaveAttribute('data-expanded', 'false');
+    });
+
+    test('collapses the top-level folders of the selected collection', async ({ page }) => {
+      await page.getByTestId('workspace-node-Environment Cascade').click();
+      await page.keyboard.press('Shift+ArrowLeft');
+
+      await expect.soft(page.getByTestId('request-node-cascadeFolder')).toHaveAttribute('data-expanded', 'false');
+    });
+
+    test('collapses the sub-folders of the focused folder but not the folder itself', async ({ page }) => {
+      await rowOf(page, 'request-node-cascadeFolder').focus();
+      await page.keyboard.press('Shift+ArrowLeft');
+
+      await expect.soft(page.getByTestId('request-node-innerFolder')).toHaveAttribute('data-expanded', 'false');
+      await expect.soft(page.getByTestId('request-node-cascadeFolder')).toHaveAttribute('data-expanded', 'true');
     });
   });
 });
