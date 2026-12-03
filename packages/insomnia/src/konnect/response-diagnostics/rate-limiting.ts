@@ -1,5 +1,7 @@
 import type { ResponseHeader } from 'insomnia-data';
 
+import { readIntHeader, type ResponsePluginEntry } from './headers';
+
 /**
  * Rate limit response header parser for Kong Gateway's `rate-limiting` and
  * `rate-limiting-advanced` plugins.
@@ -46,6 +48,8 @@ const NAMED_WINDOWS: Record<string, WindowDescriptor> = {
 
 const SUFFIXED_HEADER_REGEX = /^x-ratelimit-(?:limit|remaining)-([a-z]+|[1-9]\d*)$/i;
 
+const RATE_LIMIT_PLUGINS = ['rate-limiting', 'rate-limiting-advanced'];
+
 export interface RateLimitWindowObservation {
   /** Window unit (`second`..`year` or custom `<N>s`), or `null` for un-windowed `RateLimit-*` headers. */
   unit: string | null;
@@ -65,16 +69,6 @@ export interface RateLimitObservation {
   headersUsed: string[];
 }
 
-function readHeader(headers: ResponseHeader[], name: string): number | null {
-  const target = name.toLowerCase();
-  // Last occurrence wins: duplicates are rare and the gateway appends its own headers.
-  const header = headers.findLast(entry => entry.name.toLowerCase() === target);
-  if (!header) {
-    return null;
-  }
-  const value = Number.parseInt(header.value, 10);
-  return Number.isFinite(value) ? value : null;
-}
 function collectWindows(headers: ResponseHeader[]): WindowDescriptor[] {
   const byUnit = new Map<string, WindowDescriptor>();
   for (const header of headers) {
@@ -106,7 +100,7 @@ function collectWindows(headers: ResponseHeader[]): WindowDescriptor[] {
 export function readRateLimitObservation(headers: ResponseHeader[]): RateLimitObservation | null {
   const headersUsed: string[] = [];
   const read = (name: string) => {
-    const value = readHeader(headers, name);
+    const value = readIntHeader(headers, name);
     if (value !== null) {
       headersUsed.push(name);
     }
@@ -165,4 +159,26 @@ export function formatRateLimitObservation(observation: RateLimitObservation): s
     parts.push(`reset ${observation.resetSeconds}s after this response`);
   }
   return parts.join(', ');
+}
+
+export function buildRateLimitPluginEntry(
+  headers: ResponseHeader[],
+  statusCode: number,
+): ResponsePluginEntry | null {
+  const observation = readRateLimitObservation(headers);
+  if (observation === null) {
+    return null;
+  }
+  const exhausted = statusCode === 429 && observation.retryAfterSeconds !== null;
+  return {
+    id: 'rate-limiting',
+    title: 'Rate Limiting',
+    detail:
+      observation.windows.length > 0
+        ? formatRateLimitObservation(observation)
+        : 'No quota headers in this response.',
+    warning: exhausted ? `Quota exhausted, retry after ${observation.retryAfterSeconds}s.` : undefined,
+    headersUsed: observation.headersUsed,
+    supportedPlugins: RATE_LIMIT_PLUGINS,
+  };
 }

@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+
+import { readResponsePluginEntries } from '../index';
+
+const headers = (...entries: [string, string][]) => entries.map(([name, value]) => ({ name, value }));
+
+describe('readResponsePluginEntries', () => {
+  it('returns both Rate Limiting and CORS entries when both header sets are present', () => {
+    const entries = readResponsePluginEntries(
+      headers(
+        ['X-RateLimit-Limit-Minute', '20'],
+        ['X-RateLimit-Remaining-Minute', '0'],
+        ['Retry-After', '30'],
+        ['Access-Control-Allow-Origin', 'https://app.example.com'],
+        ['Access-Control-Allow-Credentials', 'true'],
+      ),
+      429,
+    );
+
+    expect(entries).toEqual([
+      {
+        id: 'rate-limiting',
+        title: 'Rate Limiting',
+        detail: '0 of 20 left this minute',
+        warning: 'Quota exhausted, retry after 30s.',
+        headersUsed: ['X-RateLimit-Limit-Minute', 'X-RateLimit-Remaining-Minute', 'Retry-After'],
+        supportedPlugins: ['rate-limiting', 'rate-limiting-advanced'],
+      },
+      {
+        id: 'cors',
+        title: 'CORS',
+        detail: 'Allows: https://app.example.com, credentials',
+        headersUsed: ['Access-Control-Allow-Origin', 'Access-Control-Allow-Credentials'],
+        supportedPlugins: ['cors'],
+      },
+    ]);
+  });
+
+  it('returns an empty list when no supported plugin headers exist', () => {
+    expect(readResponsePluginEntries(headers(['Content-Type', 'application/json']), 200)).toEqual([]);
+  });
+});
