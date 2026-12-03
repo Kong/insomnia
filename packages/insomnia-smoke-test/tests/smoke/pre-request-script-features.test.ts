@@ -530,7 +530,7 @@ test.describe('pre-request features tests', () => {
 
     await page.getByLabel('Pre-request Scripts', { exact: true }).click();
     // go to request collection
-    await insomnia.navigationSidebar.revealRequestOrFolder('persist global environment');
+    await insomnia.navigationSidebar.ensureRequestOrFolderVisible('persist global environment');
     await insomnia.navigationSidebar.requestRow('persist global environment').click({
       modifiers: ['ControlOrMeta'],
     });

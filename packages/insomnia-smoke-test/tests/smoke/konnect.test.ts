@@ -153,7 +153,7 @@ test.describe('Konnect plugin info', () => {
       .click({ timeout: 1000 })
       .catch(() => {});
 
-    await insomnia.navigationSidebar.revealRequestOrFolder('/flights');
+    await insomnia.navigationSidebar.ensureRequestOrFolderVisible('/flights');
 
     const requestRow = page.getByTestId('request-node-/flights').first();
     await expect.soft(requestRow).toBeVisible();
@@ -211,7 +211,7 @@ test.describe('Konnect plugin info', () => {
       .click({ timeout: 1000 })
       .catch(() => {});
 
-    await insomnia.navigationSidebar.revealRequestOrFolder('/flights');
+    await insomnia.navigationSidebar.ensureRequestOrFolderVisible('/flights');
 
     const requestRow = page.getByTestId('request-node-/flights').first();
     await expect.soft(requestRow).toBeVisible();
@@ -266,7 +266,7 @@ test.describe('Konnect plugin info', () => {
       .click({ timeout: 1000 })
       .catch(() => {});
 
-    await insomnia.navigationSidebar.revealRequestOrFolder('/hello.HelloService/SayHello');
+    await insomnia.navigationSidebar.ensureRequestOrFolderVisible('/hello.HelloService/SayHello');
 
     const requestRow = page.getByTestId('request-node-/hello.HelloService/SayHello').first();
     await expect.soft(requestRow).toBeVisible();
@@ -302,7 +302,7 @@ test.describe('Konnect plugin info', () => {
       .click({ timeout: 1000 })
       .catch(() => {});
 
-    await insomnia.navigationSidebar.revealRequestOrFolder('/ws');
+    await insomnia.navigationSidebar.ensureRequestOrFolderVisible('/ws');
 
     const requestRow = page.getByTestId('request-node-/ws').first();
     await expect.soft(requestRow).toBeVisible();

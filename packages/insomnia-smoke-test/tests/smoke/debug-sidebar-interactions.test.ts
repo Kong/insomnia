@@ -102,7 +102,6 @@ test.describe('Debug-Sidebar', () => {
     await page.getByRole('menuitemradio', { name: 'Http Request' }).click();
 
     // Verify there are two "New Request" rows
-    await insomnia.navigationSidebar.revealRequestOrFolder('New Request');
     const newRequests = insomnia.navigationSidebar.requestRow('New Request');
     await expect.soft(newRequests).toHaveCount(3);
   });
