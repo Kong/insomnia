@@ -11,6 +11,7 @@ Start here before planning or changing a module: find the domain on the map, ope
 - [Format](#format)
 - [When to write a record](#when-to-write-a-record)
 - [Workflow](#workflow)
+- [Checks](#checks)
 
 ## Subsystem map
 
@@ -97,7 +98,7 @@ A node can exist before its subdirectory: `docs/design/{domain}/` is created wit
 
 ## Index
 
-<!-- The block below is generated from the frontmatter of every record. Do not edit it by hand. -->
+<!-- The block below is generated from the frontmatter of every record by `npm run docs:design:index`. Do not edit it by hand. -->
 <!-- index:start -->
 
 No design records yet.
@@ -183,7 +184,7 @@ Copy [`_template.md`](_template.md). It explains every section in HTML comments.
 | `tickets`       | Jira tickets                                                                                           |
 | `last_verified` | Last date the living layer was checked against the code                                                |
 
-`paths` lists boundary files only, never a whole directory. Most changes inside a module have no architectural significance, and covering whole directories would turn drift warnings into noise. The cost is that an internal change with architectural impact is not flagged automatically; the agent rules and code review cover that case.
+`paths` lists boundary files only, never a whole directory. A glob may only select files by name (`field-encryption*.ts`); `**` and a bare `*` or `*.ext` file name are rejected. Most changes inside a module have no architectural significance, and covering whole directories would turn drift warnings into noise. The cost is that an internal change with architectural impact is not flagged automatically; the agent rules and code review cover that case.
 
 ### Sections
 
@@ -348,4 +349,30 @@ flowchart TB
 ```
 
 > [!NOTE]
-> The `/design-doc` skill, the CI checks and the index generator are being rolled out. Until they land, follow this guide by hand.
+> The `/design-doc` skill is being rolled out. Until it lands, follow this guide by hand.
+
+## Checks
+
+The Design Docs workflow runs on every pull request. Run the same checks locally:
+
+```bash
+npm run docs:design:check                           # static checks
+npm run docs:design:check -- --base origin/develop  # static checks and reminders for your branch
+npm run docs:design:index                           # regenerate the index above
+```
+
+**Static checks** fail the PR:
+
+- Frontmatter has the required fields and valid values, and no unknown fields.
+- The sections are exactly the template's, in order. Open questions only while the record is `proposed`.
+- `paths` lists files, not whole directories. In an `active` record, every entry matches at least one file, and every repository path in inline code exists.
+- No line-number links (`#L123`).
+- Every domain subdirectory has a node on the subsystem map (`platform` needs a link).
+- The index is up to date.
+
+**Reminders** are posted as a single PR comment and never fail the PR:
+
+- **Records to review**: the PR changes a file listed in an `active` record's `paths`, but not the record.
+- **New contract files without a record**: the PR adds a file under `packages/insomnia/src/main/ipc/` or `packages/insomnia-data/src/models/` that no record covers.
+
+A reminder is a prompt to check, not a demand: if the change has no [architectural significance](#architectural-significance), nothing needs to be done. The comment is updated on every push and removed once no reminder applies. Reminders on PRs from forks are written to the job summary only, because those PRs cannot comment.
