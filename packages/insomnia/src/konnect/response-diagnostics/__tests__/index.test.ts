@@ -36,6 +36,24 @@ describe('readResponsePluginEntries', () => {
     ]);
   });
 
+  it('includes an ACL entry when a 403 response carries the Kong ACL rejection message', () => {
+    const entries = readResponsePluginEntries(
+      headers(['Content-Type', 'application/json']),
+      403,
+      JSON.stringify({ message: 'You cannot consume this service' }),
+    );
+
+    expect(entries).toEqual([
+      {
+        id: 'acl',
+        title: 'ACL',
+        detail: 'Access restricted: You cannot consume this service (HTTP 403)',
+        headersUsed: ['HTTP 403 status', 'Response body ("You cannot consume this service")'],
+        supportedPlugins: ['acl'],
+      },
+    ]);
+  });
+
   it('returns an empty list when no supported plugin headers exist', () => {
     expect(readResponsePluginEntries(headers(['Content-Type', 'application/json']), 200)).toEqual([]);
   });

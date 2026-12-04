@@ -821,6 +821,11 @@ export default function setup(app: Application) {
     res.json({ data: [{ flightNumber: 'TA18' }] });
   });
 
+  // Gateway stub where Kong's ACL plugin rejected the consumer group.
+  app.get('/flights-acl-denied', (_req, res) => {
+    res.status(403).json({ message: 'You cannot consume this service' });
+  });
+
   // Same gateway without rate limiting headers, for the "configured but no evidence" case.
   app.get('/flights-plain', (_req, res) => {
     res.json({ data: [{ flightNumber: 'TA18' }] });
