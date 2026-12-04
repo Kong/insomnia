@@ -1,12 +1,10 @@
-import { type QueryClient, queryOptions } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
 import type {
   ApiSpec,
   BaseModel,
   ChangeBufferEvent,
   CollectionWorkspaceChildren,
   OrganizationData,
-  Project,
-  Workspace,
   WorkspaceChildren,
   WorkspaceChildrenForScope,
   WorkspaceMeta,
@@ -35,31 +33,6 @@ export const untrackedProjectsKeys = {
     ...trackedOrganizationIds,
   ],
 };
-
-export interface UntrackedProjectsData {
-  untrackedProjects: (Project & { workspacesCount: number })[];
-  untrackedWorkspaces: Workspace[];
-}
-
-// Projects whose parent is none of the tracked organizations, and workspaces with no project.
-// Invalidated by `updateAppDataOnDbChanges` on any project / workspace change.
-export const untrackedProjectsQuery = (trackedOrganizationIds: string[]) =>
-  queryOptions({
-    queryKey: untrackedProjectsKeys.byTrackedOrganizationIds(trackedOrganizationIds),
-    queryFn: async (): Promise<UntrackedProjectsData> => {
-      const [projects, untrackedWorkspaces] = await Promise.all([
-        services.project.list({ parentId: { $nin: trackedOrganizationIds } }),
-        services.workspace.list({ parentId: null }),
-      ]);
-      const untrackedProjects = await Promise.all(
-        projects.map(async project => ({
-          ...project,
-          workspacesCount: await services.workspace.count({ parentId: project._id }),
-        })),
-      );
-      return { untrackedProjects, untrackedWorkspaces };
-    },
-  });
 
 const COLLECTION_REQUEST_DOC_TYPES: string[] = [
   models.request.type,
