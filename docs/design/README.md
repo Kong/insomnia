@@ -101,7 +101,8 @@ A node can exist before its subdirectory: `docs/design/{domain}/` is created wit
 <!-- The block below is generated from the frontmatter of every record by `npm run docs:design:index`. Do not edit it by hand. -->
 <!-- index:start -->
 
-No design records yet.
+- `data`
+  - [Local database field-level encryption](data/field-encryption.md) (`active`, verified 2026-12-01)
 
 <!-- index:end -->
 
