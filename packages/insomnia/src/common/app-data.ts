@@ -4,6 +4,8 @@ import type {
   BaseModel,
   ChangeBufferEvent,
   CollectionWorkspaceChildren,
+  Example,
+  ExamplePatch,
   OrganizationData,
   WorkspaceChildren,
   WorkspaceChildrenForScope,
@@ -26,12 +28,38 @@ export const cloudCredentialKeys = {
   all: ['cloudCredentials'],
 };
 
+// A single request read by id. The database change listener keeps cached entries
+// current, so a reader never has to refetch after the request is edited.
+export const requestKeys = {
+  all: ['request'],
+  byId: (requestId: string) => [...requestKeys.all, requestId],
+};
+
+// One entry per open example editor. The full document (request/response
+// bodies) lives here only, so workspace-wide reads never carry example bodies.
+export const exampleKeys = {
+  all: ['example'],
+  byId: (exampleId: string) => [...exampleKeys.all, exampleId],
+  // Edits already applied to the open example in cache but not yet written to
+  // the database (debounced in the example route). A DB change echo from an
+  // earlier write must not roll them back.
+  pendingPatch: (exampleId: string) => [...exampleKeys.all, exampleId, 'pendingPatch'],
+};
+
+export const mergeExamplePatch = <T extends Example | ExamplePatch>(base: T, patch: ExamplePatch): T => ({
+  ...base,
+  ...patch,
+  ...(patch.request ? { request: { ...base.request, ...patch.request } } : {}),
+  ...(patch.response ? { response: { ...base.response, ...patch.response } } : {}),
+});
+
 const COLLECTION_REQUEST_DOC_TYPES: string[] = [
   models.request.type,
   models.grpcRequest.type,
   models.webSocketRequest.type,
   models.socketIORequest.type,
   models.requestGroup.type,
+  models.example.type,
 ];
 
 const COLLECTION_REQUEST_META_DOC_TYPES: string[] = [
@@ -202,7 +230,10 @@ function findWorkspaceIdForDoc(queryClient: QueryClient, doc: BaseModel): string
   return undefined;
 }
 
-function replaceById<T extends BaseModel>(list: T[], doc: BaseModel): T[] | null {
+function replaceById<T extends Pick<BaseModel, '_id' | 'parentId'>>(
+  list: T[],
+  doc: Pick<BaseModel, '_id' | 'parentId'>,
+): T[] | null {
   const index = list.findIndex(item => item._id === doc._id);
   if (index === -1) {
     return null;
@@ -220,6 +251,14 @@ function updateCollectionChildrenWithUpdatedDoc(
   collectionChildren: CollectionWorkspaceChildren,
   doc: BaseModel,
 ): CollectionWorkspaceChildren | null {
+  if (doc.type === models.example.type) {
+    // A DB change event carries the full document (bodies included); the
+    // workspace cache holds summaries only. A document that no longer fits the
+    // summary falls back to a refetch instead of throwing out of the listener.
+    const summary = models.example.exampleSummarySchema.safeParse(doc);
+    const examples = summary.success ? replaceById(collectionChildren.data.examples, summary.data) : null;
+    return examples ? { ...collectionChildren, data: { ...collectionChildren.data, examples } } : null;
+  }
   if (COLLECTION_REQUEST_DOC_TYPES.includes(doc.type)) {
     const requestsAndGroups = replaceById(collectionChildren.data.requestsAndGroups, doc);
     return requestsAndGroups
@@ -309,6 +348,36 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
         }
       }
       continue;
+    }
+
+    if (models.request.isRequest(doc) && queryClient.getQueryData(requestKeys.byId(doc._id)) !== undefined) {
+      // A reader holds this request outside the workspace-wide payload. The
+      // change carries the whole document, so patch the entry in place.
+      if (event === 'remove') {
+        queryClient.removeQueries({ queryKey: requestKeys.byId(doc._id) });
+      } else {
+        queryClient.setQueryData(requestKeys.byId(doc._id), doc);
+      }
+    }
+
+    if (models.example.isExample(doc)) {
+      // An open example editor keeps the full document (bodies included) in its
+      // own query, which no workspace-wide refetch touches. The change carries
+      // the whole document, so patch the cache in place (like requests above)
+      // instead of refetching on every keystroke's write.
+      if (event === 'remove') {
+        queryClient.removeQueries({ queryKey: exampleKeys.byId(doc._id) });
+      } else {
+        queryClient.setQueryData<Example>(exampleKeys.byId(doc._id), previous => {
+          if (!previous) {
+            return previous;
+          }
+          // The echo of an earlier write must not undo edits that are still
+          // waiting for their own debounced write.
+          const pendingPatch = queryClient.getQueryData<ExamplePatch>(exampleKeys.pendingPatch(doc._id));
+          return pendingPatch ? mergeExamplePatch(doc, pendingPatch) : doc;
+        });
+      }
     }
 
     if (COLLECTION_CHILDREN_DOC_TYPES.includes(doc.type)) {
