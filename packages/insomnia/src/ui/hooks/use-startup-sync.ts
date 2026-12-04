@@ -3,6 +3,7 @@ import { services } from 'insomnia-data';
 import { useCallback } from 'react';
 
 import { syncProjects } from '~/common/project';
+import { useServerDataQueryClient } from '~/ui/context/app/server-data-context';
 import { useServerMutation } from '~/ui/hooks/use-mutations';
 import { useServerQuery } from '~/ui/hooks/use-query';
 
@@ -66,7 +67,8 @@ async function runStartupSync(organizationId: string): Promise<StartupSyncResult
 /**
  * The startup sync of one organization as a query: one run per organization and session, shared by
  * every component that reads it — the organization layout, and the empty project view, which may
- * render first. Its result never goes stale and is kept for the session; signing out clears the
+ * render first. Its result does not go stale by itself and is kept for the session; switching to
+ * the organization marks it stale (`useResyncOnOrganizationSwitch`), and signing out clears the
  * cache, so the next session syncs again. A failed run is not retried by itself, not even when a
  * component mounts again: the sync indicator offers the retry.
  */
@@ -100,6 +102,23 @@ export function useStartupSync(organizationId: string) {
     status: isFetching ? 'pending' : isError ? 'error' : 'idle',
     retry,
   } as const;
+}
+
+/**
+ * Marks an organization's startup sync as stale, for the organization switcher to call before it
+ * navigates: the event stream only listens to the current organization, so changes made to the
+ * team projects of another organization while it was not the current one would otherwise be missed
+ * until the next session. Entering the organization then syncs again in the background (right away
+ * if it is already the current one), without holding up the navigation.
+ */
+export function useResyncOnOrganizationSwitch() {
+  const queryClient = useServerDataQueryClient();
+  return useCallback(
+    (organizationId: string) => {
+      queryClient.invalidateQueries({ queryKey: startupSyncQuery(organizationId).queryKey });
+    },
+    [queryClient],
+  );
 }
 
 /** Syncs an organization's team projects, e.g. when another member changes them. */

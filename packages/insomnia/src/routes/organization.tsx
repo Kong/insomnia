@@ -35,7 +35,7 @@ import { useCurrentPlan, useCurrentUser, useOrganizations } from '~/ui/hooks/use
 import { useCloseConnection } from '~/ui/hooks/use-close-connection';
 import { useKonnectOAuthConnected } from '~/ui/hooks/use-konnect-oauth-connected';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
-import { useStartupSync } from '~/ui/hooks/use-startup-sync';
+import { useResyncOnOrganizationSwitch, useStartupSync } from '~/ui/hooks/use-startup-sync';
 import { useUntrackedProjects } from '~/ui/hooks/use-untracked-projects';
 import { enterOrganization } from '~/ui/landing-route';
 import { refreshKonnectAccess } from '~/ui/organization-utils';
@@ -206,6 +206,7 @@ const Component = () => {
   };
 
   const { status: asyncTaskStatus, retry: retryStartupSync } = useStartupSync(organizationId);
+  const resyncOnOrganizationSwitch = useResyncOnOrganizationSwitch();
 
   useEffect(() => {
     window.main.setCurrentOrganizationId(organizationId);
@@ -296,6 +297,7 @@ const Component = () => {
                         organizations={organizations || []}
                         onSelect={id => {
                           window.main.trackAnalyticsEvent({ event: AnalyticsEvent.organizationSwitched });
+                          resyncOnOrganizationSwitch(id);
                           navigate(`/organization/${id}`);
                         }}
                         currentPlan={currentPlan}
