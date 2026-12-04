@@ -544,6 +544,7 @@ const Component = ({ loaderData, params }: Route.ComponentProps) => {
                 isPrivate={selectedEnvironment.isPrivate}
                 onChange={handleKVPairChange}
                 vaultKey={vaultKey}
+                environmentType="project"
               />
             )}
             {showInputVaultKeyModal && (

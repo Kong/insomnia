@@ -266,6 +266,7 @@ export const RequestGroupPane: FC = () => {
                   key={activeRequestGroup ? activeRequestGroup._id : 'n/a'}
                   data={activeRequestGroup?.kvPairData || []}
                   onChange={handleKVPairChange}
+                  environmentType="folder"
                 />
               ) : (
                 <EnvironmentEditor
