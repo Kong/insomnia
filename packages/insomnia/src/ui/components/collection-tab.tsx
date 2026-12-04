@@ -6,6 +6,7 @@ import { getAuthObjectOrNull } from '~/network/authentication';
 import { useWorkspaceLoaderData } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
 import { AuthWrapper } from '~/ui/components/editors/auth/auth-wrapper';
 import { RequestHeadersEditor } from '~/ui/components/editors/request-headers-editor';
+import { getReadOnlyHeaderPairs } from '~/ui/components/editors/request-headers-pairs';
 import { RequestScriptEditor } from '~/ui/components/editors/request-script-editor';
 import { MarkdownEditor } from '~/ui/components/markdown-editor';
 import { WorkspaceEnvironmentsEditor } from '~/ui/components/workspace-environments-editor';
@@ -53,7 +54,7 @@ export const CollectionTab = ({
 
   const uniqueKey = `${activeWorkspace._id}::${gitVersion}::${vcsVersion}`;
   const headers = activeWorkspace.headers || [];
-  const headersCount = headers.filter(h => !h.disabled).length;
+  const headersCount = headers.filter(h => !h.disabled).length + getReadOnlyHeaderPairs(activeWorkspace).length;
   const workspaceAuth = getAuthObjectOrNull(activeWorkspace.authentication);
   const authIsNone = workspaceAuth === null;
 
@@ -139,7 +140,11 @@ export const CollectionTab = ({
       </TabPanel>
       <TabPanel className="w-full flex-1 overflow-y-auto" id="headers">
         <ErrorBoundary key={uniqueKey} errorClassName="font-error pad text-center">
-          <RequestHeadersEditor bulk={false} headers={headers} requestType="Workspace" />
+          <RequestHeadersEditor
+            bulk={false}
+            request={activeWorkspace}
+            onChange={patch => patchWorkspace(activeWorkspace._id, patch)}
+          />
         </ErrorBoundary>
       </TabPanel>
       <TabPanel className="w-full flex-1" id="scripts">

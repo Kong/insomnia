@@ -10,6 +10,7 @@ import { OneLineEditor } from '~/ui/components/.client/codemirror/one-line-edito
 import { MethodSelector } from '~/ui/components/dropdowns/method-selector';
 import { BodyEditor } from '~/ui/components/editors/body/body-editor';
 import { RequestHeadersEditor } from '~/ui/components/editors/request-headers-editor';
+import { getReadOnlyHeaderPairs } from '~/ui/components/editors/request-headers-pairs';
 import { RequestParametersEditor } from '~/ui/components/editors/request-parameters-editor';
 import { MarkdownEditor } from '~/ui/components/markdown-editor';
 import { Pane, PaneHeader } from '~/ui/components/panes/pane';
@@ -48,7 +49,7 @@ export const ExampleRequestPane = () => {
 
   const pathParameters = getCombinedPathParametersFromUrl(request.url, request.pathParameters || []);
   const parametersCount = pathParameters.length + request.parameters.filter(p => !p.disabled).length;
-  const headersCount = request.headers.filter(h => !h.disabled).length;
+  const headersCount = request.headers.filter(h => !h.disabled).length + getReadOnlyHeaderPairs(request).length;
   const urlHasQueryParameters = request.url.includes('?');
   const isBodyEmpty = Boolean(typeof request.body.mimeType !== 'string' && !request.body.text);
 
@@ -119,7 +120,12 @@ export const ExampleRequestPane = () => {
             </div>
           </div>
           <div className="flex-1 overflow-y-auto">
-            <RequestParametersEditor key={exampleId} bulk={settings.useBulkParametersEditor} />
+            <RequestParametersEditor
+              key={exampleId}
+              request={request}
+              onChange={patchExampleRequest}
+              bulk={settings.useBulkParametersEditor}
+            />
             {pathParameters.length > 0 && (
               <div className="w-full overflow-y-auto p-4">
                 <div className="grid w-full shrink-0 grid-cols-2 gap-x-[20.8px] overflow-hidden rounded-xs">
@@ -168,9 +174,8 @@ export const ExampleRequestPane = () => {
             <RequestHeadersEditor
               key={exampleId}
               bulk={settings.useBulkHeaderEditor}
-              headers={request.headers}
-              requestType="Request"
-              disableUserAgentHeader={request.disableUserAgentHeader}
+              request={request}
+              onChange={patchExampleRequest}
             />
           </div>
           <div className="box-border flex h-(--line-height-sm) flex-row border-t border-solid border-(--hl-md) text-(--font-size-sm)">
