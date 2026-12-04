@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { StorageRules } from 'insomnia-api';
+import type { DiscoverableGitProject, StorageRules } from 'insomnia-api';
 import type { CollectionWorkspaceChildren, RequestGroup, Workspace } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 import { fuzzyMatchAll } from 'insomnia-data/common';
@@ -33,7 +33,9 @@ import { SidebarWorkspaceDropdown } from '~/ui/components/dropdowns/sidebar-work
 import { matchesKeyBindings, useKeyboardShortcuts } from '~/ui/components/keydown-binder';
 import { showModal } from '~/ui/components/modals';
 import { AlertModal } from '~/ui/components/modals/alert-modal';
+import { getUnclonedDiscoverableGitProjects } from '~/ui/components/project/git-project-discovery';
 import { NewProjectButton, SidebarSearchField } from '~/ui/components/sidebar/project-navigation-sidebar/components';
+import { DiscoverableGitProjectNode } from '~/ui/components/sidebar/project-navigation-sidebar/discoverable-git-project-node';
 import { EmptyNode } from '~/ui/components/sidebar/project-navigation-sidebar/empty-node';
 import { KonnectEnvOnboarding } from '~/ui/components/sidebar/project-navigation-sidebar/konnect-env-onboarding';
 import { KonnectSyncIntro } from '~/ui/components/sidebar/project-navigation-sidebar/konnect-sync-intro/konnect-sync-intro';
@@ -41,6 +43,7 @@ import { SidebarFocusOnboarding } from '~/ui/components/sidebar/project-navigati
 import { UnsyncedWorkspaceNode } from '~/ui/components/sidebar/project-navigation-sidebar/unsynced-workspace-node';
 import { useProjectNavigationSidebarData } from '~/ui/components/sidebar/project-navigation-sidebar/use-navigation-sidebar-data';
 import { useDBQueryClient } from '~/ui/context/app/insomnia-app-data-context';
+import { useDiscoverableGitProjects } from '~/ui/hooks/use-discoverable-git-projects';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
 import { useRemoteFilesByProjectId } from '~/ui/hooks/use-remote-files';
 import { useSettingsPatcher } from '~/ui/hooks/use-request';
@@ -73,6 +76,7 @@ interface ProjectNavigationSidebarProps {
   storageRules: StorageRules;
   activeNodeId?: string;
   onCreateProject: () => void;
+  onCloneSharedProject: (sharedProject: DiscoverableGitProject) => void;
 }
 
 export interface ProjectNavigationSidebarHandle {
@@ -86,7 +90,7 @@ const workspaceManualSortMethod = (a: Workspace, b: Workspace, localOrder: strin
 };
 
 const ProjectNavigationSidebarInner = (
-  { storageRules, onCreateProject }: ProjectNavigationSidebarProps,
+  { storageRules, onCreateProject, onCloneSharedProject }: ProjectNavigationSidebarProps,
   ref: ForwardedRef<ProjectNavigationSidebarHandle>,
 ) => {
   const navigate = useNavigate();
@@ -173,6 +177,17 @@ const ProjectNavigationSidebarInner = (
   // Unsynced remote files grouped by projectId, sourced from a shared server-data query
   // (deduped with the project view). Refresh is handled inside the hook via CLOUD_SYNC_FILE_CHANGE.
   const unsyncedFilesByProjectId = useRemoteFilesByProjectId(organizationId, organizationProjects);
+
+  // Git projects other members shared with the organization, listed after the local projects until cloned here.
+  const { projects: discoverableGitProjects } = useDiscoverableGitProjects(organizationId);
+  const unclonedDiscoverableGitProjects = useMemo(
+    () =>
+      getUnclonedDiscoverableGitProjects(
+        discoverableGitProjects,
+        organizationProjects.map(p => p.gitRepository?.uri || '').filter(Boolean),
+      ),
+    [discoverableGitProjects, organizationProjects],
+  );
 
   useEffect(() => {
     if (projectNavigationSidebarFilter) {
@@ -415,6 +430,15 @@ const ProjectNavigationSidebarInner = (
         }
       }
 
+      for (const sharedProject of unclonedDiscoverableGitProjects) {
+        items.push({
+          kind: 'discoverableGitProject',
+          organizationId,
+          doc: { ...sharedProject, _id: `discoverable-git-project-${sharedProject.id}` },
+          hidden: activeFilter ? !sharedProject.name.toLowerCase().includes(activeFilterLower) : false,
+        });
+      }
+
       // If there is an active filter, expand all items to show matched results and their ancestors
       if (activeFilter) {
         items.forEach(item => {
@@ -438,6 +462,7 @@ const ProjectNavigationSidebarInner = (
     organizationWorkspaces,
     pendingCollectionWorkspaceIds,
     projectWorkspaceSortOrder,
+    unclonedDiscoverableGitProjects,
     unsyncedFilesByProjectId,
     workspaceMetas,
   ]);
@@ -1215,6 +1240,8 @@ const ProjectNavigationSidebarInner = (
                           if (docId === onboardingEnvWorkspaceId) {
                             dismissEnvOnboarding();
                           }
+                        } else if (item.kind === 'discoverableGitProject') {
+                          onCloneSharedProject(item.doc);
                         } else if (item.kind === 'emptyCollection') {
                           const emptyCollectionWorkspace = item.workspace;
                           if (emptyCollectionWorkspace) {
@@ -1317,6 +1344,10 @@ const ProjectNavigationSidebarInner = (
                       )}
 
                       {item.kind === 'unsyncedWorkspace' && <UnsyncedWorkspaceNode item={item} />}
+
+                      {item.kind === 'discoverableGitProject' && (
+                        <DiscoverableGitProjectNode item={item} onClone={({ doc }) => onCloneSharedProject(doc)} />
+                      )}
 
                       {item.kind === 'emptyProject' ||
                       item.kind === 'emptyCollection' ||

@@ -12,6 +12,8 @@ export const KONNECT_PAT_CHANGE = 'KONNECT_PAT_CHANGE';
 // dialog) with an environment preselected. Emitted from editors whose "open variable
 // source" action targets a collection environment of the workspace they belong to.
 export const OPEN_ENVIRONMENTS_MODAL = 'OPEN_ENVIRONMENTS_MODAL';
+// Emitted with the organization id after a Git project is shared with, or cloned from, the organization.
+export const DISCOVERABLE_GIT_PROJECTS_CHANGE = 'DISCOVERABLE_GIT_PROJECTS_CHANGE';
 
 type UIEventType =
   | 'CLOSE_TAB'
@@ -20,7 +22,8 @@ type UIEventType =
   | typeof OAUTH2_AUTHORIZATION_STATUS_CHANGE
   | typeof KONNECT_SYNC_TRIGGER
   | typeof OPEN_ENVIRONMENTS_MODAL
-  | typeof KONNECT_PAT_CHANGE;
+  | typeof KONNECT_PAT_CHANGE
+  | typeof DISCOVERABLE_GIT_PROJECTS_CHANGE;
 class EventBus {
   private events: Record<UIEventType, EventHandler[]> = {
     CLOSE_TAB: [],
@@ -30,6 +33,7 @@ class EventBus {
     [KONNECT_SYNC_TRIGGER]: [],
     [OPEN_ENVIRONMENTS_MODAL]: [],
     [KONNECT_PAT_CHANGE]: [],
+    [DISCOVERABLE_GIT_PROJECTS_CHANGE]: [],
   };
 
   // Subscribe to event, returns unsubscribe function
