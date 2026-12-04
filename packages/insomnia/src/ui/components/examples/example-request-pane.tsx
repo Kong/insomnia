@@ -10,6 +10,7 @@ import { OneLineEditor } from '~/ui/components/.client/codemirror/one-line-edito
 import { MethodSelector } from '~/ui/components/dropdowns/method-selector';
 import { BodyEditor } from '~/ui/components/editors/body/body-editor';
 import { RequestHeadersEditor } from '~/ui/components/editors/request-headers-editor';
+import { getReadOnlyHeaderPairs } from '~/ui/components/editors/request-headers-pairs';
 import { RequestParametersEditor } from '~/ui/components/editors/request-parameters-editor';
 import { MarkdownEditor } from '~/ui/components/markdown-editor';
 import { Pane, PaneHeader } from '~/ui/components/panes/pane';
@@ -48,7 +49,7 @@ export const ExampleRequestPane = () => {
 
   const pathParameters = getCombinedPathParametersFromUrl(request.url, request.pathParameters || []);
   const parametersCount = pathParameters.length + request.parameters.filter(p => !p.disabled).length;
-  const headersCount = request.headers.filter(h => !h.disabled).length;
+  const headersCount = request.headers.filter(h => !h.disabled).length + getReadOnlyHeaderPairs(request).length;
   const urlHasQueryParameters = request.url.includes('?');
   const isBodyEmpty = Boolean(typeof request.body.mimeType !== 'string' && !request.body.text);
 
