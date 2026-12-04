@@ -21,6 +21,7 @@ vi.mock('~/common/project', () => ({ syncProjects: vi.fn() }));
 vi.mock('~/ui/hooks/use-mutations', () => ({
   useServerMutation: (options: Parameters<typeof useMutation>[0]) => useMutation(options, queryClient),
 }));
+vi.mock('~/ui/context/app/server-data-context', () => ({ useServerDataQueryClient: () => queryClient }));
 vi.mock('~/ui/hooks/use-query', () => ({
   useServerQuery: (options: Parameters<typeof useQuery>[0]) => useQuery(options, queryClient),
 }));
@@ -29,18 +30,20 @@ import { services } from 'insomnia-data';
 
 import { syncProjects } from '~/common/project';
 
-import { startupSyncQuery, useStartupSync } from './use-startup-sync';
+import { startupSyncQuery, useResyncOnOrganizationSwitch, useStartupSync } from './use-startup-sync';
 
 let root: Root;
 let container: HTMLDivElement;
 const result: { current: ReturnType<typeof useStartupSync> | null } = { current: null };
 const query: { current: { status: string; data: unknown } | null } = { current: null };
+const resync: { current: ReturnType<typeof useResyncOnOrganizationSwitch> | null } = { current: null };
 
 const Harness = ({ organizationId }: { organizationId: string }) => {
   // Read before the layout's own read, like the empty project view (a child, whose render and
   // effects come before the organization layout's).
   query.current = useQuery(startupSyncQuery(organizationId), queryClient);
   result.current = useStartupSync(organizationId);
+  resync.current = useResyncOnOrganizationSwitch();
   return null;
 };
 
@@ -97,6 +100,39 @@ describe('useStartupSync', () => {
     expect(syncProjects).toHaveBeenCalledTimes(2);
     expect(syncProjects).toHaveBeenNthCalledWith(1, 'org_1');
     expect(syncProjects).toHaveBeenNthCalledWith(2, 'org_2');
+  });
+
+  it('syncs an organization already synced in this session again when switched back to', async () => {
+    await render('org_1');
+    act(() => resync.current?.('org_2'));
+    await render('org_2');
+    act(() => resync.current?.('org_1'));
+    await render('org_1');
+
+    expect(syncProjects).toHaveBeenCalledTimes(3);
+    expect(syncProjects).toHaveBeenNthCalledWith(3, 'org_1');
+    expect(result.current?.status).toBe('idle');
+  });
+
+  it('syncs the current organization again when switched to itself', async () => {
+    await render('org_1');
+    act(() => resync.current?.('org_1'));
+    await flush();
+
+    expect(syncProjects).toHaveBeenCalledTimes(2);
+  });
+
+  it('syncs an organization whose sync failed again when switched back to', async () => {
+    vi.mocked(syncProjects).mockRejectedValueOnce(new Error('network'));
+
+    await render('org_1');
+    expect(result.current?.status).toBe('error');
+    await render('org_2');
+    act(() => resync.current?.('org_1'));
+    await render('org_1');
+
+    expect(syncProjects).toHaveBeenCalledTimes(3);
+    expect(result.current?.status).toBe('idle');
   });
 
   it('does nothing when logged out', async () => {
