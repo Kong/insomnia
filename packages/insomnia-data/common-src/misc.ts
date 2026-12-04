@@ -46,3 +46,17 @@ const ESCAPE_REGEX_MATCH = /[-[\]/{}()*+?.\\^$|]/g;
 export function escapeRegex(str: string) {
   return str.replace(ESCAPE_REGEX_MATCH, '\\$&');
 }
+
+/**
+ * Spacing used when a reordered item has only one neighbour (top or bottom of a
+ * list), so later insertions still find room between keys.
+ */
+export const META_SORT_KEY_GAP = 100;
+
+/**
+ * `metaSortKey` that sorts after `lower` and, when `next` is given, before it:
+ * the midpoint of the two, or one gap past `lower`.
+ */
+export function getMetaSortKeyAfter(lower: number, next?: number) {
+  return next == null ? lower + META_SORT_KEY_GAP : lower + (next - lower) / 2;
+}
