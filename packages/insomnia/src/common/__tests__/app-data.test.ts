@@ -9,7 +9,7 @@ import type {
 } from 'insomnia-data';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { organizationDataKeys, workspaceChildrenKeys } from '~/common/app-data';
+import { organizationDataKeys, untrackedProjectsKeys, workspaceChildrenKeys } from '~/common/app-data';
 
 vi.mock('insomnia-data', async () => {
   const actual = await vi.importActual<typeof InsomniaData>('insomnia-data');
@@ -303,6 +303,22 @@ describe('updateAppDataOnDbChanges', () => {
     ).not.toThrow();
 
     expect(queryClient.getQueryState(workspaceChildrenKeys.byWorkspaceId(workspaceId))).toBeUndefined();
+  });
+
+  it('invalidates untracked projects on project and workspace changes, but not on workspace meta changes', () => {
+    const key = untrackedProjectsKeys.byTrackedOrganizationIds(['org_1']);
+    const isInvalidated = () => queryClient.getQueryState(key)?.isInvalidated;
+
+    queryClient.setQueryData(key, { untrackedProjects: [], untrackedWorkspaces: [] });
+    updateAppDataOnDbChanges(queryClient, [change('update', fakeDoc('WorkspaceMeta', { parentId: 'wrk_1' }))]);
+    expect(isInvalidated()).toBe(false);
+
+    updateAppDataOnDbChanges(queryClient, [change('insert', fakeDoc('Project', { parentId: 'org_gone' }))]);
+    expect(isInvalidated()).toBe(true);
+
+    queryClient.setQueryData(key, { untrackedProjects: [], untrackedWorkspaces: [] });
+    updateAppDataOnDbChanges(queryClient, [change('remove', fakeDoc('Workspace', { parentId: 'proj_1' }))]);
+    expect(isInvalidated()).toBe(true);
   });
 
   it('ignores doc types it does not monitor', () => {
