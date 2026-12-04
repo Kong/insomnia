@@ -1,10 +1,11 @@
-import { useMutation, type UseMutationResult } from '@tanstack/react-query';
+import type { UseMutationResult } from '@tanstack/react-query';
 import type { Example, ExamplePatch, ExampleRequest, ExampleResponse } from 'insomnia-data';
 import { services } from 'insomnia-data';
 import { RESPONSE_CODE_REASONS } from 'insomnia-data/common';
 
 import { showError } from '~/ui/components/modals';
-import { useDBQueryClient } from '~/ui/context/app/insomnia-app-data-context';
+
+import { useDBMutation } from './use-mutations';
 
 /** Variables accepted by `useUpdateExample().mutate`. */
 export interface UpdateExampleVariables {
@@ -39,76 +40,52 @@ const buildExampleName = (response: Pick<ExampleResponse, 'statusCode' | 'status
 // The mutations only report failures: an open document, the list rows and the
 // closed-tab history all follow the database change events (`app-data.ts` patches
 // an updated document in place and re-reads the list on insert and remove).
-export const useUpdateExample = (): UseMutationResult<Example, Error, UpdateExampleVariables> => {
-  const queryClient = useDBQueryClient();
+export const useUpdateExample = (): UseMutationResult<Example, Error, UpdateExampleVariables> =>
+  useDBMutation({
+    mutationKey: ['example', 'update'],
+    // Serialize example writes so rapid edits (typing, drag drops) queue
+    // instead of interleaving read/merge/write rounds.
+    scope: { id: 'example' },
+    mutationFn: ({ exampleId, patch }: UpdateExampleVariables) => services.example.update(exampleId, patch),
+    onError: error => showError({ error }),
+  });
 
-  return useMutation(
-    {
-      mutationKey: ['example', 'update'],
-      // Serialize example writes so rapid edits (typing, drag drops) queue
-      // instead of interleaving read/merge/write rounds.
-      scope: { id: 'example' },
-      mutationFn: ({ exampleId, patch }: UpdateExampleVariables) => services.example.update(exampleId, patch),
-      onError: error => showError({ error }),
+export const useDeleteExample = (): UseMutationResult<string, Error, DeleteExampleVariables> =>
+  useDBMutation({
+    mutationKey: ['example', 'delete'],
+    scope: { id: 'example' },
+    mutationFn: async ({ exampleId }: DeleteExampleVariables) => {
+      await services.example.remove(exampleId);
+      return exampleId;
     },
-    queryClient,
-  );
-};
+    onError: error => showError({ error }),
+  });
 
-export const useDeleteExample = (): UseMutationResult<string, Error, DeleteExampleVariables> => {
-  const queryClient = useDBQueryClient();
-
-  return useMutation(
-    {
-      mutationKey: ['example', 'delete'],
-      scope: { id: 'example' },
-      mutationFn: async ({ exampleId }: DeleteExampleVariables) => {
-        await services.example.remove(exampleId);
-        return exampleId;
-      },
-      onError: error => showError({ error }),
-    },
-    queryClient,
-  );
-};
-
-export const useDuplicateExample = (): UseMutationResult<Example, Error, DuplicateExampleVariables> => {
-  const queryClient = useDBQueryClient();
-
-  return useMutation(
-    {
-      mutationKey: ['example', 'duplicate'],
-      scope: { id: 'example' },
-      mutationFn: ({ exampleId, name }: DuplicateExampleVariables) =>
-        services.example.duplicate(exampleId, name ? { name } : {}),
-      onError: error => showError({ error }),
-    },
-    queryClient,
-  );
-};
+export const useDuplicateExample = (): UseMutationResult<Example, Error, DuplicateExampleVariables> =>
+  useDBMutation({
+    mutationKey: ['example', 'duplicate'],
+    scope: { id: 'example' },
+    mutationFn: ({ exampleId, name }: DuplicateExampleVariables) =>
+      services.example.duplicate(exampleId, name ? { name } : {}),
+    onError: error => showError({ error }),
+  });
 
 /**
  * Create an example snapshotting an HTTP request. Snapshot assembly and creation
  * invariants live in the service; the default name ("200 OK") is a presentation
  * concern and stays renderer-side. The caller decides where to go afterwards.
  */
-export const useCreateExample = (): UseMutationResult<Example, Error, CreateExampleVariables> => {
-  const queryClient = useDBQueryClient();
-
-  return useMutation(
-    {
-      mutationKey: ['example', 'create'],
-      scope: { id: 'example' },
-      mutationFn: ({ requestId, name, request, response }: CreateExampleVariables) =>
-        services.example.createFromRequest(requestId, {
-          name:
-            name ??
-            buildExampleName({ statusCode: response?.statusCode ?? 200, statusMessage: response?.statusMessage ?? '' }),
-          request,
-          response,
-        }),
-      onError: error => showError({ error }),
-    },
-    queryClient,
-  );
-};
+export const useCreateExample = (): UseMutationResult<Example, Error, CreateExampleVariables> =>
+  useDBMutation({
+    mutationKey: ['example', 'create'],
+    scope: { id: 'example' },
+    mutationFn: ({ requestId, name, request, response }: CreateExampleVariables) =>
+      services.example.createFromRequest(requestId, {
+        name:
+          name ??
+          buildExampleName({ statusCode: response?.statusCode ?? 200, statusMessage: response?.statusMessage ?? '' }),
+        request,
+        response,
+      }),
+    onError: error => showError({ error }),
+  });

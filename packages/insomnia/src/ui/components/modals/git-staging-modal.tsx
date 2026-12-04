@@ -250,6 +250,7 @@ export const GitStagingModal: FC<{ onClose: () => void }> = ({ onClose }) => {
                             textValue: entry.path,
                           }))}
                           aria-label="Unstaged changes"
+                          data-testid="git-legacy-staged-changes"
                           onAction={key => {
                             diffChanges({
                               path: key.toString(),
@@ -366,6 +367,7 @@ export const GitStagingModal: FC<{ onClose: () => void }> = ({ onClose }) => {
                             textValue: entry.path,
                           }))}
                           aria-label="Unstaged changes"
+                          data-testid="git-legacy-unstaged-changes"
                           onAction={key => {
                             diffChanges({
                               path: key.toString(),

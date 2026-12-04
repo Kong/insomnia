@@ -141,6 +141,8 @@ interface RequestNodeProps {
   // single collection (the project and workspace rows are no longer shown).
   depthOffset?: number;
   onRename: () => void;
+  // Collapse the folder's immediate sub-folders; omitted when none are expanded
+  onCollapseAll?: () => void;
   onDelete: () => void;
 }
 
@@ -151,6 +153,7 @@ export const RequestNode = ({
   className,
   depthOffset = 0,
   onRename,
+  onCollapseAll,
   onDelete,
   apiSpec,
 }: RequestNodeProps) => {
@@ -247,6 +250,7 @@ export const RequestNode = ({
         <RequestGroupActionsDropdown
           requestGroup={doc}
           onRename={onRename}
+          onCollapseAll={onCollapseAll}
           onDelete={onDelete}
           activeProject={project}
           activeWorkspace={workspace}

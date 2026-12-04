@@ -1,4 +1,3 @@
-import { exportRequestsToFile } from 'insomnia/src/ui/components/settings/import-export';
 import type {
   CollectionWorkspaceChildren,
   GrpcRequest,
@@ -16,6 +15,7 @@ import { flattenCollectionChildren } from '~/common/collection';
 import type { Child } from '../../../routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
 import { AnalyticsEvent } from '../../analytics';
 import { Icon } from '../icon';
+import { exportRequestsToFile } from '../settings/export';
 import { getMethodShortHand } from '../tags/method-tag';
 import { showToast } from '../toast-notification';
 import { InviteBox } from './invite-modal/invite-box';

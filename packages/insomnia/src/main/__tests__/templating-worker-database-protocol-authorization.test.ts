@@ -584,7 +584,7 @@ describe('plugin.runUserResponseHook: setBody cannot redirect its write onto a d
 
 describe('discoverPluginExportsInSandbox strips dangerous JSON keys, symmetric with the hook path', () => {
   it('a plugin export that plants a __proto__ own-key does not survive into the manifest', async () => {
-    const { discoverPluginExportsInSandbox } = await import('../templating-worker-database');
+    const { discoverPluginExportsInSandbox } = await import('~/templating/sandbox/plugin-export-discovery');
     // `themeDesc` passes `theme: t.theme` through verbatim, a nested object that needs the same
     // dangerous-key stripping as the hook-result path.
     const source = `
