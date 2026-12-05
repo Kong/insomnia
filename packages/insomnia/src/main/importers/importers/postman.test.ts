@@ -321,6 +321,21 @@ describe('postman', () => {
     });
   });
 
+  describe('body', () => {
+    it('imports a binary body as a file', () => {
+      const request: Request1 = {
+        method: 'PUT',
+        url: 'https://example.com/upload',
+        body: { mode: 'file', file: { src: '/home/me/pic.png' } },
+      };
+      const schema = postmanSchema({ requests: [request], version: 'v2.1.0' });
+      const postman = new ImportPostman(schema);
+      const { body } = postman.importRequestItem({ request }, 'n/a');
+
+      expect(body).toEqual({ mimeType: 'application/octet-stream', fileName: '/home/me/pic.png' });
+    });
+  });
+
   describe('oauth2', () => {
     const request: Request1 = {
       auth: {
