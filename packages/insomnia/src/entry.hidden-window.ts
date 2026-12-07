@@ -32,7 +32,7 @@ delete window._dataServices;
 initRuntime(rendererRuntime);
 
 window.bridge.onmessage(
-  async (data: { script: string; context: RequestContext }, callback: ({ error }: { error: string }) => void) => {
+  async (data: { script: string; context: RequestContext }, callback: (result: RequestContext | { error: string }) => void) => {
     window.bridge.setBusy(true);
 
     try {
