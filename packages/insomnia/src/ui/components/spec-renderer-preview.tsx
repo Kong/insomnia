@@ -158,7 +158,6 @@ const getSpecError = (spec: string) => {
 
 type PreviewState =
   | { status: 'loading' }
-  | { status: 'empty' }
   | { status: 'ready'; result: ParseResult; error: string | null }
   | { status: 'error'; error: string };
 
@@ -177,9 +176,6 @@ export const SpecRendererPreview = ({ spec }: { spec: string }) => {
     let isCancelled = false;
     const update = async (): Promise<(prev: PreviewState) => PreviewState> => {
       const { parseSpecDocument } = await loadSpecRenderer();
-      if (!debouncedSpec.trim()) {
-        return () => ({ status: 'empty' });
-      }
       const specError = getSpecError(debouncedSpec);
       const result = specError ? null : await parseSpecDocument(debouncedSpec);
       if (result?.parsedDocument) {
@@ -248,9 +244,6 @@ export const SpecRendererPreview = ({ spec }: { spec: string }) => {
         >
           {error}
         </p>
-      )}
-      {state.status === 'empty' && (
-        <p className="p-(--padding-md) text-(--hl)">Add an OpenAPI or AsyncAPI document to see its preview.</p>
       )}
       <div ref={containerRef} className="p-6" hidden={!result} />
     </div>
