@@ -42,6 +42,8 @@ export async function createFromExample(exampleId: string, expectedParentId: str
     pathParameters: example.request.pathParameters ?? parentRequest.pathParameters,
     headers: example.request.headers,
     body: example.request.body,
+    disableUserAgentHeader: example.request.disableUserAgentHeader,
+    isPrivate: example.isPrivate,
     metaSortKey,
   });
 }

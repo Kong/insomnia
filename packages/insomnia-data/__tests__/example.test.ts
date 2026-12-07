@@ -508,12 +508,14 @@ describe('Request Service createFromExample', () => {
       name: '200 OK',
       description: 'promoted',
       metaSortKey: -100,
+      isPrivate: true,
       request: {
         method: 'POST',
         url: 'https://example.com/promoted',
         parameters: [],
         headers: [],
         body: {},
+        disableUserAgentHeader: true,
       } satisfies Partial<ExampleRequest>,
     })) as Example;
 
@@ -535,6 +537,8 @@ describe('Request Service createFromExample', () => {
       description: 'promoted',
       method: 'POST',
       url: 'https://example.com/promoted',
+      isPrivate: true,
+      disableUserAgentHeader: true,
     });
     expect(created.metaSortKey).toBeGreaterThan(parentRequest.metaSortKey);
     expect(created.metaSortKey).toBeLessThan(nextSibling.metaSortKey);
