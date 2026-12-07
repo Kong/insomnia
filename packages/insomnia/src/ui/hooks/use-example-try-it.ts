@@ -1,12 +1,11 @@
 import { useMutation } from '@tanstack/react-query';
-import type { Response } from 'insomnia-data';
+import type { Request, Response } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 
 import { LARGE_RESPONSE_MB } from '~/common/constants';
 import { executeRequest } from '~/network/execute-request';
 import { fetchRequestData } from '~/network/network';
 import { showError } from '~/ui/components/modals';
-import { buildExampleRequest } from '~/ui/utils/example-request';
 
 /**
  * Result of sending an example's snapshot. The Response is assembled in memory
@@ -28,9 +27,13 @@ export interface ExampleTryResult {
 export async function runExampleTryIt({
   requestId,
   exampleId,
+  request,
 }: {
   requestId: string;
   exampleId: string;
+  // The request as the editor currently shows it, including edits still inside
+  // the debounce window; the DB copy can be older.
+  request: Request;
 }): Promise<ExampleTryResult> {
   const [example, parentRequest] = await Promise.all([
     services.example.getById(exampleId),
@@ -46,7 +49,6 @@ export async function runExampleTryIt({
     throw new Error('Try it is only supported for plain HTTP requests');
   }
 
-  const request = buildExampleRequest(example, parentRequest);
   const requestData = await fetchRequestData(requestId, undefined, request);
   const outcome = await executeRequest(requestData, { runAfterResponseScript: false });
 

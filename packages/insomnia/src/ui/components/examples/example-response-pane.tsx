@@ -114,10 +114,18 @@ export const ExampleResponsePane = ({ tryItResult, isSending }: ExampleResponseP
     }
     try {
       const body = bodyBufferToUtf8(await services.helpers.getResponseBodyBuffer(tryItResult.response));
+      if (!isExampleResponseBodyWithinLimit(body)) {
+        showError(new Error('The response body is over the 1 MB example limit; it was not applied.'));
+        return;
+      }
       patchExampleResponse({
         statusCode: tryItResult.response.statusCode,
         statusMessage: tryItResult.response.statusMessage,
-        headers: tryItResult.response.headers,
+        // Same rule as saving a live response: session state must not be
+        // stored in (or replayed from) a canned example.
+        headers: tryItResult.response.headers
+          .filter(header => !models.example.EXAMPLE_RESPONSE_HEADER_DENYLIST.includes(header.name.toLowerCase()))
+          .map(header => ({ name: header.name, value: header.value })),
         body,
       });
       setView('canned');

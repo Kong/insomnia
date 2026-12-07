@@ -58,10 +58,6 @@ const ExampleRoute = () => {
   const parentRequest = useRequestQuery(requestId).data;
   const tryExample = useTryExample();
   const { mutate: runTryExample } = tryExample;
-  const tryIt = useCallback(() => {
-    services.stats.incrementExecutedRequests();
-    runTryExample({ requestId, exampleId });
-  }, [exampleId, requestId, runTryExample]);
   const canTryIt = Boolean(parentRequest && models.example.canHostExamples(parentRequest));
   const direction = usePaneDirection();
 
@@ -69,6 +65,13 @@ const ExampleRoute = () => {
     () => (example && parentRequest ? buildExampleRequest(example, parentRequest) : undefined),
     [example, parentRequest],
   );
+  const tryIt = useCallback(() => {
+    if (!request) {
+      return;
+    }
+    services.stats.incrementExecutedRequests();
+    runTryExample({ requestId, exampleId, request });
+  }, [exampleId, request, requestId, runTryExample]);
 
   const writePendingPatch = useCallback(() => {
     const pendingKey = exampleKeys.pendingPatch(exampleId);
