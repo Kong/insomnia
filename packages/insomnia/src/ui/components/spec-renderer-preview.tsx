@@ -212,13 +212,10 @@ export const SpecRendererPreview = ({ spec }: { spec: string }) => {
     }
     const isNew = !element;
     element ??= document.createElement(DOCUMENT_ELEMENT) as SpecDocumentElement;
-    // Vue re-renders a custom element synchronously on every property set, so setting `document` and then
-    // `tableOfContents` renders once with the new document and the old table of contents. SpecDocument looks
-    // the old entries up in the new document, which throws for AsyncAPI documents. Without a table of
-    // contents it orders sections from the document alone, so clear it first to keep each render consistent.
-    element.tableOfContents = null;
-    Object.assign(element, DOCUMENT_PROPS, { document: result.parsedDocument });
-    element.tableOfContents = result.tableOfContents ?? null;
+    Object.assign(element, DOCUMENT_PROPS, {
+      document: result.parsedDocument,
+      tableOfContents: result.tableOfContents ?? null,
+    });
     if (isNew) {
       container.append(element);
       if (element.shadowRoot) {
