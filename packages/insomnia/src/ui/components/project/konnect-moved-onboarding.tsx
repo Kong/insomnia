@@ -37,7 +37,7 @@ export const KonnectMovedOnboarding = ({ triggerElement, onDismiss }: KonnectMov
       aria-label="Konnect control planes moved onboarding"
     >
       <div className="flex items-start justify-between gap-3">
-        <h3 className="text-sm font-semibold text-(--color-font)">Konnect control planes have moved</h3>
+        <h3 className="text-sm font-semibold text-(--color-font)">Kong API Gateway control planes have moved</h3>
         <button className="shrink-0 text-(--hl) hover:text-(--color-font)" onClick={onDismiss} aria-label="Dismiss">
           <Icon icon="close" />
         </button>

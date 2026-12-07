@@ -1,5 +1,5 @@
 import { models, services } from 'insomnia-data';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type Ref, useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Tooltip, TooltipTrigger } from 'react-aria-components';
 import { useNavigate } from 'react-router';
 import * as reactUse from 'react-use';
@@ -145,13 +145,13 @@ export function useKonnectSyncBar({
 
     if (hasProjects) {
       showModal(AskModal, {
-        title: 'Sync updates from Konnect',
+        title: 'Sync updates from Kong API Gateway',
         message: (
           <div className="flex flex-col gap-4">
             <div className="flex items-center gap-3">
               <div className="flex items-center gap-1">
                 <KongLogo width={20} height={20} />
-                <span className="text-sm font-medium">Konnect</span>
+                <span className="text-sm font-medium">Kong API Gateway</span>
               </div>
               <span className="text-(--hl)">→</span>
               <div className="flex items-center gap-1">
@@ -160,20 +160,20 @@ export function useKonnectSyncBar({
               </div>
             </div>
             <p className="text-sm text-(--hl)">
-              Sync the latest changes from your Konnect organization into Insomnia. This will:
+              Sync the latest changes from your Kong API Gateway organization into Insomnia. This will:
             </p>
             <ul className="flex flex-col gap-1 text-sm">
               <li className="flex items-start gap-2">
                 <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-(--color-font)" />
-                Keep your local custom changes (never pushed to Konnect)
+                Keep your local custom changes (never pushed to Kong API Gateway)
               </li>
               <li className="flex items-start gap-2">
                 <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-(--color-font)" />
-                Update existing resources to match Konnect
+                Update existing resources to match Kong API Gateway
               </li>
               <li className="flex items-start gap-2">
                 <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-(--color-font)" />
-                Remove collections or environments tied to control planes, services, or routes deleted in Konnect
+                Remove collections or environments tied to control planes, services, or routes deleted in Kong API Gateway
               </li>
             </ul>
           </div>
@@ -230,7 +230,8 @@ export function KonnectSyncActionsRow({
   konnectSyncEnabled,
   lastSyncedAt,
   setShowKonnectConfigModal,
-}: KonnectSyncBarState) {
+  settingsButtonRef,
+}: KonnectSyncBarState & { settingsButtonRef?: Ref<HTMLButtonElement> }) {
   return (
     <div className="flex items-center gap-1">
       {syncing ? (
@@ -260,12 +261,13 @@ export function KonnectSyncActionsRow({
             {konnectSyncEnabled ? (
               <LastSyncedLabel lastSyncedAt={lastSyncedAt ?? null} />
             ) : (
-              'Your account does not have access to Konnect control planes.'
+              'Your account does not have access to Kong API Gateway control planes.'
             )}
           </Tooltip>
         </TooltipTrigger>
       )}
       <Button
+        ref={settingsButtonRef}
         aria-label="Konnect settings"
         onPress={() => setShowKonnectConfigModal(true)}
         className="flex aspect-square h-full items-center justify-center rounded-xs border border-solid border-(--hl-sm) px-2 text-sm text-(--color-font) transition-all hover:bg-(--hl-xs) focus:outline-none"
@@ -344,7 +346,7 @@ export function KonnectSyncResultPanel({
                       lastSyncResult.routes.deleted === 0 &&
                       lastSyncResult.routes.skipped === 0 &&
                       lastSyncResult.skippedRegions.length === 0
-                    ? 'Already up-to-date with Konnect.'
+                    ? 'Already up-to-date with Kong API Gateway.'
                     : [
                         lastSyncResult.routes.created > 0 && `${lastSyncResult.routes.created} request(s) added`,
                         lastSyncResult.routes.updated > 0 && `${lastSyncResult.routes.updated} request(s) updated`,

@@ -72,10 +72,14 @@ export async function toDebugApiError(err: unknown): Promise<DebugApiError> {
     const response = err.response;
     const responseText = response.bodyUsed ? err.message || `HTTP ${status}` : await response.text();
     if (status === 401) {
-      return new DebugApiError('unauthorized', 'Personal access token is invalid or expired.', responseText);
+      return new DebugApiError('unauthorized', 'Kong API Gateway credential is invalid or expired.', responseText);
     }
     if (status === 403) {
-      return new DebugApiError('forbidden', 'Personal access token lacks permission for the debugger.', responseText);
+      return new DebugApiError(
+        'forbidden',
+        'Kong API Gateway credential lacks permission for the debugger.',
+        responseText,
+      );
     }
     if (status === 404) {
       return new DebugApiError('not_found', 'Not found.', responseText);
@@ -84,14 +88,14 @@ export async function toDebugApiError(err: unknown): Promise<DebugApiError> {
       const retryAfter = Number.parseInt(err.response.headers.get('Retry-After') ?? '', 10);
       return new DebugApiError(
         'rate_limited',
-        'Konnect rate limit reached.',
+        'Kong API Gateway rate limit reached.',
         responseText,
         Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : undefined,
       );
     }
     throw new DebugApiError('unknown', `${responseText}`, responseText);
   }
-  const message = err instanceof Error ? err.message : 'Could not reach Konnect.';
+  const message = err instanceof Error ? err.message : 'Could not reach Kong API Gateway.';
   return new DebugApiError('network', message, '');
 }
 

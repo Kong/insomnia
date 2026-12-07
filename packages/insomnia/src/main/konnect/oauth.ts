@@ -193,31 +193,31 @@ async function fetchOIDCConfiguration(): Promise<ResolvedConfiguration> {
   } catch (err) {
     throw new KonnectOAuthError(
       'discovery_failed',
-      `Could not load the Konnect OpenID configuration: ${err instanceof Error ? err.message : String(err)}`,
+      `Could not load the Kong API Gateway OpenID configuration: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
   if (!config || typeof config !== 'object') {
-    throw new KonnectOAuthError('discovery_failed', 'The Konnect OpenID configuration response was not valid JSON.');
+    throw new KonnectOAuthError('discovery_failed', 'The Kong API Gateway OpenID configuration response was not valid JSON.');
   }
 
   const { authorization_endpoint, token_endpoint, registration_endpoint } = config;
   if (!authorization_endpoint || !token_endpoint || !registration_endpoint) {
     throw new KonnectOAuthError(
       'unsupported_server',
-      'The Konnect authorization server does not advertise the authorization, token and registration endpoints.',
+      'The Kong API Gateway authorization server does not advertise the authorization, token and registration endpoints.',
     );
   }
   const missingGrantTypes = REQUIRED_GRANT_TYPES.filter(g => !supports(config.grant_types_supported, g));
   if (missingGrantTypes.length > 0) {
     throw new KonnectOAuthError(
       'unsupported_server',
-      `The Konnect authorization server does not support grant types: ${missingGrantTypes.join(', ')}.`,
+      `The Kong API Gateway authorization server does not support grant types: ${missingGrantTypes.join(', ')}.`,
     );
   }
   if (!supports(config.response_types_supported, OAUTH_RESPONSE_TYPE)) {
     throw new KonnectOAuthError(
       'unsupported_server',
-      `The Konnect authorization server does not support response type "${OAUTH_RESPONSE_TYPE}".`,
+      `The Kong API Gateway authorization server does not support response type "${OAUTH_RESPONSE_TYPE}".`,
     );
   }
   const tokenEndpointAuthMethod = TOKEN_ENDPOINT_AUTH_METHODS.find(m =>
@@ -226,20 +226,20 @@ async function fetchOIDCConfiguration(): Promise<ResolvedConfiguration> {
   if (!tokenEndpointAuthMethod) {
     throw new KonnectOAuthError(
       'unsupported_server',
-      `The Konnect authorization server does not support any of the token endpoint auth methods: ${TOKEN_ENDPOINT_AUTH_METHODS.join(', ')}.`,
+      `The Kong API Gateway authorization server does not support any of the token endpoint auth methods: ${TOKEN_ENDPOINT_AUTH_METHODS.join(', ')}.`,
     );
   }
   if (!supports(config.code_challenge_methods_supported, PKCE_CHALLENGE_S256)) {
     throw new KonnectOAuthError(
       'unsupported_server',
-      'The Konnect authorization server does not support PKCE with the S256 challenge method.',
+      'The Kong API Gateway authorization server does not support PKCE with the S256 challenge method.',
     );
   }
   const missingScopes = REQUIRED_SCOPES.filter(s => !supports(config.scopes_supported, s));
   if (missingScopes.length > 0) {
     throw new KonnectOAuthError(
       'unsupported_server',
-      `The Konnect authorization server does not support scopes: ${missingScopes.join(', ')}.`,
+      `The Kong API Gateway authorization server does not support scopes: ${missingScopes.join(', ')}.`,
     );
   }
   const scope = [...REQUIRED_SCOPES, ...OPTIONAL_SCOPES.filter(s => supports(config.scopes_supported, s))].join(' ');
@@ -294,7 +294,7 @@ async function registerOAuthClient(config: ResolvedConfiguration): Promise<Store
   } catch (err) {
     throw new KonnectOAuthError(
       'registration_failed',
-      `Failed to register Insomnia as a Konnect OAuth client: ${
+      `Failed to register Insomnia as a Kong API Gateway OAuth client: ${
         err instanceof OAuthRequestError && err.oauthError ? `${err.oauthError}: ` : ''
       }${err instanceof Error ? err.message : String(err)}`,
     );
@@ -302,14 +302,14 @@ async function registerOAuthClient(config: ResolvedConfiguration): Promise<Store
   if (!registration?.client_id) {
     throw new KonnectOAuthError(
       'registration_failed',
-      'Failed to register Insomnia as a Konnect OAuth client: the response had no client_id.',
+      'Failed to register Insomnia as a Kong API Gateway OAuth client: the response had no client_id.',
     );
   }
   const isPublicClient = config.tokenEndpointAuthMethod === 'none';
   if (!isPublicClient && !registration.client_secret) {
     throw new KonnectOAuthError(
       'registration_failed',
-      'Failed to register Insomnia as a Konnect OAuth client: the response had no client_secret.',
+      'Failed to register Insomnia as a Kong API Gateway OAuth client: the response had no client_secret.',
     );
   }
   const client: StoredClient = {
@@ -422,13 +422,13 @@ async function performLogin(organizationId: string) {
     throw new KonnectOAuthError(
       error === 'access_denied' ? 'authorization_denied' : 'authorization_failed',
       error === 'access_denied'
-        ? 'Access was denied. Approve the request in Konnect to sign in.'
-        : `Konnect returned an authorization error: ${description || error}`,
+        ? 'Access was denied. Approve the request in Kong API Gateway to sign in.'
+        : `Kong API Gateway returned an authorization error: ${description || error}`,
     );
   }
   const code = redirectParams.get('code');
   if (!code) {
-    throw new KonnectOAuthError('authorization_failed', 'Konnect did not return an authorization code.');
+    throw new KonnectOAuthError('authorization_failed', 'Kong API Gateway did not return an authorization code.');
   }
 
   let tokenResponse: Record<string, any>;
@@ -449,7 +449,7 @@ async function performLogin(organizationId: string) {
     );
   }
   if (!tokenResponse?.access_token) {
-    throw new KonnectOAuthError('token_exchange_failed', 'Konnect did not return an access token.');
+    throw new KonnectOAuthError('token_exchange_failed', 'Kong API Gateway did not return an access token.');
   }
 
   const existing = await services.oAuth2Token.getOrCreateByParentId(organizationId);
@@ -529,12 +529,12 @@ async function refreshAccessToken(organizationId: string): Promise<KonnectOAuthA
       ? err
       : new KonnectOAuthError(
           'refresh_failed',
-          `Failed to refresh the Konnect token: ${err instanceof Error ? err.message : String(err)}`,
+          `Failed to refresh the Kong API Gateway token: ${err instanceof Error ? err.message : String(err)}`,
         );
   }
 
   if (!tokenResponse?.access_token) {
-    throw new KonnectOAuthError('refresh_failed', 'Konnect did not return an access token when refreshing.');
+    throw new KonnectOAuthError('refresh_failed', 'Kong API Gateway did not return an access token when refreshing.');
   }
   const currentToken = await services.oAuth2Token.getByParentId(organizationId);
   if (!currentToken) {

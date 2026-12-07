@@ -125,7 +125,7 @@ export const UpgradePlanModal = () => {
                   <li className="flex flex-col py-2">
                     <div className="flex items-center gap-[8px]">
                       <Icon icon="check-circle" className="h-[16px] text-(--color-surprise)" />
-                      <span className="font-semibold">Native Kong Konnect integrations</span>
+                      <span className="font-semibold">Native Kong API Gateway integrations</span>
                     </div>
                     <span className="mt-1 ml-[24px] text-sm">
                       Use Insomnia alongside your Kong gateways to quickly troubleshoot control plane configurations.

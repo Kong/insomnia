@@ -111,7 +111,7 @@ function PluginRow({
               className={ACTION_CLASS}
               onPress={() => openPluginUrl(editUrl, AnalyticsEvent.konnectPluginEditInKonnectClicked, plugin.name)}
             >
-              Edit in Konnect
+              Edit in Kong API Gateway
             </Button>
           )}
           <Button
@@ -202,8 +202,8 @@ export const RequestPluginsTab = ({ activeRequest, activeWorkspace, activeProjec
   if (!activeProject.konnectRegion) {
     return (
       <EmptyState
-        title="This project is missing its Konnect region."
-        detail="Re-sync Konnect for this project, then reopen this tab."
+        title="This project is missing its Kong API Gateway region."
+        detail="Re-sync Kong API Gateway for this project, then reopen this tab."
       />
     );
   }
@@ -211,26 +211,26 @@ export const RequestPluginsTab = ({ activeRequest, activeWorkspace, activeProjec
   if (!syncedRoute) {
     return (
       <EmptyState
-        title="This request isn't linked to a Konnect route."
-        detail="Plugins can only be shown for requests synced from Kong Konnect."
+        title="This request isn't linked to a Kong API Gateway route."
+        detail="Plugins can only be shown for requests synced from Kong API Gateway."
       />
     );
   }
 
   if (status === 'loading') {
-    return <div className="p-4 text-sm text-(--hl)">Loading plugins from Konnect…</div>;
+    return <div className="p-4 text-sm text-(--hl)">Loading plugins from Kong API Gateway…</div>;
   }
 
   if (status === 'error') {
     return (
       <ErrorState
         title={
-          missingAuth ? 'No Konnect credential is configured or the existing one is invalid' : 'Failed to load plugins'
+          missingAuth ? 'No Kong API Gateway credential is configured or the existing one is invalid' : 'Failed to load plugins'
         }
         detail={
           missingAuth
-            ? 'Configure a personal access token in Kong Konnect settings, then retry.'
-            : (error ?? 'Konnect did not return an error message.')
+            ? 'Configure a personal access token in Kong API Gateway settings, then retry.'
+            : (error ?? 'Kong API Gateway did not return an error message.')
         }
         onRetry={refresh}
         isRetrying={isRefreshing}
@@ -261,7 +261,7 @@ export const RequestPluginsTab = ({ activeRequest, activeWorkspace, activeProjec
       <div className="@container border-b border-solid border-(--hl-md)">
         <div className="flex flex-col gap-2 p-4 @min-[42rem]:flex-row @min-[42rem]:items-center @min-[42rem]:justify-between">
           <div className="min-w-0 flex-1">
-            <h3 className="text-xs font-bold text-(--hl) uppercase">Konnect plugins</h3>
+            <h3 className="text-xs font-bold text-(--hl) uppercase">Kong API Gateway plugins</h3>
             {enabledCount === 0 ? (
               <p className="text-xs text-(--hl)">Insomnia does not resolve plugin precedence.</p>
             ) : (
@@ -292,7 +292,7 @@ export const RequestPluginsTab = ({ activeRequest, activeWorkspace, activeProjec
                 className="shrink-0 rounded-xs px-2 py-1 text-xs text-(--hl) hover:bg-(--hl-xs) hover:text-(--color-font)"
                 onPress={() => window.main.openInBrowser(pluginsUrl)}
               >
-                View all in Konnect
+                View all in Kong API Gateway
               </Button>
             )}
           </div>
@@ -310,7 +310,7 @@ export const RequestPluginsTab = ({ activeRequest, activeWorkspace, activeProjec
             <span className="text-xs text-(--hl)">{error}</span>
             {missingAuth && (
               <span className="text-xs text-(--hl)">
-                Sign in Konnect or configure a personal access token in Kong Konnect settings.
+                Sign in to Kong API Gateway or configure a personal access token in Kong API Gateway settings.
               </span>
             )}
           </div>
@@ -381,7 +381,7 @@ export const RequestPluginsTab = ({ activeRequest, activeWorkspace, activeProjec
                           openPluginUrl(addUrl, AnalyticsEvent.konnectPluginAddInKonnectClicked, suggestion.name)
                         }
                       >
-                        Add in Konnect
+                        Add in Kong API Gateway
                       </Button>
                     )}
                     <Button
