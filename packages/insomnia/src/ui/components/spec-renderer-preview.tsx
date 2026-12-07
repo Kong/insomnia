@@ -151,7 +151,7 @@ const getSpecError = (spec: string) => {
     return `The document is not valid YAML or JSON: ${err instanceof Error ? err.message.split('\n')[0] : String(err)}`;
   }
   if (!contents || typeof contents !== 'object' || !('openapi' in contents || 'swagger' in contents || 'asyncapi' in contents)) {
-    return 'The document is not an OpenAPI, Swagger or AsyncAPI document.';
+    return 'The document is not an OpenAPI or Swagger document.';
   }
   return null;
 };
