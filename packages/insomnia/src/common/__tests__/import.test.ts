@@ -317,6 +317,53 @@ describe('importRaw()', () => {
       });
     });
 
+    it('fills empty description, scripts and authentication even when overrideCollectionProperties is false', async () => {
+      const existingWorkspace = await services.workspace.create({});
+      const content = [
+        'type: collection.insomnia.rest/5.0',
+        'name: Fill Empty',
+        'meta:',
+        '  id: wrk_fill_empty',
+        '  description: new docs',
+        'schema_version: "5.1"',
+        'collection: []',
+        'scripts:',
+        '  preRequest: console.log("before");',
+        '  afterResponse: console.log("after");',
+        'authentication:',
+        '  type: basic',
+        '  username: user',
+        '  password: pass',
+        '',
+      ].join('\n');
+      const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+      expect(scanResult[0].errors.length).toBe(0);
+
+      await importUtil.importResourcesToWorkspace({ workspaceId: existingWorkspace._id });
+
+      expect(await services.workspace.getById(existingWorkspace._id)).toMatchObject({
+        description: 'new docs',
+        preRequestScript: 'console.log("before");',
+        afterResponseScript: 'console.log("after");',
+        authentication: { type: 'basic', username: 'user', password: 'pass' },
+      });
+    });
+
+    it('only fills the empty properties and keeps non-empty ones when overrideCollectionProperties is false', async () => {
+      const existingWorkspace = await services.workspace.create({
+        preRequestScript: 'console.log("existing before");',
+      });
+      await scanCollectionPropertiesFixture();
+
+      await importUtil.importResourcesToWorkspace({ workspaceId: existingWorkspace._id });
+
+      expect(await services.workspace.getById(existingWorkspace._id)).toMatchObject({
+        preRequestScript: 'console.log("existing before");',
+        afterResponseScript: 'console.log("after");',
+        authentication: { type: 'basic', username: 'user', password: 'pass' },
+      });
+    });
+
     it('appends headers and replaces scripts and authentication when overrideCollectionProperties is true', async () => {
       const existingWorkspace = await services.workspace.create(existingProperties);
       await scanCollectionPropertiesFixture();
@@ -803,6 +850,121 @@ describe('importRaw()', () => {
     expect(newKvPairData.filter(pair => !pair.enabled).length).toBe(2);
     expect(newKvPairData.find(pair => pair.name === 'from' && pair.enabled)?.value).toBe('baseEnv');
     expect(newKvPairData.find(pair => pair.name === 'foo')?.value).toBe('bar');
+  });
+
+  describe('base environment override when importing an insomnia collection to an existing workspace', () => {
+    const makeInsomniaCollectionContent = (envData: Record<string, string>) =>
+      JSON.stringify({
+        _type: 'export',
+        __export_format: 4,
+        resources: [
+          { _id: '__WORKSPACE_ID__', _type: 'workspace', parentId: null, name: 'Test Collection', scope: 'collection' },
+          {
+            _id: 'env_base_123',
+            _type: 'environment',
+            parentId: '__WORKSPACE_ID__',
+            name: 'Base Environment',
+            data: envData,
+          },
+        ],
+      });
+
+    it('overrides existing base environment values with imported ones by default (overrideBaseEnvironmentData=true)', async () => {
+      const existingWorkspace = await services.workspace.create();
+      const workspaceId = existingWorkspace._id;
+      const baseEnvironment = await services.environment.getOrCreateForParentId(workspaceId);
+      await services.environment.update(baseEnvironment, {
+        data: { existingKey: 'existingValue', sharedKey: 'originalValue' },
+      });
+
+      const content = makeInsomniaCollectionContent({ sharedKey: 'importedValue', newKey: 'newValue' });
+      const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+      expect(scanResult[0].errors.length).toBe(0);
+
+      await importUtil.importResourcesToWorkspace({ workspaceId });
+
+      const updatedEnv = await services.environment.getByParentId(workspaceId);
+      expect(updatedEnv?.data).toMatchObject({
+        existingKey: 'existingValue',
+        sharedKey: 'importedValue',
+        newKey: 'newValue',
+      });
+    });
+
+    it('keeps existing values when overrideBaseEnvironmentData is false', async () => {
+      const existingWorkspace = await services.workspace.create();
+      const workspaceId = existingWorkspace._id;
+      const baseEnvironment = await services.environment.getOrCreateForParentId(workspaceId);
+      await services.environment.update(baseEnvironment, {
+        data: { existingKey: 'existingValue', sharedKey: 'originalValue' },
+      });
+
+      const content = makeInsomniaCollectionContent({ sharedKey: 'importedValue', newKey: 'newValue' });
+      const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+      expect(scanResult[0].errors.length).toBe(0);
+
+      await importUtil.importResourcesToWorkspace({ workspaceId, overrideBaseEnvironmentData: false });
+
+      const updatedEnv = await services.environment.getByParentId(workspaceId);
+      expect(updatedEnv?.data).toMatchObject({
+        existingKey: 'existingValue',
+        sharedKey: 'originalValue',
+        newKey: 'newValue',
+      });
+    });
+
+    it('overrides kv base environment values with imported ones by default', async () => {
+      const existingWorkspace = await services.workspace.create();
+      const workspaceId = existingWorkspace._id;
+      const baseEnvironment = await services.environment.getOrCreateForParentId(workspaceId);
+      await services.environment.update(baseEnvironment, {
+        data: { sharedKey: 'originalValue', existingKey: 'existingValue' },
+        environmentType: EnvironmentType.KVPAIR,
+        kvPairData: [
+          { id: generateId('envPair'), name: 'sharedKey', value: 'originalValue', type: EnvironmentKvPairDataType.STRING, enabled: true },
+          { id: generateId('envPair'), name: 'existingKey', value: 'existingValue', type: EnvironmentKvPairDataType.STRING, enabled: true },
+        ],
+      });
+
+      const content = makeInsomniaCollectionContent({ sharedKey: 'importedValue', newKey: 'newValue' });
+      const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+      expect(scanResult[0].errors.length).toBe(0);
+
+      await importUtil.importResourcesToWorkspace({ workspaceId });
+
+      const updatedEnv = await services.environment.getByParentId(workspaceId);
+      expect(updatedEnv?.data).toMatchObject({ sharedKey: 'importedValue', existingKey: 'existingValue', newKey: 'newValue' });
+      const kvPairs = updatedEnv?.kvPairData ?? [];
+      expect(kvPairs.find(p => p.name === 'sharedKey')?.value).toBe('importedValue');
+      expect(kvPairs.find(p => p.name === 'existingKey')?.value).toBe('existingValue');
+      expect(kvPairs.find(p => p.name === 'newKey')?.value).toBe('newValue');
+    });
+
+    it('keeps kv base environment values when overrideBaseEnvironmentData is false', async () => {
+      const existingWorkspace = await services.workspace.create();
+      const workspaceId = existingWorkspace._id;
+      const baseEnvironment = await services.environment.getOrCreateForParentId(workspaceId);
+      await services.environment.update(baseEnvironment, {
+        data: { sharedKey: 'originalValue', existingKey: 'existingValue' },
+        environmentType: EnvironmentType.KVPAIR,
+        kvPairData: [
+          { id: generateId('envPair'), name: 'sharedKey', value: 'originalValue', type: EnvironmentKvPairDataType.STRING, enabled: true },
+          { id: generateId('envPair'), name: 'existingKey', value: 'existingValue', type: EnvironmentKvPairDataType.STRING, enabled: true },
+        ],
+      });
+
+      const content = makeInsomniaCollectionContent({ sharedKey: 'importedValue', newKey: 'newValue' });
+      const scanResult = await importUtil.scanResources([{ contentStr: content }]);
+      expect(scanResult[0].errors.length).toBe(0);
+
+      await importUtil.importResourcesToWorkspace({ workspaceId, overrideBaseEnvironmentData: false });
+
+      const updatedEnv = await services.environment.getByParentId(workspaceId);
+      expect(updatedEnv?.data).toMatchObject({ sharedKey: 'originalValue', existingKey: 'existingValue', newKey: 'newValue' });
+      const kvPairs = updatedEnv?.kvPairData ?? [];
+      expect(kvPairs.find(p => p.name === 'sharedKey')?.value).toBe('originalValue');
+      expect(kvPairs.find(p => p.name === 'newKey')?.value).toBe('newValue');
+    });
   });
 
   it('concurrent scanResources calls should not duplicate the resource cache', async () => {
