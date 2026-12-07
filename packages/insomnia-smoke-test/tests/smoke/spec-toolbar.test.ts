@@ -37,6 +37,10 @@ test.describe('Spec editor toolbar', () => {
     await expect.soft(page.locator('.pane-two')).toBeHidden();
     await previewToggle.click();
     await expect.soft(page.locator('.pane-two')).toBeVisible();
+    // The preview renders the document only: Insomnia's sidebar replaces spec-renderer's own table of contents.
+    const specDocument = page.getByTestId('spec-renderer-preview').locator('kong-spec-renderer-document');
+    await expect.soft(specDocument.getByText('Swagger Petstore - OpenAPI 3.0').first()).toBeVisible();
+    await expect.soft(specDocument.getByRole('button', { name: 'Menu' })).toHaveCount(0);
     await previewToggle.click();
     await expect.soft(page.locator('.pane-two')).toBeHidden();
   });

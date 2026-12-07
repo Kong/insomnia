@@ -31,10 +31,9 @@ import {
 } from 'react-resizable-panels';
 import { useSearchParams } from 'react-router';
 import * as reactUse from 'react-use';
-import { SwaggerUIBundle } from 'swagger-ui-dist';
 import YAML from 'yaml';
 
-import { convertApiSpecSyntax, detectApiSpecSyntax, parseApiSpec } from '~/common/api-specs';
+import { convertApiSpecSyntax, detectApiSpecSyntax } from '~/common/api-specs';
 import { DEFAULT_SIDEBAR_SIZE } from '~/common/constants';
 import { debounce } from '~/common/misc';
 import { utf8ByteLength } from '~/common/utils/utf8-bytes';
@@ -56,6 +55,7 @@ import { AskModal } from '~/ui/components/modals/ask-modal';
 import { LintCLIModal } from '~/ui/components/modals/lint-cli-modal';
 import { NewWorkspaceModal } from '~/ui/components/modals/new-workspace-modal';
 import { PromptModal } from '~/ui/components/modals/prompt-modal';
+import { SpecRendererPreview } from '~/ui/components/spec-renderer-preview';
 import { formatMethodName } from '~/ui/components/tags/method-tag';
 import { showToast } from '~/ui/components/toast-notification';
 import { useAIFeatureStatus } from '~/ui/hooks/use-organization-features';
@@ -64,26 +64,6 @@ import { usePaneDirection } from '~/ui/hooks/use-pane-direction';
 import { useGitVCSVersion } from '~/ui/hooks/use-vcs-version';
 import { getMethodsFromOpenApiPathItem, type PathItemObject } from '~/ui/utils/openapi-path-item-methods';
 import { selectFileOrFolder } from '~/ui/utils/select-file-or-folder';
-
-const SwaggerUIDiv = ({ text }: { text: string }) => {
-  useEffect(() => {
-    let spec = {};
-    try {
-      spec = parseApiSpec(text).contents || {};
-    } catch {}
-    SwaggerUIBundle({ spec, dom_id: '#swagger-ui' });
-  }, [text]);
-  return (
-    <div
-      id="swagger-ui"
-      style={{
-        overflowY: 'auto',
-        height: '100%',
-        background: '#FFF',
-      }}
-    />
-  );
-};
 
 interface LintMessage {
   type: 'error' | 'warning' | 'info';
@@ -1544,7 +1524,7 @@ export const SpecView = ({
                 className={direction === 'horizontal' ? 'h-full w-px bg-(--hl-md)' : 'h-px w-full bg-(--hl-md)'}
               />
               <Panel id="pane-two" minSize={10} className="pane-two theme--pane">
-                <SwaggerUIDiv text={apiSpec?.contents || ''} />
+                <SpecRendererPreview spec={apiSpec?.contents || ''} />
               </Panel>
             </>
           )}
