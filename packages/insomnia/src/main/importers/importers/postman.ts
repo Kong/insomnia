@@ -320,17 +320,12 @@ export class ImportPostman {
     }
 
     return responses.reduce((accumulator: ImportRequest[], response: unknown, index: number) => {
-      const example = this.importExample(response, requestId, index, request.authentication);
+      const example = this.importExample(response, requestId, index);
       return example ? [...accumulator, example] : accumulator;
     }, []);
   };
 
-  importExample = (
-    response: unknown,
-    requestId: string,
-    index: number,
-    parentAuthentication?: ImportRequest['authentication'],
-  ): ImportRequest | null => {
+  importExample = (response: unknown, requestId: string, index: number): ImportRequest | null => {
     if (!response || typeof response !== 'object') {
       return null;
     }
@@ -343,10 +338,12 @@ export class ImportPostman {
       return null;
     }
 
-    const { authentication, headers } = this.importAuthentication(
-      originalRequest.auth,
-      (originalRequest.header ?? []) as Header[],
-    );
+    // Postman allows a header list or a raw string; a malformed response must
+    // not abort the whole collection import.
+    const originalHeaders = Array.isArray(originalRequest.header)
+      ? originalRequest.header.filter((header): header is Header => Boolean(header) && typeof header === 'object')
+      : [];
+    const { headers } = this.importAuthentication(originalRequest.auth, originalHeaders);
 
     let parameters = [] as Parameter[];
 
@@ -395,9 +392,6 @@ export class ImportPostman {
         pathParameters,
         headers: exampleHeaders,
         body: this.importBody(originalRequest.body) ?? {},
-        // Postman examples inherit auth from their request; only a response's
-        // own originalRequest auth overrides it.
-        authentication: originalRequest.auth == null ? (parentAuthentication ?? {}) : authentication,
       },
       response: {
         statusCode: typeof code === 'number' ? code : 200,

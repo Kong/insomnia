@@ -53,7 +53,6 @@ export interface ExampleRequest {
   pathParameters?: PathParameters[];
   headers: Header[];
   body: Body;
-  authentication: RequestAuthentication | {};
 }
 
 export interface ExampleResponse {

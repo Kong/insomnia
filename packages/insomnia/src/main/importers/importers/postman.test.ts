@@ -751,7 +751,6 @@ describe('postman', () => {
             { name: 'Content-Type', value: 'application/json' },
           ],
           body: { mimeType: 'application/json', text: '{"a":1}' },
-          authentication: {},
         },
         response: {
           statusCode: 200,
@@ -766,7 +765,7 @@ describe('postman', () => {
       expect(typeof example?.metaSortKey).toBe('number');
     });
 
-    it('inherits the parent request auth unless the response defines its own', () => {
+    it('does not record authentication on imported examples', () => {
       const schema = {
         info: {
           name: 'Postman Schema',
@@ -806,8 +805,9 @@ describe('postman', () => {
       const examples = result.filter(item => item._type === 'example');
 
       expect(examples).toHaveLength(2);
-      expect(examples[0].request?.authentication).toMatchObject({ type: 'bearer', token: 'parent-token' });
-      expect(examples[1].request?.authentication).toMatchObject({ type: 'bearer', token: 'own-token' });
+      // Examples record the request/response pair, not authentication.
+      expect(examples[0].request).not.toHaveProperty('authentication');
+      expect(examples[1].request).not.toHaveProperty('authentication');
     });
 
     it('skips responses without originalRequest', () => {
@@ -837,7 +837,7 @@ describe('postman', () => {
           status: 'OK',
           header: 'unexpected-string',
           body: null,
-          originalRequest: { method: 'GET', url: 'https://example.com' },
+          originalRequest: { method: 'GET', url: 'https://example.com', header: 'unexpected-string' },
         },
         {
           originalRequest: { method: 'GET', url: 'https://example.com' },
