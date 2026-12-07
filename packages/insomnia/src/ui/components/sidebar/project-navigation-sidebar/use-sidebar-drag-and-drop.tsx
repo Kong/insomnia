@@ -55,6 +55,23 @@ function isFolderItem(item: FlatItem | null | undefined): item is CollectionChil
   return isCollectionChild(item) && models.requestGroup.isRequestGroup(item.doc);
 }
 
+// The gap below a request's expanded examples section is the trailing edge of
+// its subtree: the row after the last example. Rewrite it onto the parent
+// request so a request or workspace can land after the whole section. Gaps
+// inside the section keep pointing at example rows, which canDrop rejects for
+// every kind but examples.
+export function anchorBelowExpandedExamples(boundary: BoundaryTargets, lookup: FlatItemById): BoundaryTargets {
+  const { dropPosition, targetItem, nextItem } = boundary;
+  if (dropPosition !== 'after' || targetItem.kind !== 'example' || nextItem?.kind === 'example') {
+    return boundary;
+  }
+  const parent = lookup(targetItem.doc.parentId);
+  if (!isCollectionChild(parent)) {
+    return boundary;
+  }
+  return { dropPosition: 'after', targetItem: parent, realTargetItem: parent, nextItem };
+}
+
 // realTargetItem is the row the drop attaches to: the preceding row for a
 // "before" drop, the target itself otherwise.
 export interface BoundaryTargets {
@@ -803,18 +820,20 @@ export const useSidebarDragAndDrop = ({
       }
       const draggedItem = getCollectionItemByKey(draggingCollectionItemIdRef.current);
       const dropItem = getCollectionItemByKey(target.key);
+      const entry = flatItemsById.get(target.key.toString());
       // Examples may only reorder within their own request's examples section:
       // beside a sibling example, or at either edge of the section.
       if (draggedItem?.kind === 'example') {
-        const entry = flatItemsById.get(target.key.toString());
         return resolveExampleDropAnchor(draggedItem, dropItem, entry?.[1], entry?.[2], target.dropPosition)
           ? 'move'
           : 'cancel';
       }
-      if (
-        dropItem?.kind === 'example' ||
-        (target.dropPosition === 'after' && flatItemsById.get(target.key.toString())?.[2]?.kind === 'example')
-      ) {
+      // The gap below an expanded examples section belongs to the request above
+      // it, so a request or workspace may land there.
+      if (target.dropPosition === 'after' && dropItem?.kind === 'example' && entry?.[2]?.kind !== 'example') {
+        return 'move';
+      }
+      if (dropItem?.kind === 'example' || (target.dropPosition === 'after' && entry?.[2]?.kind === 'example')) {
         return 'cancel';
       }
       if (target.dropPosition === 'on') {
@@ -840,15 +859,21 @@ export const useSidebarDragAndDrop = ({
       const [draggedKey] = event.keys;
       const draggedItem = getCollectionItemByKey(draggedKey) as AllowDragItem | null;
       const targetItem = getCollectionItemByKey(droppedKey) as AllowDropTarget | null;
-      const realTargetItem = isBefore ? flatItemsById.get(droppedKey)?.[1] : targetItem;
+      const rawRealTargetItem = isBefore ? flatItemsById.get(droppedKey)?.[1] : targetItem;
       const nextTargetItem = flatItemsById.get(droppedKey)?.[2];
       // Resolved from the RAW target, the same way the indicator resolves it.
-      const boundary: BoundaryTargets | null = targetItem && {
+      const rawBoundary: BoundaryTargets | null = targetItem && {
         dropPosition: rawDropPosition,
         targetItem,
-        realTargetItem,
+        realTargetItem: rawRealTargetItem,
         nextItem: nextTargetItem,
       };
+      // Example drags reorder inside their own section, so the tail gap must
+      // keep pointing at the example row they sank below.
+      const boundary =
+        rawBoundary && draggedItem?.kind !== 'example'
+          ? anchorBelowExpandedExamples(rawBoundary, getCollectionItemByKey)
+          : rawBoundary;
       const resolved = boundary ? resolveDrop(boundary, dropContext) : null;
       const destinationParentId = resolved?.parentId ?? null;
       if (
@@ -861,11 +886,21 @@ export const useSidebarDragAndDrop = ({
         return;
       }
 
+      // The row the drop attaches to: below an expanded examples section this
+      // is the request above that section, not the example row itself.
+      const realTargetItem = boundary.realTargetItem;
+
       // Examples only reorder within their own request's examples section, so
       // the drop is either beside a sibling example or at one of the section's
       // two edges. canDrop already rejected every other combination.
       if (draggedItem.kind === 'example') {
-        const anchor = resolveExampleDropAnchor(draggedItem, targetItem, realTargetItem, nextTargetItem, dropPosition);
+        const anchor = resolveExampleDropAnchor(
+          draggedItem,
+          targetItem,
+          rawRealTargetItem,
+          nextTargetItem,
+          dropPosition,
+        );
         if (!anchor) {
           return;
         }
@@ -1067,12 +1102,17 @@ export const useSidebarDragAndDrop = ({
       const entry = flatItemsById.get(target.key.toString());
       const draggedItem = getCollectionItemByKey(draggingCollectionItemIdRef.current);
       const targetItem = getCollectionItemByKey(target.key);
-      const boundary: BoundaryTargets | null = targetItem && {
+      const rawBoundary: BoundaryTargets | null = targetItem && {
         dropPosition: target.dropPosition,
         targetItem,
         realTargetItem: target.dropPosition === 'before' ? entry?.[1] : targetItem,
         nextItem: entry?.[2],
       };
+      // Example drags must keep the example row as their anchor.
+      const boundary =
+        rawBoundary && draggedItem?.kind !== 'example'
+          ? anchorBelowExpandedExamples(rawBoundary, getCollectionItemByKey)
+          : rawBoundary;
 
       // One pass drives validity, indent and the named destination.
       const resolved = boundary ? resolveDrop(boundary, dropContext) : null;

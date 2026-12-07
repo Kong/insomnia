@@ -10,6 +10,7 @@ import type {
 } from './types';
 import type { BoundaryTargets, DropContext } from './use-sidebar-drag-and-drop';
 import {
+  anchorBelowExpandedExamples,
   canDrop,
   exampleDropMetaSortKey,
   getIndentLevel,
@@ -371,6 +372,12 @@ describe('resolveDrop — destination folder name', () => {
 describe('canDrop', () => {
   const at = (items: FlatItem[], dropPosition: DropPosition, key: string) =>
     boundaryAt(items, dropPosition, key).boundary;
+  // The same boundary as a non-example drag sees it, anchored below an open
+  // examples section.
+  const anchoredAt = (items: FlatItem[], dropPosition: DropPosition, key: string) => {
+    const { boundary, lookup } = boundaryAt(items, dropPosition, key);
+    return anchorBelowExpandedExamples(boundary, lookup);
+  };
   // canDrop judges containment against the resolved destination.
   const dest = (items: FlatItem[], parentId: string | null) => ({
     parentId,
@@ -436,6 +443,21 @@ describe('canDrop', () => {
     expect(canDrop(R2, at(examplesThenRequest, 'after', 'R1'), dest(examplesThenRequest, 'wrk_1'))).toBe(false);
   });
 
+  it('allows dropping at the end of a collection below an open examples section', () => {
+    // The last example's lower edge is the request's trailing edge, so the drop
+    // lands after the request's whole subtree instead of being rejected.
+    expect(canDrop(C, anchoredAt(trailingExamples, 'after', 'E2'), dest(trailingExamples, 'wrk_1'))).toBe(true);
+    expect(canDrop(workspaceItem, anchoredAt(trailingExamples, 'after', 'E2'), dest(trailingExamples, 'wrk_1'))).toBe(
+      true,
+    );
+  });
+
+  it('rejects dropping above or inside an open examples section', () => {
+    expect(canDrop(C, anchoredAt(examplesThenRequest, 'after', 'E1'), dest(examplesThenRequest, 'wrk_1'))).toBe(false);
+    expect(canDrop(C, anchoredAt(trailingExamples, 'before', 'E1'), dest(trailingExamples, 'wrk_1'))).toBe(false);
+    expect(canDrop(C, at(trailingExamples, 'after', 'R1'), dest(trailingExamples, 'wrk_1'))).toBe(false);
+  });
+
   it('allows dropping a request before the row following an open examples section', () => {
     expect(canDrop(C, at(examplesThenRequest, 'before', 'R2'), dest(examplesThenRequest, 'wrk_1'))).toBe(true);
     // R1 already sits right above R2 across its own examples section.
@@ -453,6 +475,37 @@ describe('canDrop', () => {
       parentId: 'wrk_1',
       normalized: { dropPosition: 'after', targetItem: A, redirected: true },
     });
+  });
+});
+
+describe('anchorBelowExpandedExamples', () => {
+  it('anchors the gap under the last example onto its request', () => {
+    const { boundary, lookup } = boundaryAt(trailingExamples, 'after', 'E2');
+    expect(anchorBelowExpandedExamples(boundary, lookup)).toMatchObject({
+      dropPosition: 'after',
+      targetItem: R1,
+      realTargetItem: R1,
+    });
+  });
+
+  it('resolves that gap to the request trailing edge in the collection', () => {
+    const { boundary, lookup, flatItemsById, hasVisibleChildren } = boundaryAt(trailingExamples, 'after', 'E2');
+    const ctx: DropContext = { hasVisibleChildren, lookup, flatItemsById, preferredLevel: 0 };
+    expect(resolveDrop(anchorBelowExpandedExamples(boundary, lookup), ctx)).toMatchObject({
+      parentId: 'wrk_1',
+      normalized: { dropPosition: 'after', targetItem: R1 },
+    });
+  });
+
+  it('leaves gaps above or inside the section untouched', () => {
+    for (const [position, key] of [
+      ['after', 'E1'],
+      ['before', 'E1'],
+      ['after', 'R1'],
+    ] as const) {
+      const { boundary, lookup } = boundaryAt(examplesThenRequest, position, key);
+      expect(anchorBelowExpandedExamples(boundary, lookup)).toBe(boundary);
+    }
   });
 });
 

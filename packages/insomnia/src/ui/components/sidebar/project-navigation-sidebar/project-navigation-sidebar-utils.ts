@@ -95,7 +95,8 @@ export const getSidebarItemParentId = (item: FlatItem): string | undefined => {
 };
 
 // Ids of the rows that have at least one expanded immediate child that can be collapsed:
-// projects with an expanded collection, collections with an expanded top-level folder and folders with an expanded sub-folder.
+// projects with an expanded collection, and collections or folders with an expanded
+// sub-folder or an open examples section.
 export const getIdsWithExpandedChildren = (flatItems: FlatItem[]): Set<string> => {
   const ids = new Set<string>();
   for (const item of flatItems) {
@@ -103,10 +104,19 @@ export const getIdsWithExpandedChildren = (flatItems: FlatItem[]): Set<string> =
     if (item.hidden) {
       continue;
     }
-    const isExpandedCollection = item.kind === 'workspace' && !item.collapsed;
-    const isExpandedFolder =
-      item.kind === 'collectionChild' && models.requestGroup.isRequestGroup(item.doc) && !item.collapsed;
-    if (isExpandedCollection || isExpandedFolder) {
+    if (item.kind === 'workspace') {
+      if (!item.collapsed) {
+        ids.add(item.doc.parentId);
+      }
+      continue;
+    }
+    if (item.kind !== 'collectionChild' || item.collapsed) {
+      continue;
+    }
+    // A request's children are its examples, so it only has something to
+    // collapse while it hosts any.
+    const hasExpandedChild = models.requestGroup.isRequestGroup(item.doc) || Boolean(item.hasChildren);
+    if (hasExpandedChild) {
       ids.add(item.doc.parentId);
     }
   }

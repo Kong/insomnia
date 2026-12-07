@@ -789,7 +789,8 @@ const ProjectNavigationSidebarInner = (
     [activeFilter, flatItems],
   );
 
-  // Collapse the immediate children of a project (collections), collection (top-level folders) or folder (sub-folders).
+  // Collapse the immediate children of a project (collections), collection or folder (sub-folders
+  // and open examples sections).
   const collapseAllChildren = useCallback(
     async (item: FlatItem) => {
       if (activeFilter || !idsWithExpandedChildren.has(item.doc._id)) {
@@ -813,9 +814,26 @@ const ProjectNavigationSidebarInner = (
             !i.collapsed,
         )
         .map(i => i.doc._id);
+      // A request's "children" are its examples; its collapse flag lives on the
+      // request meta, not on the request-group meta above.
+      const expandedExampleRequestIds = flatItems
+        .filter(
+          i =>
+            i.kind === 'collectionChild' &&
+            i.doc.parentId === item.doc._id &&
+            models.request.isRequest(i.doc) &&
+            Boolean(i.hasChildren) &&
+            !i.collapsed,
+        )
+        .map(i => i.doc._id);
       const bufferId = await database.bufferChangesIndefinitely();
       try {
         await toggleRequestGroups(expandedChildFolderIds, workspace, true);
+        await Promise.all(
+          expandedExampleRequestIds.map(requestId =>
+            services.requestMeta.updateOrCreateByParentId(requestId, { collapsed: true }),
+          ),
+        );
       } finally {
         await database.flushChanges(bufferId);
       }
