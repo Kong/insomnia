@@ -1,12 +1,22 @@
+import { getMetaSortKeyAfter, META_SORT_KEY_GAP } from 'insomnia-data/common';
 import { describe, expect, it } from 'vitest';
 
-import type { CollectionChildFlatItem, EmptyNodeFlatItem, FlatItem, ProjectWithGitRepository } from './types';
+import type {
+  CollectionChildFlatItem,
+  EmptyNodeFlatItem,
+  ExampleFlatItem,
+  FlatItem,
+  ProjectWithGitRepository,
+} from './types';
 import type { BoundaryTargets, DropContext } from './use-sidebar-drag-and-drop';
 import {
+  anchorBelowExpandedExamples,
   canDrop,
+  exampleDropMetaSortKey,
   getIndentLevel,
   levelFromX,
   resolveDrop,
+  resolveExampleDropAnchor,
   SidebarDropTargetDelegate,
 } from './use-sidebar-drag-and-drop';
 
@@ -70,11 +80,23 @@ function emptyFolderNode(id: string, level: number, requestGroupId: string) {
   } as unknown as EmptyNodeFlatItem;
 }
 
+function exampleItem({ id, requestId, metaSortKey = 0 }: { id: string; requestId: string; metaSortKey?: number }) {
+  return {
+    kind: 'example',
+    doc: { _id: id, type: 'Example', name: id, parentId: requestId, metaSortKey, response: { statusCode: 200 } },
+    project,
+    workspace: workspaceDoc,
+    level: 1,
+    hidden: false,
+    organizationId: 'org_1',
+  } as unknown as ExampleFlatItem;
+}
+
 // Rebuilds the lookups the hook derives from its flat list.
 function buildIndex(items: FlatItem[]) {
   const visibles = items.filter(item => !item.hidden);
   const flatItemsById = new Map(
-    visibles.map((item, index) => [item.doc._id, [item, visibles[index - 1], visibles[index + 1]] as const]),
+    visibles.map((item, index) => [item.doc._id, [item, visibles[index - 1], visibles[index + 1]]] as const),
   );
   const lookup = (id: string) => flatItemsById.get(id)?.[0] ?? null;
   // Mirrors the hook: a childless expanded folder still shows an interior.
@@ -136,6 +158,19 @@ const nestedTree: FlatItem[] = [workspaceItem, A, A1, B, B1, C];
 const E = child({ id: 'E', level: 1, parentId: 'A', ancestors: ['A'], folder: true, metaSortKey: 200, name: 'Echo' });
 const emptyPlaceholder = emptyFolderNode('empty_E', 1, 'E');
 const emptyTree: FlatItem[] = [workspaceItem, A, E, emptyPlaceholder, C];
+
+//   request R1        level 0
+//     example E1      level 1
+//     example E2      level 1
+//   request R2        level 0
+const R1 = child({ id: 'R1', level: 0, parentId: 'wrk_1', ancestors: [], metaSortKey: 100 });
+const R2 = child({ id: 'R2', level: 0, parentId: 'wrk_1', ancestors: [], metaSortKey: 200 });
+const E1 = exampleItem({ id: 'E1', requestId: 'R1', metaSortKey: 10 });
+const E2 = exampleItem({ id: 'E2', requestId: 'R1', metaSortKey: 20 });
+// A request whose examples are open and that is followed by another request.
+const examplesThenRequest: FlatItem[] = [workspaceItem, R1, E1, E2, R2];
+// The same, with nothing after the examples section: R1 is the last child.
+const trailingExamples: FlatItem[] = [workspaceItem, R1, E1, E2];
 
 describe('levelFromX', () => {
   // 1rem is 13px by default here, not the css default of 16.
@@ -337,6 +372,12 @@ describe('resolveDrop — destination folder name', () => {
 describe('canDrop', () => {
   const at = (items: FlatItem[], dropPosition: DropPosition, key: string) =>
     boundaryAt(items, dropPosition, key).boundary;
+  // The same boundary as a non-example drag sees it, anchored below an open
+  // examples section.
+  const anchoredAt = (items: FlatItem[], dropPosition: DropPosition, key: string) => {
+    const { boundary, lookup } = boundaryAt(items, dropPosition, key);
+    return anchorBelowExpandedExamples(boundary, lookup);
+  };
   // canDrop judges containment against the resolved destination.
   const dest = (items: FlatItem[], parentId: string | null) => ({
     parentId,
@@ -392,6 +433,79 @@ describe('canDrop', () => {
   it('allows moving a nested request out to the collection top level', () => {
     // Previous row is a collection child, not the workspace header.
     expect(canDrop(B1, at(nestedTree, 'before', 'C'), dest(nestedTree, 'wrk_1'))).toBe(true);
+  });
+
+  it('rejects non-example items dropped between a request and its open examples', () => {
+    expect(canDrop(workspaceItem, at(examplesThenRequest, 'after', 'R1'), dest(examplesThenRequest, 'wrk_1'))).toBe(
+      false,
+    );
+    expect(canDrop(workspaceItem, at(trailingExamples, 'after', 'R1'), dest(trailingExamples, 'wrk_1'))).toBe(false);
+    expect(canDrop(R2, at(examplesThenRequest, 'after', 'R1'), dest(examplesThenRequest, 'wrk_1'))).toBe(false);
+  });
+
+  it('allows dropping at the end of a collection below an open examples section', () => {
+    // The last example's lower edge is the request's trailing edge, so the drop
+    // lands after the request's whole subtree instead of being rejected.
+    expect(canDrop(C, anchoredAt(trailingExamples, 'after', 'E2'), dest(trailingExamples, 'wrk_1'))).toBe(true);
+    expect(canDrop(workspaceItem, anchoredAt(trailingExamples, 'after', 'E2'), dest(trailingExamples, 'wrk_1'))).toBe(
+      true,
+    );
+  });
+
+  it('rejects dropping above or inside an open examples section', () => {
+    expect(canDrop(C, anchoredAt(examplesThenRequest, 'after', 'E1'), dest(examplesThenRequest, 'wrk_1'))).toBe(false);
+    expect(canDrop(C, anchoredAt(trailingExamples, 'before', 'E1'), dest(trailingExamples, 'wrk_1'))).toBe(false);
+    expect(canDrop(C, at(trailingExamples, 'after', 'R1'), dest(trailingExamples, 'wrk_1'))).toBe(false);
+  });
+
+  it('allows dropping a request before the row following an open examples section', () => {
+    expect(canDrop(C, at(examplesThenRequest, 'before', 'R2'), dest(examplesThenRequest, 'wrk_1'))).toBe(true);
+    // R1 already sits right above R2 across its own examples section.
+    expect(canDrop(R1, at(examplesThenRequest, 'before', 'R2'), dest(examplesThenRequest, 'wrk_1'))).toBe(false);
+  });
+
+  it('resolves multi-level gaps below a nested request whose examples are open', () => {
+    const nestedExample = exampleItem({ id: 'EA1', requestId: 'A1', metaSortKey: 10 });
+    const treeWithNestedExample: FlatItem[] = [workspaceItem, A, A1, nestedExample, C];
+    expect(resolveAt(treeWithNestedExample, 'before', 'C', 1)).toMatchObject({
+      parentId: 'A',
+      normalized: { dropPosition: 'after', targetItem: A1, redirected: true },
+    });
+    expect(resolveAt(treeWithNestedExample, 'before', 'C', 0)).toMatchObject({
+      parentId: 'wrk_1',
+      normalized: { dropPosition: 'after', targetItem: A, redirected: true },
+    });
+  });
+});
+
+describe('anchorBelowExpandedExamples', () => {
+  it('anchors the gap under the last example onto its request', () => {
+    const { boundary, lookup } = boundaryAt(trailingExamples, 'after', 'E2');
+    expect(anchorBelowExpandedExamples(boundary, lookup)).toMatchObject({
+      dropPosition: 'after',
+      targetItem: R1,
+      realTargetItem: R1,
+    });
+  });
+
+  it('resolves that gap to the request trailing edge in the collection', () => {
+    const { boundary, lookup, flatItemsById, hasVisibleChildren } = boundaryAt(trailingExamples, 'after', 'E2');
+    const ctx: DropContext = { hasVisibleChildren, lookup, flatItemsById, preferredLevel: 0 };
+    expect(resolveDrop(anchorBelowExpandedExamples(boundary, lookup), ctx)).toMatchObject({
+      parentId: 'wrk_1',
+      normalized: { dropPosition: 'after', targetItem: R1 },
+    });
+  });
+
+  it('leaves gaps above or inside the section untouched', () => {
+    for (const [position, key] of [
+      ['after', 'E1'],
+      ['before', 'E1'],
+      ['after', 'R1'],
+    ] as const) {
+      const { boundary, lookup } = boundaryAt(examplesThenRequest, position, key);
+      expect(anchorBelowExpandedExamples(boundary, lookup)).toBe(boundary);
+    }
   });
 });
 
@@ -521,5 +635,131 @@ describe('the region below an empty folder placeholder', () => {
     const { boundary, flatItemsById, lookup, hasVisibleChildren } = boundaryAt(items, 'after', 'empty_ws');
     const ctx: DropContext = { hasVisibleChildren, lookup, flatItemsById, preferredLevel: 0 };
     expect(canDrop(R, boundary, resolveDrop(boundary, ctx))).toBe(false);
+  });
+});
+
+describe('exampleDropMetaSortKey', () => {
+  const siblings = [
+    { id: 'exp_a', metaSortKey: -300 },
+    { id: 'exp_b', metaSortKey: -200 },
+    { id: 'exp_c', metaSortKey: -100 },
+  ];
+
+  it('places the example in the gap before a sibling', () => {
+    // exp_c dropped before exp_a: no lower neighbour, so one gap above it.
+    expect(
+      exampleDropMetaSortKey({
+        siblings,
+        draggedId: 'exp_c',
+        anchor: { id: 'exp_a', position: 'before' },
+      }),
+    ).toBe(-300 - META_SORT_KEY_GAP);
+  });
+
+  it('places the example in the gap after a sibling', () => {
+    // exp_a dropped after exp_b: the free slot is between exp_b and exp_c.
+    expect(
+      exampleDropMetaSortKey({
+        siblings,
+        draggedId: 'exp_a',
+        anchor: { id: 'exp_b', position: 'after' },
+      }),
+    ).toBe(getMetaSortKeyAfter(-200, -100));
+  });
+
+  it('writes nothing when the drop lands in the gap the example already occupies', () => {
+    // exp_b already sits second: both neighbours name the same gap.
+    expect(
+      exampleDropMetaSortKey({
+        siblings,
+        draggedId: 'exp_b',
+        anchor: { id: 'exp_a', position: 'after' },
+      }),
+    ).toBeUndefined();
+    expect(
+      exampleDropMetaSortKey({
+        siblings,
+        draggedId: 'exp_b',
+        anchor: { id: 'exp_c', position: 'before' },
+      }),
+    ).toBeUndefined();
+    expect(
+      exampleDropMetaSortKey({
+        siblings,
+        draggedId: 'exp_a',
+        anchor: { id: 'exp_a', position: 'before' },
+      }),
+    ).toBeUndefined();
+    expect(
+      exampleDropMetaSortKey({
+        siblings,
+        draggedId: 'exp_c',
+        anchor: { id: 'exp_c', position: 'after' },
+      }),
+    ).toBeUndefined();
+  });
+
+  it('has nothing to order against when the request has a single example', () => {
+    const only = [{ id: 'exp_a', metaSortKey: -300 }];
+    expect(
+      exampleDropMetaSortKey({ siblings: only, draggedId: 'exp_a', anchor: { id: 'exp_a', position: 'before' } }),
+    ).toBeUndefined();
+    expect(
+      exampleDropMetaSortKey({
+        siblings: only,
+        draggedId: 'exp_a',
+        anchor: { id: 'exp_b', position: 'after' },
+      }),
+    ).toBeUndefined();
+  });
+
+  it('keeps the drop direction when the neighbours share a sort key', () => {
+    // Same-millisecond creation (init uses -Date.now()) or files without sort
+    // keys produce ties. A "before" drop must land on the earlier side, not the
+    // later one, even though the neighbours cannot be split.
+    const tied = [
+      { id: 'exp_a', metaSortKey: 0 },
+      { id: 'exp_b', metaSortKey: 0 },
+      { id: 'exp_c', metaSortKey: 0 },
+    ];
+
+    expect(
+      exampleDropMetaSortKey({
+        siblings: tied,
+        draggedId: 'exp_c',
+        anchor: { id: 'exp_a', position: 'before' },
+      }),
+    ).toBe(-META_SORT_KEY_GAP);
+    expect(
+      exampleDropMetaSortKey({
+        siblings: tied,
+        draggedId: 'exp_a',
+        anchor: { id: 'exp_b', position: 'after' },
+      }),
+    ).toBe(META_SORT_KEY_GAP);
+  });
+});
+
+describe('resolveExampleDropAnchor', () => {
+  it('normalizes sibling, section-top and section-bottom drops to a sibling anchor', () => {
+    expect(resolveExampleDropAnchor(E2, E1, R1, E2, 'before')).toEqual({
+      id: 'E1',
+      position: 'before',
+    });
+    expect(resolveExampleDropAnchor(E2, R1, workspaceItem, E1, 'after')).toEqual({
+      id: 'E1',
+      position: 'before',
+    });
+    expect(resolveExampleDropAnchor(E1, R2, E2, undefined, 'before')).toEqual({
+      id: 'E2',
+      position: 'after',
+    });
+  });
+
+  it('rejects drops on rows, across requests, or onto non-example boundaries', () => {
+    const otherExample = exampleItem({ id: 'E3', requestId: 'R2', metaSortKey: 10 });
+    expect(resolveExampleDropAnchor(E1, E2, E1, R2, 'on')).toBeNull();
+    expect(resolveExampleDropAnchor(E1, otherExample, R2, undefined, 'before')).toBeNull();
+    expect(resolveExampleDropAnchor(E1, R2, E2, undefined, 'after')).toBeNull();
   });
 });

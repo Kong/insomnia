@@ -138,6 +138,7 @@ export enum AnalyticsEvent {
   mcpRequestRootsNotifyClicked = 'mcp-request-roots-notify-clicked',
   mcpResponseHeadersCopyAllClicked = 'mcp-response-headers-copy-all-clicked',
   kongKonnectPatValidated = 'kong-konnect-pat-validated',
+  kongKonnectOAuthSignIn = 'kong-konnect-oauth-sign-in',
   kongKonnectSyncCompleted = 'kong-konnect-sync-completed',
   emptyStateSendRequestClicked = 'empty-state-send-request-clicked',
   emptyStateCreateDocumentClicked = 'empty-state-create-document-clicked',

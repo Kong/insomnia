@@ -441,7 +441,7 @@ export const ProjectSettingsForm: FC<Props> = ({
                 <div className="flex h-7.5 items-center rounded-sm border border-(--hl-sm) px-2 opacity-75">
                   <div className="flex items-center gap-2">
                     <Icon icon="laptop" />
-                    <span>Synced from Konnect</span>
+                    <span>Synced from Kong API Gateway</span>
                   </div>
                 </div>
               </div>

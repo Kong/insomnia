@@ -13,16 +13,17 @@ export const KonnectSyncIntro = ({ onConfigure }: KonnectSyncIntroProps) => {
       <div className="flex flex-col items-center gap-5 px-4 pb-10">
         <span className="rounded-sm border border-[#b5f021] px-2 py-0.5 text-xs font-semibold text-[#b5f021]">NEW</span>
         <div className="flex flex-col gap-1">
-          <h3 className="text-base leading-snug font-bold">Auto-sync your gateway service routes</h3>
+          <h3 className="text-base leading-snug font-bold">Use the Kong API Gateway as a source of truth</h3>
           <p className="text-sm text-[#aaa]">
-            Get right into testing your gateway configuration in Insomnia with the new Konnect platform integration.
+            Connect to the Kong API Gateway to automatically retrieve your control planes & routes, so you can easily
+            debug, test & configure all your endpoints against the Kong source of truth.
           </p>
         </div>
         <Button
           onPress={onConfigure}
           className="flex h-full items-center justify-center gap-2 rounded-md border border-solid border-white/40 px-4 py-2 text-sm text-white transition-colors hover:bg-white/10 aria-pressed:bg-white/10"
         >
-          Configure
+          Connect
         </Button>
       </div>
     </div>

@@ -12,7 +12,7 @@ interface TrialConfirmationModalProps {
 
 const TRIAL_BENEFITS = [
   {
-    title: 'Native Kong Konnect integrations (not available in Trial)',
+    title: 'Native Kong API Gateway integrations (not available in Trial)',
     description: 'Use Insomnia alongside your Kong gateways to quickly troubleshoot control plane configurations.',
   },
   {
