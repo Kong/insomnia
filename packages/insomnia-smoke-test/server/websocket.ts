@@ -20,6 +20,15 @@ export function startWebSocketServer(server: Server) {
     if (request.url === '/cookies') {
       headers.push('Set-Cookie: insomnia-websocket-test-cookie=foo');
     }
+    if (request.url === '/ws-plugins') {
+      // Mirrors the headers Kong adds to an upgrade response when rate-limiting and cors run on the route.
+      headers.push(
+        'X-RateLimit-Limit-Minute: 20',
+        'X-RateLimit-Remaining-Minute: 16',
+        'Access-Control-Allow-Origin: https://app.example.com',
+        'Access-Control-Allow-Credentials: true',
+      );
+    }
   });
 }
 
@@ -56,6 +65,13 @@ const redirectOnSuccess = (socket: Socket) => {
   socket.end('HTTP/1.1 302 Found\r\nLocation: ws://localhost:4010/\r\n\r\n');
   return;
 };
+const return403withAclBody = (socket: Socket) => {
+  const body = JSON.stringify({ message: 'You cannot consume this service' });
+  socket.end(
+    `HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
+  );
+  return;
+};
 const return401withBody = (socket: Socket) => {
   socket.end(`HTTP/1.1 401 Unauthorized
 
@@ -85,6 +101,10 @@ const upgrade = (wss: WebSocketServer, request: IncomingMessage, socket: Socket,
     setTimeout(function () {
       redirectOnSuccess(socket);
     }, delaySec * 1000);
+    return;
+  }
+  if (request.url === '/ws-acl-denied') {
+    return403withAclBody(socket);
     return;
   }
   if (request.url === '/basic-auth') {
