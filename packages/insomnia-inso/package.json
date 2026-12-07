@@ -21,8 +21,8 @@
   },
   "pkg": {
     "scripts": [
-      "../../node_modules/@kong/**/*.json",
-      "../../node_modules/@kong/**/*.js"
+      "../../node_modules/@kong/insomnia-plugin-*/**/*.json",
+      "../../node_modules/@kong/insomnia-plugin-*/**/*.js"
     ]
   },
   "//": [
