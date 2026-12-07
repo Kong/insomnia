@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { services } from 'insomnia-data';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { KONNECT_ACCESS_TOKEN_REFRESH_LEEWAY_MS } from '~/common/constants';
 import { getKonnectCredential } from '~/konnect/auth';
 import { type DebugSession, type DebugSessionApiContext } from '~/konnect/debug-session-api';
 import {
@@ -66,7 +67,9 @@ export function useKonnectDebuggerSession({
     if (!expiresAt) {
       return;
     }
-    const timer = setTimeout(resolveCredential, Math.max(expiresAt - Date.now() - 50_000, 5000));
+    // Fire just inside the main process's refresh window  so the token is seen as stale and actually refreshed.
+    const delay = expiresAt - Date.now() - KONNECT_ACCESS_TOKEN_REFRESH_LEEWAY_MS;
+    const timer = setTimeout(resolveCredential, Math.max(delay, 5000));
     return () => clearTimeout(timer);
   }, [expiresAt, resolveCredential]);
 
