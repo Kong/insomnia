@@ -17,12 +17,14 @@ import { isDevelopment } from '~/common/constants';
 import { database } from '~/common/database';
 import { fetchKonnectOrganizationId, validatePat } from '~/konnect/api';
 import { getKonnectOrganizationIdForAccount } from '~/konnect/auth';
+import { markKonnectOAuthNoticeSeen } from '~/konnect/konnect-oauth-utils';
 import { getProjectFilter, setProjectFilter } from '~/konnect/project-filter';
 import { AnalyticsEvent } from '~/ui/analytics';
 import uiEventBus, { KONNECT_AUTH_CHANGE, KONNECT_SYNC_TRIGGER } from '~/ui/event-bus';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 import { useSettingsPatcher } from '../../hooks/use-request';
+import { PromptButton } from '../base/prompt-button';
 import { Icon } from '../icon';
 
 type OAuthTokenState = Awaited<ReturnType<typeof window.main.konnectOAuth.getTokenStatus>>['state'];
@@ -64,9 +66,10 @@ export const KonnectSettingsModal = ({
   const [isDisconnecting, setIsDisconnecting] = useState(false);
 
   const hasStoredPat = settings.hasKonnectPat && patStatus !== 'invalid';
+  const isPatShadowedByOAuth = hasStoredPat && oauthState === 'valid';
   const isPatUnchanged = hasStoredPat && pat.trim() === connectedPat.trim();
   const otherMethodRemains = method === 'oauth' ? settings.hasKonnectPat : oauthState === 'valid';
-  const credentialName = method === 'oauth' ? 'Konnect sign in' : 'Personal Access Token';
+  const credentialName = method === 'oauth' ? 'Kong API Gateway sign in' : 'Personal Access Token';
   // Dev only, and irrelevant when the modal just refreshes the PAT (no sync runs).
   const showProjectFilter = isDevelopment() && !onlyUpdateKonnectAuth;
 
@@ -141,7 +144,7 @@ export const KonnectSettingsModal = ({
       }
       const credential = await window.main.konnectOAuth.getAccessToken(konnectOrganizationId);
       if (!credential) {
-        setOauthError('Konnect did not return an access token. Try signing in again.');
+        setOauthError('Kong API Gateway did not return an access token. Try signing in again.');
         return;
       }
       const { valid, error } = await authenticateWithKonnect({
@@ -152,7 +155,7 @@ export const KonnectSettingsModal = ({
         setOauthState('valid');
       } else {
         await window.main.konnectOAuth.logout(konnectOrganizationId);
-        setOauthError(error ?? 'The Konnect access token was rejected.');
+        setOauthError(error ?? 'The Kong API Gateway access token was rejected.');
       }
     } catch (err) {
       setOauthError(err instanceof Error ? err.message : 'Sign in failed.');
@@ -212,6 +215,17 @@ export const KonnectSettingsModal = ({
     }
   };
 
+  // Remove PAT only, keeping the OAuth sign in and synced projects untouched.
+  const handleDeletePat = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    await window.main.secretStorage.deleteSecret('konnectPat');
+    patchSettings({ hasKonnectPat: false });
+    setPat('');
+    setConnectedPat('');
+    setPatStatus('idle');
+    setPatValidationError(null);
+  };
+
   const handleLoginSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const projectFilter = String(new FormData(e.currentTarget).get('projectFilter') ?? '');
@@ -241,6 +255,11 @@ export const KonnectSettingsModal = ({
       </div>
     ) : null;
 
+  useEffect(() => {
+    // Mark the Konnect OAuth notice as seen
+    markKonnectOAuthNoticeSeen();
+  }, []);
+
   return (
     <ModalOverlay
       isOpen
@@ -258,7 +277,7 @@ export const KonnectSettingsModal = ({
             <div className="flex h-full flex-1 flex-col gap-4">
               <div className="flex items-center justify-between gap-2">
                 <Heading slot="title" className="text-2xl">
-                  {showDisconnectConfirm ? 'Disconnect Kong Konnect?' : 'Kong Konnect settings'}
+                  {showDisconnectConfirm ? 'Disconnect Kong API Gateway?' : 'Kong API Gateway settings'}
                 </Heading>
                 <Button
                   aria-label="Close"
@@ -273,7 +292,7 @@ export const KonnectSettingsModal = ({
                 <>
                   <p className="text-sm">
                     {otherMethodRemains
-                      ? `Disconnecting will remove your ${credentialName}. Your synced projects are kept and Insomnia will keep using your ${method === 'oauth' ? 'Personal Access Token' : 'Konnect sign in'}.`
+                      ? `Disconnecting will remove your ${credentialName}. Your synced projects are kept and Insomnia will keep using your ${method === 'oauth' ? 'Personal Access Token' : 'Kong API Gateway sign in'}.`
                       : `Disconnecting will remove your ${credentialName} and delete related project data. This action cannot be undone. Are you sure?`}
                   </p>
                   <div className="flex items-center justify-end gap-3 pt-2">
@@ -310,8 +329,8 @@ export const KonnectSettingsModal = ({
                   >
                     {(
                       [
-                        ['oauth', 'Sign in with Konnect'],
-                        ['pat', 'Personal Access Token'],
+                        ['oauth', 'Connect with OAuth'],
+                        ['pat', 'Connect with Konnect Personal Access Token'],
                       ] as const
                     ).map(([id, label]) => (
                       <Tab
@@ -326,24 +345,24 @@ export const KonnectSettingsModal = ({
                   <TabPanel id="oauth" className="flex flex-col gap-3 outline-hidden">
                     <Form className="contents" onSubmit={handleLoginSubmit}>
                       <div className="flex flex-col gap-1">
-                        <span className="text-sm font-semibold">Sign in with Konnect</span>
+                        <span className="text-sm font-semibold">Connect with OAuth</span>
                         <p className="text-sm text-(--hl)">
-                          Logging in to Konnect to sync your Konnect control planes into Insomnia projects. This is used
-                          instead of a Personal Access Token when both are set up.
+                          Sign in with Kong API Gateway to sync your Kong API Gateway control planes into Insomnia
+                          projects.
                         </p>
                       </div>
                       {oauthState === 'valid' && !oauthError && !isSigningIn && (
-                        <p className="text-sm text-(--color-success)">You are signed in to Konnect.</p>
+                        <p className="text-sm text-(--color-success)">You are signed in to Kong API Gateway.</p>
                       )}
                       {oauthState === 'expired' && !oauthError && (
                         <p className="text-sm text-(--color-warning)">
-                          Your Konnect session has expired. Sign in again to continue syncing.
+                          Your Kong API Gateway session has expired. Sign in again to continue syncing.
                         </p>
                       )}
                       {oauthError && <p className="text-sm text-(--color-danger)">{oauthError}</p>}
                       {!konnectSyncEnabled && (
                         <p className="text-sm text-(--color-warning)">
-                          Your account does not have access to Konnect control planes.
+                          Your account does not have access to Kong API Gateway control planes.
                         </p>
                       )}
                       <ProjectFilterInput />
@@ -381,8 +400,8 @@ export const KonnectSettingsModal = ({
                             Personal Access Token
                           </label>
                           <p className="text-sm text-(--hl)">
-                            Enter a Personal Access Token (PAT) to sync your Konnect control planes into Insomnia
-                            projects.
+                            Enter a Personal Access Token (PAT) to sync your Kong API Gateway control planes into
+                            Insomnia projects.
                           </p>
                           <button
                             type="button"
@@ -392,6 +411,12 @@ export const KonnectSettingsModal = ({
                             Generate new PAT ↗
                           </button>
                         </div>
+                        {isPatShadowedByOAuth && (
+                          <p className="text-sm text-(--color-warning)">
+                            Both a Personal Access Token and Kong API Gateway OAuth sign in are connected. Only the
+                            OAuth credential is used.
+                          </p>
+                        )}
                         <div className="relative">
                           <input
                             autoFocus
@@ -430,7 +455,7 @@ export const KonnectSettingsModal = ({
                         )}
                         {!konnectSyncEnabled && (
                           <p className="text-sm text-(--color-warning)">
-                            Your account does not have access to Konnect control planes.
+                            Your account does not have access to Kong API Gateway control planes.
                           </p>
                         )}
                       </div>
@@ -462,6 +487,20 @@ export const KonnectSettingsModal = ({
                           >
                             Disconnect
                           </Button>
+                        )}
+                        {isPatShadowedByOAuth && (
+                          <PromptButton
+                            type="button"
+                            className="rounded-xs px-3 py-1.5 text-sm text-(--color-font) hover:bg-(--hl-xs) disabled:pointer-events-none disabled:opacity-50"
+                            disabled={patStatus === 'validating'}
+                            confirmMessage="Click to confirm"
+                            loadingMessage="Deleting"
+                            doneMessage="Deleted"
+                            referToOnClickReturnValue
+                            onClick={handleDeletePat}
+                          >
+                            Delete PAT
+                          </PromptButton>
                         )}
                       </div>
                     </Form>
