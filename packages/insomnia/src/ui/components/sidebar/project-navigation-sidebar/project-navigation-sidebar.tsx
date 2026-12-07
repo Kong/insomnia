@@ -24,6 +24,7 @@ import type { SortOrder } from '~/common/constants';
 import { scopeToBgColorMap, scopeToIconMap, scopeToTextColorMap } from '~/common/get-workspace-label';
 import { getUnsyncedRemoteWorkspaces } from '~/common/project';
 import { sortMethodMap } from '~/common/sorting';
+import { hasSeenKonnectOAuthNotice, markKonnectOAuthNoticeSeen } from '~/konnect/konnect-oauth-utils';
 import { useProjectDeleteActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.delete';
 import { AnalyticsEvent } from '~/ui/analytics';
 import type { WorkspaceSortOrder } from '~/ui/components/dropdowns/sidebar-project-dropdown';
@@ -35,6 +36,7 @@ import { AlertModal } from '~/ui/components/modals/alert-modal';
 import { NewProjectButton, SidebarSearchField } from '~/ui/components/sidebar/project-navigation-sidebar/components';
 import { EmptyNode } from '~/ui/components/sidebar/project-navigation-sidebar/empty-node';
 import { KonnectEnvOnboarding } from '~/ui/components/sidebar/project-navigation-sidebar/konnect-env-onboarding';
+import { KonnectOAuthOnboarding } from '~/ui/components/sidebar/project-navigation-sidebar/konnect-oauth-onboarding';
 import { KonnectSyncIntro } from '~/ui/components/sidebar/project-navigation-sidebar/konnect-sync-intro/konnect-sync-intro';
 import { SidebarFocusOnboarding } from '~/ui/components/sidebar/project-navigation-sidebar/sidebar-focus-onboarding';
 import { UnsyncedWorkspaceNode } from '~/ui/components/sidebar/project-navigation-sidebar/unsynced-workspace-node';
@@ -855,12 +857,27 @@ const ProjectNavigationSidebarInner = (
     setOnboardingEnvWorkspaceId(null);
   }, []);
 
+  const [konnectSettingsNode, setKonnectSettingsNode] = useState<HTMLButtonElement | null>(null);
+  const [konnectOAuthNoticeDismissed, setKonnectOAuthNoticeDismissed] = useState(false);
+  const dismissKonnectOAuthNotice = useCallback(() => {
+    markKonnectOAuthNoticeSeen();
+    setKonnectOAuthNoticeDismissed(true);
+  }, []);
+
   const konnectSyncBar = useKonnectSyncBar({
     organizationId,
     hasProjects: organizationProjects.length > 0,
     onFirstSyncEnvWorkspace: setOnboardingEnvWorkspaceId,
     setExpandedProjectAndWorkspaceIds,
   });
+
+  // Determine whether to show the Konnect OAuth notice for legacy PAT users who haven't seen it yet.
+  const showKonnectOAuthNotice =
+    isKonnectOrganization &&
+    hasKonnectPat &&
+    !hasKonnectOAuth &&
+    !konnectOAuthNoticeDismissed &&
+    !hasSeenKonnectOAuthNotice();
 
   // One-time nudge explaining collection focus mode, anchored to the "back to
   // all projects" arrow (only rendered while a collection is actually focused).
@@ -957,7 +974,7 @@ const ProjectNavigationSidebarInner = (
                 onChange={setFilterInputValue}
               />
               {isKonnectOrganization ? (
-                <KonnectSyncActionsRow {...konnectSyncBar} />
+                <KonnectSyncActionsRow {...konnectSyncBar} settingsButtonRef={setKonnectSettingsNode} />
               ) : (
                 !isScratchPadOrganization && <NewProjectButton onPress={onCreateProject} />
               )}
@@ -1273,6 +1290,9 @@ const ProjectNavigationSidebarInner = (
           has Konnect projects but no PAT. */}
       {isKonnectOrganization && <KonnectSyncResultPanel {...konnectSyncBar} />}
 
+      {showKonnectOAuthNotice && (
+        <KonnectOAuthOnboarding triggerElement={konnectSettingsNode} onDismiss={dismissKonnectOAuthNotice} />
+      )}
       {onboardingEnvWorkspaceId && envOnboardingNode && (
         <KonnectEnvOnboarding triggerElement={envOnboardingNode} onDismiss={dismissEnvOnboarding} />
       )}
