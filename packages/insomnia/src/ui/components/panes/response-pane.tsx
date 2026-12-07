@@ -162,6 +162,15 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
   const cookieHeaders = getSetCookieHeaders(activeResponse.headers);
 
   const saveAsExample = async () => {
+    const responseBytes = Math.max(activeResponse.bytesContent, activeResponse.bytesRead);
+    if (responseBytes > models.example.MAX_EXAMPLE_RESPONSE_BODY_BYTES) {
+      showError(
+        new Error(
+          `Response body is ${(responseBytes / 1024 / 1024).toFixed(1)} MB; an example response is limited to 1 MB.`,
+        ),
+      );
+      return;
+    }
     try {
       const bodyBuffer = await services.helpers.getResponseBodyBuffer(activeResponse);
       const isSensitive = (name: string) => ['authorization', 'proxy-authorization'].includes(name.toLowerCase());
