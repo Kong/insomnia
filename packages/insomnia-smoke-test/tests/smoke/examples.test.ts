@@ -35,6 +35,10 @@ test.describe('Examples', () => {
     await page.getByRole('button', { name: 'Try it' }).click();
     await expect.soft(page.getByRole('button', { name: 'Update Example Response' })).toBeVisible({ timeout: 30_000 });
     await expect.soft(page.getByTestId('response-status-tag')).toContainText('200');
+    // Regression: the in-memory Response must carry its body buffer, or the
+    // viewer reports a filesystem read failure instead of the preview.
+    await expect.soft(page.getByText('Failed to read response body from filesystem')).toHaveCount(0);
+    await expect.soft(page.getByText('No body returned for response')).toHaveCount(0);
     // The actual view renders the live response headers.
     await page.getByTestId('response-pane').getByRole('tab', { name: 'Headers' }).click();
     await expect

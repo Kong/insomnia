@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import type { Response } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 
+import { LARGE_RESPONSE_MB } from '~/common/constants';
 import { executeRequest } from '~/network/execute-request';
 import { fetchRequestData } from '~/network/network';
 import { showError } from '~/ui/components/modals';
@@ -65,6 +66,14 @@ export async function runExampleTryIt({
     environmentId: requestData.environment._id,
     requestTestResults: responsePatch.requestTestResults ?? [],
   } as Response;
+
+  // The request loader fills `bodyBuffer` for small responses; the viewer needs
+  // the same here because nothing persists this Response for a later read.
+  const length = Math.max(response.bytesContent, response.bytesRead);
+  if (length <= LARGE_RESPONSE_MB * 1024 * 1024) {
+    const buffer = await services.helpers.getResponseBodyBuffer(response);
+    response.bodyBuffer = typeof buffer === 'string' ? undefined : buffer;
+  }
 
   return { response, timeline };
 }

@@ -161,14 +161,14 @@ export const ExampleResponsePane = ({ tryItResult, isSending }: ExampleResponseP
               )}
               <div className="flex overflow-hidden rounded-xs border border-solid border-(--hl-md)">
                 <Button
-                  className="px-3 py-1 text-sm aria-pressed:bg-(--hl-sm)"
+                  className="px-3 py-1 text-sm text-(--hl) outline-hidden transition-colors select-none hover:bg-(--hl-sm) hover:text-(--color-font) aria-pressed:bg-(--hl-xs) aria-pressed:text-(--color-font)"
                   aria-pressed={view === 'canned'}
                   onPress={() => setView('canned')}
                 >
                   Saved
                 </Button>
                 <Button
-                  className="px-3 py-1 text-sm aria-pressed:bg-(--hl-sm)"
+                  className="px-3 py-1 text-sm text-(--hl) outline-hidden transition-colors select-none hover:bg-(--hl-sm) hover:text-(--color-font) aria-pressed:bg-(--hl-xs) aria-pressed:text-(--color-font)"
                   aria-pressed={view === 'actual'}
                   onPress={() => setView('actual')}
                 >
