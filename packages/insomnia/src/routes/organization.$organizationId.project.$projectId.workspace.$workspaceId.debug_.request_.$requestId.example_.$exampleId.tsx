@@ -1,5 +1,5 @@
 import type { Example, ExamplePatch, ExampleResponse, Request } from 'insomnia-data';
-import { models } from 'insomnia-data';
+import { models, services } from 'insomnia-data';
 import { useCallback, useMemo } from 'react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { href, redirect, useParams } from 'react-router';
@@ -15,8 +15,10 @@ import { ExampleEditorContext } from '~/ui/context/example-editor-context';
 import { useDebouncedCallback } from '~/ui/hooks/use-debounced-callback';
 import { exampleQueryOptions, useExampleQuery } from '~/ui/hooks/use-example-data';
 import { useUpdateExample } from '~/ui/hooks/use-example-mutations';
+import { useTryExample } from '~/ui/hooks/use-example-try-it';
 import { usePaneDirection } from '~/ui/hooks/use-pane-direction';
 import { requestQueryOptions, useRequestQuery } from '~/ui/hooks/use-request-data';
+import { buildExampleRequest } from '~/ui/utils/example-request';
 
 import type { Route } from './+types/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug_.request_.$requestId.example_.$exampleId';
 
@@ -43,25 +45,6 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   return null;
 }
 
-/**
- * Request-shaped view of the example's snapshot for the shared HTTP editors. The
- * snapshot records the request's content; the settings and scripts it does not
- * record follow the parent request. Authentication is not part of a snapshot, so
- * it keeps the model default and the parent's config cannot leak into the URL
- * preview.
- */
-const buildExampleRequest = (example: Example, parentRequest: Request): Request => ({
-  ...parentRequest,
-  ...example.request,
-  authentication: models.request.init().authentication,
-  _id: example._id,
-  parentId: example.parentId,
-  type: models.request.type,
-  name: example.name,
-  created: example.created,
-  modified: example.modified,
-});
-
 const ExampleRoute = () => {
   const { requestId, exampleId } = useParams() as {
     requestId: string;
@@ -73,6 +56,13 @@ const ExampleRoute = () => {
   const queryClient = useDBQueryClient();
   const example = useExampleQuery(exampleId).data;
   const parentRequest = useRequestQuery(requestId).data;
+  const tryExample = useTryExample();
+  const { mutate: runTryExample } = tryExample;
+  const tryIt = useCallback(() => {
+    services.stats.incrementExecutedRequests();
+    runTryExample({ requestId, exampleId });
+  }, [exampleId, requestId, runTryExample]);
+  const canTryIt = Boolean(parentRequest && models.example.canHostExamples(parentRequest));
   const direction = usePaneDirection();
 
   const request = useMemo(
@@ -152,13 +142,20 @@ const ExampleRoute = () => {
         <WorkspacePaneHeader hasSettings />
         <PanelGroup autoSaveId="insomnia-example-panels" className="min-h-0 flex-1 text-(--color-font)" direction={direction}>
           <Panel minSize={10} className="pane-one theme--pane">
-            <ExampleRequestPane />
+            <ExampleRequestPane canTryIt={canTryIt} onTryIt={tryIt} />
           </Panel>
           <PanelResizeHandle
             className={direction === 'horizontal' ? 'h-full w-px bg-(--hl-md)' : 'h-px w-full bg-(--hl-md)'}
           />
           <Panel minSize={10} className="pane-two theme--pane">
-            <ExampleResponsePane />
+            <ExampleResponsePane
+              tryItResult={
+                // The mutation outlives the route params: opening another example
+                // of the same request must not show the previous example's result.
+                tryExample.data && tryExample.variables?.exampleId === exampleId ? tryExample.data : null
+              }
+              isSending={tryExample.isPending}
+            />
           </Panel>
         </PanelGroup>
       </div>

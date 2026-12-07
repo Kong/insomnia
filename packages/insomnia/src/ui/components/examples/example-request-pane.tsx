@@ -12,6 +12,7 @@ import { BodyEditor } from '~/ui/components/editors/body/body-editor';
 import { RequestHeadersEditor } from '~/ui/components/editors/request-headers-editor';
 import { countHeaders } from '~/ui/components/editors/request-headers-pairs';
 import { RequestParametersEditor } from '~/ui/components/editors/request-parameters-editor';
+import { useDocBodyKeyboardShortcuts } from '~/ui/components/keydown-binder';
 import { MarkdownEditor } from '~/ui/components/markdown-editor';
 import { Pane, PaneHeader } from '~/ui/components/panes/pane';
 import { RenderedQueryString } from '~/ui/components/rendered-query-string';
@@ -41,11 +42,15 @@ const PaneTab = ({ id, label, count, hasMarker }: { id: string; label: string; c
   </Tab>
 );
 
-export const ExampleRequestPane = () => {
+export const ExampleRequestPane = ({ canTryIt, onTryIt }: { canTryIt: boolean; onTryIt: () => void }) => {
   const { exampleId, description, request, patchExample, patchExampleRequest } = useExampleEditorContext()!;
   const { settings } = useRootLoaderData()! as { settings: Settings };
   const environmentId = useWorkspaceLoaderData()!.activeEnvironment?._id ?? '';
   const patchSettings = useSettingsPatcher();
+
+  useDocBodyKeyboardShortcuts({
+    request_send: canTryIt ? onTryIt : () => {},
+  });
 
   const pathParameters = getCombinedPathParametersFromUrl(request.url, request.pathParameters || []);
   const parametersCount = pathParameters.length + request.parameters.filter(p => !p.disabled).length;
@@ -99,6 +104,19 @@ export const ExampleRequestPane = () => {
               defaultValue={request.url}
               onChange={url => patchExampleRequest({ url })}
             />
+            {/* Same nesting as RequestUrlBar: the send group lives inside the
+                URL row, so the button keeps the row's height, not the header's. */}
+            <div className="flex self-stretch">
+              <button
+                onClick={onTryIt}
+                disabled={!canTryIt}
+                title={canTryIt ? undefined : 'Try it is only supported for plain HTTP requests'}
+                className="rounded-sm bg-(--color-surprise) px-(--padding-md) text-(--color-font-surprise) disabled:opacity-50"
+                type="button"
+              >
+                Try it
+              </button>
+            </div>
           </div>
         </div>
       </PaneHeader>

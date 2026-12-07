@@ -30,6 +30,27 @@ test.describe('Examples', () => {
     await expect.soft(page).toHaveURL(/\/example\/exp_/);
     await expect.soft(exampleNode).toBeVisible();
 
+    // Try it: send the example snapshot without persisting a Response. The actual
+    // response replaces the canned view and can be applied onto the example.
+    await page.getByRole('button', { name: 'Try it' }).click();
+    await expect.soft(page.getByRole('button', { name: 'Update Example Response' })).toBeVisible({ timeout: 30_000 });
+    await expect.soft(page.getByTestId('response-status-tag')).toContainText('200');
+    // The actual view renders the live response headers.
+    await page.getByTestId('response-pane').getByRole('tab', { name: 'Headers' }).click();
+    await expect
+      .soft(page.getByTestId('response-pane').getByRole('tabpanel'))
+      .toContainText('X-Powered-By', { timeout: 15_000 });
+    await page.getByRole('button', { name: 'Update Example Response' }).click();
+
+    // Applying switches back to the saved view; the canned header inputs now hold
+    // the live response's values.
+    await page.getByTestId('response-pane').getByRole('tab', { name: 'Headers' }).click();
+    const appliedHeaderNames = await page
+      .getByTestId('response-pane')
+      .locator('input[aria-label^="Header name"]')
+      .evaluateAll(inputs => inputs.map(input => (input as HTMLInputElement).value));
+    expect.soft(appliedHeaderNames).toContain('X-Powered-By');
+
     // Collapse the request's examples section; the example nodes disappear until expanded again
     await exampleToggle.click();
     await expect.soft(page.getByTestId('example-node-200 OK')).toHaveCount(0);

@@ -77,16 +77,37 @@ export const fetchRequestGroupData = async (requestGroupId: string) => {
   return { environment, settings, clientCertificates, caCert, activeEnvironmentId, timelinePath, responseId };
 };
 
+export interface FetchRequestDataResult {
+  request: Request;
+  environment: Environment;
+  baseEnvironment: Environment;
+  activeGlobalEnvironment: Environment | undefined;
+  activeGlobalBaseEnvironment: Environment | undefined;
+  activeEnvironmentId: string;
+  settings: Settings;
+  clientCertificates: ClientCertificate[];
+  caCert: CaCertificate | undefined;
+  cookieJar: CookieJar;
+  workspace: Workspace;
+  timelinePath: string;
+  responseId: string;
+  ancestors: (Request | RequestGroup | Workspace | Project | MockRoute | MockServer)[];
+}
+
 // Intended to gather all required database objects and initialize ids
 export const fetchRequestData = async (
   requestId: string,
   // Override the active environment id to use for the request
   overrideEnvironmentId?: string,
-) => {
-  const request = await services.request.getById(requestId);
-  invariant(request, 'failed to find request ' + requestId);
+  // The request to execute instead of the stored one. Its ancestors (and so its
+  // scripts) still come from the stored request at `requestId`; the Try-it flow
+  // uses this to send an unsaved copy of an example's snapshot.
+  requestOverride?: Request,
+): Promise<FetchRequestDataResult> => {
+  const storedRequest = await services.request.getById(requestId);
+  invariant(storedRequest, 'failed to find request ' + requestId);
   const ancestors = await db.withAncestors<Request | RequestGroup | Workspace | Project | MockRoute | MockServer>(
-    request,
+    storedRequest,
     [
       models.request.type,
       models.requestGroup.type,
@@ -97,6 +118,7 @@ export const fetchRequestData = async (
     ],
   );
 
+  const request = requestOverride ?? storedRequest;
   const workspaceDoc = ancestors.find(models.workspace.isWorkspace);
   invariant(workspaceDoc?._id, 'failed to find workspace');
   const workspaceId = workspaceDoc._id;
@@ -233,7 +255,7 @@ export const tryToExecutePreRequestScript = async (
     timelinePath,
     responseId,
     ancestors,
-  }: Awaited<ReturnType<typeof fetchRequestData>>,
+  }: FetchRequestDataResult,
   transientVariables: Environment,
   userUploadEnvironment?: UserUploadEnvironment,
   iteration?: number,
