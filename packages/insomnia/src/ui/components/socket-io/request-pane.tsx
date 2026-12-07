@@ -22,7 +22,7 @@ import { useReadyState } from '../../hooks/use-ready-state';
 import { useRequestPatcher, useSettingsPatcher } from '../../hooks/use-request';
 import { useGitVCSVersion } from '../../hooks/use-vcs-version';
 import { RequestHeadersEditor } from '../editors/request-headers-editor';
-import { getReadOnlyHeaderPairs } from '../editors/request-headers-pairs';
+import { countHeaders } from '../editors/request-headers-pairs';
 import { RequestParametersEditor } from '../editors/request-parameters-editor';
 import { ErrorBoundary } from '../error-boundary';
 import { Icon } from '../icon';
@@ -78,8 +78,7 @@ export const SocketIORequestPane: FC<Props> = ({ environment }) => {
   };
 
   const parametersCount = pathParameters.length + activeRequest.parameters.filter(p => !p.disabled).length;
-  const headersCount =
-    activeRequest.headers.filter(h => !h.disabled).length + getReadOnlyHeaderPairs(activeRequest).length;
+  const headersCount = countHeaders(activeRequest);
   const patchSettings = useSettingsPatcher();
 
   const handleImportQueryFromUrl = () => {

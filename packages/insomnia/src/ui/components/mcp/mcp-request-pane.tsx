@@ -25,7 +25,7 @@ import { useRequestPatcher, useRequestPayloadPatcher } from '../../hooks/use-req
 import { CodeEditor, type CodeEditorHandle } from '../.client/codemirror/code-editor';
 import { AuthWrapper } from '../editors/auth/auth-wrapper';
 import { RequestHeadersEditor } from '../editors/request-headers-editor';
-import { getReadOnlyHeaderPairs } from '../editors/request-headers-pairs';
+import { countHeaders } from '../editors/request-headers-pairs';
 import { Pane } from '../panes/pane';
 import { McpRootsPanel } from './mcp-roots-panel';
 import { McpUrlActionBar } from './mcp-url-bar';
@@ -113,7 +113,7 @@ export const McpRequestPane: FC<Props> = ({
   const isStdio = activeRequest.transportType === 'stdio';
 
   const activeRequestHeaders = activeRequest.headers.filter(h => !h.disabled);
-  const headersCount = activeRequestHeaders.length + getReadOnlyHeaderPairs(activeRequest).length;
+  const headersCount = countHeaders(activeRequest);
   const isModifyingHostHeader = activeRequestHeaders.some(h => h.name.toLowerCase() === 'host');
   const patchRequest = useRequestPatcher();
   const mcpPayloadPatcher = useRequestPayloadPatcher();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { getReadOnlyHeaderPairs } from './request-headers-pairs';
+import { countHeaders, getReadOnlyHeaderPairs } from './request-headers-pairs';
 
 const pairNames = (request: Parameters<typeof getReadOnlyHeaderPairs>[0]) =>
   getReadOnlyHeaderPairs(request).map(pair => pair.name);
@@ -43,5 +43,22 @@ describe('getReadOnlyHeaderPairs', () => {
     for (const type of ['RequestGroup', 'Workspace'] as const) {
       expect(pairNames({ type })).toEqual(['Accept', 'Host']);
     }
+  });
+});
+
+describe('countHeaders', () => {
+  it('counts the enabled headers plus the rows the editor renders', () => {
+    // The document's own User-Agent hides the read-only User-Agent row:
+    // one enabled header + Accept + Host.
+    expect(
+      countHeaders({
+        type: 'Request',
+        headers: [
+          { name: 'User-Agent', value: 'custom' },
+          { name: 'Disabled', value: 'x', disabled: true },
+        ],
+      }),
+    ).toBe(3);
+    expect(countHeaders({ type: 'Workspace', headers: [] })).toBe(2);
   });
 });

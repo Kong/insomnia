@@ -22,7 +22,7 @@ import { useGitVCSVersion } from '../../hooks/use-vcs-version';
 import { AuthWrapper } from '../editors/auth/auth-wrapper';
 import { BodyEditor } from '../editors/body/body-editor';
 import { RequestHeadersEditor } from '../editors/request-headers-editor';
-import { getReadOnlyHeaderPairs } from '../editors/request-headers-pairs';
+import { countHeaders } from '../editors/request-headers-pairs';
 import { RequestParametersEditor } from '../editors/request-parameters-editor';
 import { RequestScriptEditor } from '../editors/request-script-editor';
 import { ErrorBoundary } from '../error-boundary';
@@ -96,8 +96,7 @@ export const RequestPane: FC<Props> = ({ environmentId, settings, onPaste }) => 
   };
 
   const parametersCount = pathParameters.length + activeRequest.parameters.filter(p => !p.disabled).length;
-  const headersCount =
-    activeRequest.headers.filter(h => !h.disabled).length + getReadOnlyHeaderPairs(activeRequest).length;
+  const headersCount = countHeaders(activeRequest);
   const urlHasQueryParameters = activeRequest.url.includes('?');
   const contentType = getContentTypeFromHeaders(activeRequest.headers) || activeRequest.body.mimeType;
   const isBodyEmpty = Boolean(typeof activeRequest.body.mimeType !== 'string' && !activeRequest.body.text);

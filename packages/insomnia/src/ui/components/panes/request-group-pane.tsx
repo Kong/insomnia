@@ -16,7 +16,7 @@ import { AuthWrapper } from '../editors/auth/auth-wrapper';
 import { EnvironmentEditor, type EnvironmentEditorHandle } from '../editors/environment-editor';
 import { EnvironmentKVEditor } from '../editors/environment-key-value-editor/key-value-editor';
 import { RequestHeadersEditor } from '../editors/request-headers-editor';
-import { getReadOnlyHeaderPairs } from '../editors/request-headers-pairs';
+import { countHeaders } from '../editors/request-headers-pairs';
 import { RequestScriptEditor } from '../editors/request-script-editor';
 import { ErrorBoundary } from '../error-boundary';
 import { Icon } from '../icon';
@@ -31,9 +31,7 @@ export const RequestGroupPane: FC = () => {
   const patchRequestGroup = useRequestGroupPatcher();
   const gitVersion = useGitVCSVersion();
   const uniqueKey = `${activeEnvironment?.modified}::${activeRequestGroup._id}::${gitVersion}::${vcsVersion}`;
-  const folderHeaders = activeRequestGroup?.headers || [];
-  const headersCount =
-    folderHeaders.filter(h => !h.disabled).length + getReadOnlyHeaderPairs(activeRequestGroup).length;
+  const headersCount = countHeaders(activeRequestGroup);
   const environmentEditorRef = useRef<EnvironmentEditorHandle>(null);
   const patchGroup = useRequestGroupPatcher();
   const { toggleEnvironmentType } = useToggleEnvironmentType();

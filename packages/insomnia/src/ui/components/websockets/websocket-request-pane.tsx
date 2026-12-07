@@ -32,7 +32,7 @@ import { useGitVCSVersion } from '../../hooks/use-vcs-version';
 import { WebSocketPreviewMode } from '../dropdowns/websocket-preview-mode';
 import { AuthWrapper } from '../editors/auth/auth-wrapper';
 import { RequestHeadersEditor } from '../editors/request-headers-editor';
-import { getReadOnlyHeaderPairs } from '../editors/request-headers-pairs';
+import { countHeaders } from '../editors/request-headers-pairs';
 import { RequestParametersEditor } from '../editors/request-parameters-editor';
 import { ErrorBoundary } from '../error-boundary';
 import { Icon } from '../icon';
@@ -233,8 +233,7 @@ export const WebSocketRequestPane: FC<Props> = ({ environment }) => {
   };
 
   const parametersCount = pathParameters.length + activeRequest.parameters.filter(p => !p.disabled).length;
-  const headersCount =
-    activeRequest.headers.filter(h => !h.disabled).length + getReadOnlyHeaderPairs(activeRequest).length;
+  const headersCount = countHeaders(activeRequest);
   const patchSettings = useSettingsPatcher();
   const upsertPayloadWithMode = async (mode: string) => {
     // @TODO: multiple payloads
