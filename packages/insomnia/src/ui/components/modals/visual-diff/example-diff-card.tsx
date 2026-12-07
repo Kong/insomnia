@@ -75,9 +75,14 @@ export const ExampleDiffCard: FC<{ diff: EntityDiff } & EntityCardActionProps> =
   const request = (diff.after ?? diff.before)?.request;
   const currentMethod = request?.method || 'GET';
   // Header changes inside the request snapshot don't surface as top-level field changes,
-  // so add them for the old-line preview of the method and URL.
+  // so add them for the old-line preview of the method and URL. An added or removed
+  // example has only one snapshot, where every key would look "changed".
+  const requestFieldChanges =
+    diff.before?.request && diff.after?.request
+      ? computeFieldChanges(diff.before.request, diff.after.request)
+      : [];
   const header = buildHeaderLines(
-    { ...diff, fieldChanges: [...diff.fieldChanges, ...computeFieldChanges(diff.before?.request, diff.after?.request)] },
+    { ...diff, fieldChanges: [...diff.fieldChanges, ...requestFieldChanges] },
     {
       badgeOf: node => {
         const label = formatMethodName(node?.request?.method || currentMethod);
