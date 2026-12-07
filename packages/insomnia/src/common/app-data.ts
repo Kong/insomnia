@@ -28,6 +28,14 @@ export const cloudCredentialKeys = {
   all: ['cloudCredentials'],
 };
 
+export const untrackedProjectsKeys = {
+  all: ['untracked-projects'],
+  byTrackedOrganizationIds: (trackedOrganizationIds: string[]) => [
+    ...untrackedProjectsKeys.all,
+    ...trackedOrganizationIds,
+  ],
+};
+
 // A single request read by id. The database change listener keeps cached entries
 // current, so a reader never has to refetch after the request is edited.
 export const requestKeys = {
@@ -288,6 +296,7 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
   const organizationIdsToRevalidate = new Set<string>();
   const workspaceIdsToRevalidate = new Set<string>();
   let shouldRevalidateCloudCredentials = false;
+  let shouldRevalidateUntrackedProjects = false;
 
   // We do not use the patches here because some db operations do not contain patches like git repo file watcher
   for (const [event, doc] of changes) {
@@ -302,6 +311,7 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
     }
 
     if (doc.type === models.project.type) {
+      shouldRevalidateUntrackedProjects = true;
       organizationIdsToRevalidate.add(doc.parentId);
       // The project may have moved from a different, already-cached organization (e.g. the Konnect
       // migration re-parents projects across organizations) — find and revalidate its old one too,
@@ -317,6 +327,7 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
     }
 
     if (doc.type === models.workspace.type) {
+      shouldRevalidateUntrackedProjects = true;
       const { organizationId } = findOrganizationAndProjectIdForWorkspace(queryClient, doc) || {};
       if (organizationId) {
         organizationIdsToRevalidate.add(organizationId);
@@ -461,5 +472,8 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
   );
   if (shouldRevalidateCloudCredentials) {
     queryClient.invalidateQueries({ queryKey: cloudCredentialKeys.all, refetchType: 'all' });
+  }
+  if (shouldRevalidateUntrackedProjects) {
+    queryClient.invalidateQueries({ queryKey: untrackedProjectsKeys.all });
   }
 }
