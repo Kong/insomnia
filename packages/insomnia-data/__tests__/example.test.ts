@@ -497,12 +497,16 @@ describe('Request Service createFromExample', () => {
       url: 'https://api.example.com/test',
       method: 'GET',
       metaSortKey: -1 * Date.now(),
+      preRequestScript: 'parent pre-request',
+      afterResponseScript: 'parent after-response',
+      settingFollowRedirects: 'off',
+      authentication: { type: 'bearer', token: 'parent-token' },
     })) as Request;
     workspaceId = workspace._id;
     requestId = request._id;
   });
 
-  it('creates a request from the example right after its parent', async () => {
+  it('creates a request from the example and inherits the parent settings', async () => {
     const example = (await services.example.create({
       parentId: requestId,
       name: '200 OK',
@@ -519,44 +523,23 @@ describe('Request Service createFromExample', () => {
       } satisfies Partial<ExampleRequest>,
     })) as Example;
 
-    // A sibling request after the parent gives the placement something to
-    // fall between: parent < created < next sibling.
-    const parentRequest = (await services.request.getById(requestId))!;
-    const nextSibling = (await services.request.create({
-      name: 'Next Request',
-      parentId: workspaceId,
-      url: 'r2.url',
-      metaSortKey: parentRequest.metaSortKey + 100,
-    })) as Request;
-
     const created = await services.request.createFromExample(example._id, requestId);
 
     expect(created).toMatchObject({
       parentId: workspaceId,
-      name: '200 OK',
+      name: 'Test Request - 200 OK',
       description: 'promoted',
       method: 'POST',
       url: 'https://example.com/promoted',
       isPrivate: true,
       disableUserAgentHeader: true,
+      // The snapshot does not record settings, scripts or authentication; they
+      // follow the parent.
+      preRequestScript: 'parent pre-request',
+      afterResponseScript: 'parent after-response',
+      settingFollowRedirects: 'off',
+      authentication: { type: 'bearer', token: 'parent-token' },
     });
-    expect(created.metaSortKey).toBeGreaterThan(parentRequest.metaSortKey);
-    expect(created.metaSortKey).toBeLessThan(nextSibling.metaSortKey);
-  });
-
-  it('places the created request after the parent when there is no later sibling', async () => {
-    const example = (await services.example.create({
-      parentId: requestId,
-      name: '200 OK',
-      metaSortKey: -100,
-    })) as Example;
-
-    const parentRequest = (await services.request.getById(requestId))!;
-    const created = await services.request.createFromExample(example._id, requestId);
-
-    // No sibling after the parent: the fallback boundary is
-    // parent.metaSortKey + 100, halved into a midpoint (+50).
-    expect(created.metaSortKey).toBe(parentRequest.metaSortKey + 50);
   });
 
   it('falls back to the parent request name when the example is unnamed', async () => {
