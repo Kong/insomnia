@@ -174,6 +174,28 @@ describe('applyEntityChange - examples', () => {
     expect(result.collection[1].examples.map((item: any) => item.meta.id)).toEqual(['exp_1']);
   });
 
+  it("keeps a request's examples when its id is not `req`-prefixed", () => {
+    const requestWithId = (url: string) => ({ ...req('myReq', url), examples: [example('exp_1', 'old')] });
+    const head = collectionFile(BASE_ENV, [requestWithId('https://old')]);
+    const workdir = collectionFile(BASE_ENV, [
+      { ...requestWithId('https://new'), examples: [example('exp_1', 'new')] },
+    ]);
+
+    const result = parse(applyEntityChange(head, workdir, 'myReq'));
+
+    expect(result.collection[0].url).toBe('https://new');
+    // The example has its own card, so staging the request must not carry it along.
+    expect(result.collection[0].examples[0].response.body).toBe('old');
+  });
+
+  it('treats an examples value that is not a list as no examples', () => {
+    const head = collectionFile(BASE_ENV, [{ ...req('req_1'), examples: {} }]);
+    const workdir = collectionFile(BASE_ENV, [{ ...req('req_1'), examples: {} }]);
+
+    expect(() => applyEntityChange(head, workdir, 'req_1')).not.toThrow();
+    expect(() => applyEntityChange(head, workdir, 'exp_1')).not.toThrow();
+  });
+
   it('drops the examples key when the last example is removed, as the export does', () => {
     const withExample = collectionFile(BASE_ENV, [requestWithExamples([example('exp_1')])]);
     const without = collectionFile(BASE_ENV, [requestWithExamples([])]);

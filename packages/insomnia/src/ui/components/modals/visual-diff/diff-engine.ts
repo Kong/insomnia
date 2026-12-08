@@ -372,8 +372,9 @@ function collectEntities(file: any): Map<string, CollectedEntity> {
       map.set(id, { type: classifyCollectionNode(node), name: node.name || 'Untitled', node });
     }
     // Examples live inside their request's file, not in a file of their own, so they are
-    // diffed as nested entities matched by id.
-    (node.examples ?? []).forEach((example: { meta?: { id?: string }; name?: string }) => {
+    // diffed as nested entities matched by id. A hand-edited value that is not a list reads as
+    // no examples rather than breaking the whole diff.
+    (Array.isArray(node.examples) ? node.examples : []).forEach((example: { meta?: { id?: string }; name?: string }) => {
       const exampleId = example?.meta?.id;
       if (exampleId) {
         map.set(exampleId, {

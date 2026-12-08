@@ -104,6 +104,10 @@ interface EntityLocation {
   keys?: readonly string[];
 }
 
+// `examples` is hand-editable YAML: only a list can be walked, and a stray value reads as
+// absent (the app's export always writes a list).
+const examplesOf = (node: any): any[] => (Array.isArray(node?.examples) ? node.examples : []);
+
 // Recursively searches a collection tree for the node matching `entityId`,
 // returning the chain of ancestor folder ids (root-first) it was found under.
 function findInCollection(nodes: any[], entityId: string, path: string[]): EntityLocation | null {
@@ -111,7 +115,7 @@ function findInCollection(nodes: any[], entityId: string, path: string[]): Entit
     if (node?.meta?.id === entityId) {
       return { section: 'collection', folderPath: path };
     }
-    if ((node?.examples ?? []).some((example: { meta?: { id?: string } }) => example?.meta?.id === entityId)) {
+    if (examplesOf(node).some((example: { meta?: { id?: string } }) => example?.meta?.id === entityId)) {
       return { section: 'example', folderPath: path, parentRequestId: node.meta?.id };
     }
     if (Array.isArray(node?.children)) {
@@ -348,9 +352,12 @@ function applyCollectionChange(baseFile: any, sourceFile: any, entityId: string)
   // Recognised by id, not by a `children` array: the app omits `children` for an empty folder,
   // and treating such a folder as a leaf would replace base's folder along with its contents.
   // A request keeps base's examples for the same reason: examples are their own cards.
+  // Ids come from the file, so recognise a request by shape as well: `classifyCollectionNode`
+  // already falls back to `method` for an unfamiliar id, and treating such a request as a leaf
+  // would stage its examples along with it.
   const node = entityId.startsWith('fld_')
     ? withNested(sourceNode, 'children', existing?.node?.children, true)
-    : entityId.startsWith('req')
+    : entityId.startsWith('req') || typeof sourceNode?.method === 'string'
       ? withNested(sourceNode, 'examples', existing?.node?.examples, false)
       : sourceNode;
 
@@ -384,7 +391,7 @@ function applyChange(baseFile: any, sourceFile: any, entityId: string, location:
       if (!baseRequest) {
         // The request is new too: carry it along, with only the example being staged, so the
         // example has somewhere to live. Its other examples keep their own cards.
-        const sourceExample = (sourceRequest.examples ?? []).find((example: any) => example?.meta?.id === entityId);
+        const sourceExample = examplesOf(sourceRequest).find((example: any) => example?.meta?.id === entityId);
         const sourceLocation = findInCollection(sourceFile.collection, parentRequestId, []);
         if (!sourceExample || !sourceLocation) {
           return;
@@ -398,7 +405,7 @@ function applyChange(baseFile: any, sourceFile: any, entityId: string, location:
         return;
       }
 
-      setExamples(baseRequest, spliceById(baseRequest.examples ?? [], sourceRequest.examples ?? [], entityId));
+      setExamples(baseRequest, spliceById(examplesOf(baseRequest), examplesOf(sourceRequest), entityId));
       return;
     }
     case 'environments-base': {

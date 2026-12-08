@@ -107,6 +107,14 @@ describe('computeVisualDiff - examples', () => {
     expect(entities[0].parentName).toBe('r');
   });
 
+  it('treats an examples value that is not a list as no examples', () => {
+    const malformed = { name: 'r', meta: { id: 'req_1' }, method: 'GET', examples: {} };
+
+    const result = computeVisualDiff(file([malformed]), file([malformed]));
+
+    expect(result.entities).toEqual([]);
+  });
+
   it('reports added and removed examples inside their request', () => {
     const added = computeVisualDiff(
       file([request([example('exp_1')])]),
