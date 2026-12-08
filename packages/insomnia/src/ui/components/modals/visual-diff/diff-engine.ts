@@ -74,6 +74,8 @@ export interface EntityDiff {
   type: VisualDiffEntityType;
   status: EntityChangeStatus;
   name: string;
+  // The owning request's name for nested entities (examples), so the card can say where it lives.
+  parentName?: string;
   before: any;
   after: any;
   fieldChanges: FieldChange[];
@@ -89,6 +91,8 @@ interface CollectedEntity {
   type: VisualDiffEntityType;
   name: string;
   node: any;
+  // The owning request's name for nested entities (examples).
+  parentName?: string;
 }
 
 // Recursively sorts object keys (and maps over arrays) so two structurally
@@ -372,7 +376,12 @@ function collectEntities(file: any): Map<string, CollectedEntity> {
     (node.examples ?? []).forEach((example: { meta?: { id?: string }; name?: string }) => {
       const exampleId = example?.meta?.id;
       if (exampleId) {
-        map.set(exampleId, { type: 'example', name: example.name || 'Example', node: example });
+        map.set(exampleId, {
+          type: 'example',
+          name: example.name || 'Example',
+          node: example,
+          parentName: node.name,
+        });
       }
     });
     if (Array.isArray(node.children)) {
@@ -494,6 +503,7 @@ export function computeVisualDiff(beforeText: string, afterText: string): Visual
         type: afterEntity.type,
         status: 'added',
         name: afterEntity.name,
+        parentName: afterEntity.parentName,
         before: undefined,
         after: afterEntity.node,
         fieldChanges: [],
@@ -511,6 +521,7 @@ export function computeVisualDiff(beforeText: string, afterText: string): Visual
       type: afterEntity.type,
       status: 'modified',
       name: afterEntity.name,
+      parentName: afterEntity.parentName,
       before: beforeEntity.node,
       after: afterEntity.node,
       fieldChanges,
@@ -526,6 +537,7 @@ export function computeVisualDiff(beforeText: string, afterText: string): Visual
       type: beforeEntity.type,
       status: 'removed',
       name: beforeEntity.name,
+      parentName: beforeEntity.parentName,
       before: beforeEntity.node,
       after: undefined,
       fieldChanges: [],

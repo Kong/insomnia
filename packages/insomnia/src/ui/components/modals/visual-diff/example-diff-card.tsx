@@ -84,6 +84,8 @@ export const ExampleDiffCard: FC<{ diff: EntityDiff } & EntityCardActionProps> =
   const header = buildHeaderLines(
     { ...diff, fieldChanges: [...diff.fieldChanges, ...requestFieldChanges] },
     {
+      kind: 'Example',
+      parent: diff.parentName,
       badgeOf: node => {
         const label = formatMethodName(node?.request?.method || currentMethod);
         return { label, className: getRequestBadgeClassName(label) };

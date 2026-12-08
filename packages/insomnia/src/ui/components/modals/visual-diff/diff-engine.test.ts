@@ -104,6 +104,7 @@ describe('computeVisualDiff - examples', () => {
 
     expect(entities.map(e => [e.id, e.type, e.status])).toEqual([['exp_1', 'example', 'modified']]);
     expect(entities[0].fieldChanges.map(change => change.path)).toEqual(['response']);
+    expect(entities[0].parentName).toBe('r');
   });
 
   it('reports added and removed examples inside their request', () => {

@@ -179,7 +179,7 @@ describe('buildExampleTabs', () => {
     };
     const html = renderToStaticMarkup(
       React.createElement(ExampleDiffCard, {
-        diff: modified('example', before, after),
+        diff: { ...modified('example', before, after), parentName: 'Create User' },
         staged: false,
         pendingAction: null,
         isDisabled: false,
@@ -189,6 +189,9 @@ describe('buildExampleTabs', () => {
     expect(html).toContain('200 OK');
     expect(html).toContain('https://b');
     expect(html).toContain('Response');
+    // The header must say what the entity is, since a Request card looks the same otherwise.
+    expect(html).toContain('Example');
+    expect(html).toContain('in Create User');
   });
 });
 
