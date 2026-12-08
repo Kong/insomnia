@@ -980,6 +980,7 @@ collection:
       expect(parsed.spec).toEqual({ contents: {} });
       expect(parsed.collection).toHaveLength(1);
       expect(errors).toEqual([]);
+      expect(tryImportV5Data(result).error).toBeUndefined();
     });
 
     it('handles mock server scope', async () => {
