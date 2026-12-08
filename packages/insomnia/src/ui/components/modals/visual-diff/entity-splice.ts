@@ -300,6 +300,26 @@ function setExamples(request: any, examples: any[]) {
   }
 }
 
+// An example can move to a different request, so base's copy has to leave the old request
+// before the graft gives it its new parent — otherwise both requests would keep one.
+function detachExample(baseFile: any, exampleId: string) {
+  const visit = (nodes: any[]) => {
+    for (const node of nodes ?? []) {
+      const examples = node?.examples;
+      if (Array.isArray(examples) && examples.some((example: any) => example?.meta?.id === exampleId)) {
+        setExamples(
+          node,
+          examples.filter((example: any) => example?.meta?.id !== exampleId),
+        );
+      }
+      if (Array.isArray(node?.children)) {
+        visit(node.children);
+      }
+    }
+  };
+  visit(baseFile.collection);
+}
+
 // Grafts a collection-tree entity (request or folder) from source into base,
 // wherever source has it — moving it if it sits elsewhere in base, and removing
 // it if source no longer has it. A folder only carries its own fields, and a
@@ -353,13 +373,11 @@ function applyChange(baseFile: any, sourceFile: any, entityId: string, location:
       if (!parentRequestId) {
         return;
       }
+      detachExample(baseFile, entityId);
       const sourceRequest = findNodeWithContainer(sourceFile.collection, parentRequestId)?.node;
       const baseRequest = findNodeWithContainer(baseFile.collection, parentRequestId)?.node;
 
       if (!sourceRequest) {
-        if (baseRequest) {
-          setExamples(baseRequest, spliceById(baseRequest.examples ?? [], [], entityId));
-        }
         return;
       }
 

@@ -158,6 +158,22 @@ describe('applyEntityChange - examples', () => {
     expect(examplesOf(result)).toEqual([['exp_1', '{}']]);
   });
 
+  it('moves an example to another request without leaving a copy behind', () => {
+    const head = collectionFile(BASE_ENV, [
+      { ...req('req_1'), examples: [example('exp_1', 'moved')] },
+      req('req_2'),
+    ]);
+    const workdir = collectionFile(BASE_ENV, [
+      req('req_1'),
+      { ...req('req_2'), examples: [example('exp_1', 'moved')] },
+    ]);
+
+    const result = parse(applyEntityChange(head, workdir, 'exp_1'));
+
+    expect(result.collection[0]).not.toHaveProperty('examples');
+    expect(result.collection[1].examples.map((item: any) => item.meta.id)).toEqual(['exp_1']);
+  });
+
   it('drops the examples key when the last example is removed, as the export does', () => {
     const withExample = collectionFile(BASE_ENV, [requestWithExamples([example('exp_1')])]);
     const without = collectionFile(BASE_ENV, [requestWithExamples([])]);
