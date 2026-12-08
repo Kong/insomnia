@@ -199,7 +199,7 @@ export const EntityDiffList: FC<Props> = ({
     // such as the project's .spectral.yaml lint ruleset — not just moves.
     return (
       <TextViewHint
-        message="No requests, folders, environments or settings changed — this file only has changes the Visual view doesn't show, like moves, reordering, timestamps or formatting."
+        message="No requests, folders, examples, environments or settings changed — this file only has changes the Visual view doesn't show, like moves, reordering, timestamps or formatting."
         onShowTextView={onShowTextView}
       />
     );
