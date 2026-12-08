@@ -36,6 +36,8 @@ import { ProjectTypeSelect } from '~/ui/components/project/project-type-select';
 import { ProjectTypeWarning } from '~/ui/components/project/project-type-warning';
 import { useActiveView } from '~/ui/components/project/utils';
 import { useIsLightTheme } from '~/ui/hooks/theme';
+import { useOrganizations } from '~/ui/hooks/use-account-server-data';
+import { useDiscoverableGitProjects } from '~/ui/hooks/use-discoverable-git-projects';
 import { useIsGitSyncEnabled } from '~/ui/hooks/use-organization-features';
 import { resolveGitRepoBaseDir } from '~/ui/utils/git-repo-path';
 import { selectFileOrFolder } from '~/ui/utils/select-file-or-folder';
@@ -91,6 +93,9 @@ export const ProjectSettingsForm: FC<Props> = ({
   const upsertFormId = useId();
 
   const isGitSyncEnabled = useIsGitSyncEnabled(organizationId);
+  // Repositories shared in the organization cannot be linked again, same as when creating a project.
+  const discoverableGitProjects = useDiscoverableGitProjects(organizationId);
+  const organizationName = useOrganizations().find(o => o.id === organizationId)?.name || '';
 
   const isLightTheme = useIsLightTheme();
 
@@ -699,6 +704,8 @@ export const ProjectSettingsForm: FC<Props> = ({
               providers={providers}
               formId={gitFormId}
               onCredentialValidationChange={setIsGitCredentialInvalid}
+              organizationName={organizationName}
+              discoverableGitProjects={discoverableGitProjects}
             />
           )}
         </div>

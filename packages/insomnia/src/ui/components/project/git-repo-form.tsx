@@ -75,7 +75,7 @@ interface Props {
   providers: GitProviderOption[];
   formId: string;
   onCredentialValidationChange?: (isInvalid: boolean) => void;
-  // Git project discovery is only offered when creating a project.
+  // Repositories shared in the organization are locked in the repository list, like local ones.
   organizationName?: string;
   discoverableGitProjects?: DiscoverableGitProjects;
   // The shared project being cloned; its repository cannot be changed.
