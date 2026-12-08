@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useRevalidator } from 'react-router';
 
-import { getKonnectCredential } from '../../konnect/auth';
+import { createKonnectTokenProvider, getKonnectCredential } from '../../konnect/auth';
 import { getProjectFilter } from '../../konnect/project-filter';
 import type { SyncResult } from '../../konnect/sync';
 import { syncKonnect, zeroCounts } from '../../konnect/sync';
@@ -70,7 +70,7 @@ export function useKonnectSync(): UseKonnectSyncResult {
     setState({ syncing: true, progress: 'Starting sync...' });
 
     const result = await syncKonnect({
-      pat: credential.token,
+      pat: createKonnectTokenProvider(userSession.accountId),
       organizationId,
       signal: controller.signal,
       projectFilter: getProjectFilter(),

@@ -2,8 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { services } from 'insomnia-data';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { KONNECT_ACCESS_TOKEN_REFRESH_LEEWAY_MS } from '~/common/constants';
-import { getKonnectCredential } from '~/konnect/auth';
+import { createKonnectTokenProvider, getKonnectCredential } from '~/konnect/auth';
 import { type DebugSession, type DebugSessionApiContext } from '~/konnect/debug-session-api';
 import {
   asDebugError,
@@ -36,52 +35,41 @@ export function useKonnectDebuggerSession({
   const queryClient = useServerDataQueryClient();
   const { userSession } = useRootLoaderData()!;
   const accountId = userSession.accountId;
-  // Null means the credential (OAuth access token, else PAT) has not been resolved yet.
-  const [accessToken, setAccessToken] = useState<string | null>(null);
-  const [expiresAt, setExpiresAt] = useState<number | null>(null);
+  const [hasCredential, setHasCredential] = useState<boolean>(false);
+  const [isCheckingAccessToken, setIsCheckingAccessToken] = useState(true);
 
-  const resolveCredential = useCallback(async () => {
+  const checkCredential = useCallback(async () => {
     try {
-      const credential = await getKonnectCredential(accountId);
-      setAccessToken(credential?.token ?? '');
-      setExpiresAt(credential?.expiresAt ?? null);
+      const konnectCredential = await getKonnectCredential(accountId);
+      setHasCredential(!!konnectCredential);
     } catch {
-      // Keep any previously resolved token so a transient refresh failure doesn't drop the session.
-      setAccessToken(previous => previous ?? '');
+      setHasCredential(false);
+    } finally {
+      setIsCheckingAccessToken(false);
     }
   }, [accountId]);
 
   useEffect(() => {
-    resolveCredential();
-  }, [resolveCredential]);
+    checkCredential();
+  }, [checkCredential]);
 
-  // Subscribe to Konnect credential changes and update accordingly
   useEffect(() => {
     return uiEventBus.on(KONNECT_AUTH_CHANGE, () => {
-      resolveCredential();
+      checkCredential();
+      // Clear cache so that polling for the debug session resumes with the updated credential.
+      queryClient.invalidateQueries({ queryKey: debugSessionKeys.all });
     });
-  }, [resolveCredential]);
+  }, [checkCredential, queryClient]);
 
-  // OAuth access tokens are short-lived and the debug session polls for a long time, so re-resolve shortly before the current one expires.
-  useEffect(() => {
-    if (!expiresAt) {
-      return;
-    }
-    // Fire just inside the main process's refresh window  so the token is seen as stale and actually refreshed.
-    const delay = expiresAt - Date.now() - KONNECT_ACCESS_TOKEN_REFRESH_LEEWAY_MS;
-    const timer = setTimeout(resolveCredential, Math.max(delay, 5000));
-    return () => clearTimeout(timer);
-  }, [expiresAt, resolveCredential]);
-
-  const isAccessTokenLoaded = accessToken !== null;
+  const getAccessToken = useMemo(() => createKonnectTokenProvider(accountId), [accountId]);
 
   const ctx: DebugSessionApiContext = useMemo(
     () => ({
-      accessToken: accessToken || '',
+      getAccessToken,
       region: konnectRegion,
       controlPlaneId: konnectControlPlaneId,
     }),
-    [accessToken, konnectRegion, konnectControlPlaneId],
+    [getAccessToken, konnectRegion, konnectControlPlaneId],
   );
 
   const [sessionId, setSessionId] = useState<string | null>(konnectDebugSessionId || null);
@@ -104,7 +92,7 @@ export function useKonnectDebuggerSession({
     isFetching: isFetchingDebugSession,
   } = useServerQuery({
     ...debugSessionQueryOptions(ctx, sessionId || ''),
-    enabled: isAccessTokenLoaded && !!sessionId,
+    enabled: !!hasCredential && !!sessionId,
   });
   const debugSessionError = asDebugError(debugSessionOriginError);
   // The debug session is considered missing(deleted) if the server returns a 'not_found' error.
@@ -118,7 +106,7 @@ export function useKonnectDebuggerSession({
     isFetching: isFetchingTraces,
   } = useServerQuery({
     ...debugTracesQueryOptions(queryClient, ctx, sessionId || ''),
-    enabled: isAccessTokenLoaded && !!sessionId && !!debugSession,
+    enabled: !!hasCredential && !!sessionId && !!debugSession,
   });
   const tracesError = asDebugError(tracesOriginError);
 
@@ -203,10 +191,10 @@ export function useKonnectDebuggerSession({
     }
   }, [resetStart, resetStop, sessionId, refetchDebugSession, refetchTraces]);
 
-  // Errors from queries are stale while re-fetch, so hide them while loading.
+  // Errors from queries are stale while re-fetch (queries are also disabled until the credential check finishes), so hide them then.
   const errors = [
-    isFetchingDebugSession ? null : debugSessionError,
-    isFetchingTraces ? null : tracesError,
+    isFetchingDebugSession || isCheckingAccessToken ? null : debugSessionError,
+    isFetchingTraces || isCheckingAccessToken ? null : tracesError,
     asDebugError(startError),
     asDebugError(stopError),
   ];
@@ -225,7 +213,8 @@ export function useKonnectDebuggerSession({
     authError,
     mutationError: mutationError && !AUTH_KINDS.has(mutationError.kind) ? mutationError : null,
     sessionDeleted: isDebugSessionMissingFromServer,
-    hasAccessToken: !isAccessTokenLoaded || !!accessToken,
+    hasAccessToken: !!hasCredential,
+    isCheckingAccessToken,
     startDebugSession,
     stopDebugSession,
     retryDebugSession,
