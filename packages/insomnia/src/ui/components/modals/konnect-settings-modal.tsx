@@ -97,7 +97,7 @@ export const KonnectSettingsModal = ({
       return { valid: false, error: result.error };
     }
     await persist?.();
-    patchSettings({ ...extraSettings, konnectOrganizationId: orgId ?? null });
+    await services.settings.patch({ ...extraSettings, konnectOrganizationId: orgId ?? null });
     uiEventBus.emit(KONNECT_AUTH_CHANGE, accessToken);
     if (!onlyUpdateKonnectAuth) {
       uiEventBus.emit(KONNECT_SYNC_TRIGGER, orgId ?? null);

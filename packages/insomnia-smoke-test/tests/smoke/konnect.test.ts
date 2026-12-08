@@ -136,7 +136,8 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Control Planes' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByLabel('Personal Access Token').fill('kpat_test');
+    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
     await expect.soft(page.getByTestId('project-node-E2E Control Plane')).toBeVisible({ timeout: 30_000 });
@@ -191,7 +192,8 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('option', { name: 'Control Planes' }).click();
 
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByLabel('Personal Access Token').fill('kpat_test');
+    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
     await expect.soft(page.getByTestId('project-node-E2E Control Plane')).toBeVisible({ timeout: 30_000 });
@@ -245,7 +247,8 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Control Planes' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByLabel('Personal Access Token').fill('kpat_test');
+    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
     await expect.soft(page.getByTestId('project-node-E2E Control Plane')).toBeVisible({ timeout: 30_000 });
@@ -279,7 +282,8 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Control Planes' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByLabel('Personal Access Token').fill('kpat_test');
+    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
     await expect.soft(page.getByTestId('project-node-E2E Control Plane')).toBeVisible({ timeout: 30_000 });
@@ -390,9 +394,10 @@ test.describe('Control Planes organization', () => {
     await expect.soft(page.getByText('Auto-sync your gateway service routes')).toBeVisible();
 
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByLabel('Personal Access Token').fill('kpat_test');
+    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
-    await expect.soft(page.getByRole('heading', { name: 'Kong Konnect settings' })).toBeHidden();
+    await expect.soft(page.getByRole('heading', { name: 'Kong API Gateway settings' })).toBeHidden();
 
     // The Sync button and settings gear are both available even with zero projects synced yet.
     await expect.soft(page.getByRole('button', { name: 'Sync Konnect' })).toBeVisible();
