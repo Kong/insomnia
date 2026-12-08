@@ -10,6 +10,7 @@ import { useEffect } from 'react';
 import { useServerDataQueryClient } from '~/ui/context/app/server-data-context';
 import uiEventBus, { DISCOVERABLE_GIT_PROJECTS_CHANGE } from '~/ui/event-bus';
 import { useIsGitSyncEnabled } from '~/ui/hooks/use-organization-features';
+import { useOrganizationStorageRule } from '~/ui/hooks/use-organization-storage-rule';
 import { useServerQuery } from '~/ui/hooks/use-query';
 
 export interface DiscoverableGitProjects {
@@ -40,10 +41,15 @@ export const fetchDiscoverableGitProjects = async (organizationId: string): Prom
  * project creation and the sidebar behave exactly as they did before the feature existed.
  */
 export function useDiscoverableGitProjects(organizationId: string): DiscoverableGitProjects {
-  const isGitSyncEnabled = useIsGitSyncEnabled(organizationId);
-  // Without Git Sync the organization cannot create Git projects, so there is nothing to discover or clone.
+  // Git projects need both the plan feature and the organization's storage rule; without either
+  // there is nothing to discover or clone.
+  const isGitSyncFeatureEnabled = useIsGitSyncEnabled(organizationId);
+  const { enableGitSync: isGitSyncAllowedByStorageRule } = useOrganizationStorageRule(organizationId);
   const isEnabled =
-    !!organizationId && !models.organization.isLocalOrganizationId(organizationId) && isGitSyncEnabled;
+    !!organizationId &&
+    !models.organization.isLocalOrganizationId(organizationId) &&
+    isGitSyncFeatureEnabled &&
+    isGitSyncAllowedByStorageRule;
 
   const { data, error } = useServerQuery({
     queryKey: discoverableGitProjectsKey(organizationId),
