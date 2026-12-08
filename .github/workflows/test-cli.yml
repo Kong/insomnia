@@ -136,16 +136,18 @@ jobs:
         shell: bash
         run: |
           INSO_VERSION="$(jq .version packages/insomnia-inso/package.json -rj)-run.${{ github.run_number }}"
-          PKG_NAME="inso-macos-arm64-$INSO_VERSION"
+          PKG_NAME="inso-macos-$INSO_VERSION-arm64"
           echo "pkg-name=$PKG_NAME" >> $GITHUB_OUTPUT
           echo "inso-version=$INSO_VERSION" >> $GITHUB_OUTPUT
 
       - name: Package Inso CLI binary
-        run: |
-          npm run build -w insomnia-inso
-          npm run package -w insomnia-inso
+        run: npm run package -w insomnia-inso
         env:
           VERSION: ${{ steps.inso-variables-macos.outputs.inso-version }}
+
+      # macos-15 is an arm64 runner and pkg builds for the host, so the output must be arm64.
+      - name: Verify packaged binary architecture
+        run: test "$(lipo -archs packages/insomnia-inso/binaries/inso)" = "arm64"
 
       - name: Start test server
         run: npm run serve -w insomnia-smoke-test & npx -y wait-on http://localhost:4010
@@ -153,18 +155,46 @@ jobs:
       - name: Run Inso binary e2e tests
         run: npm run test:binary -w insomnia-inso
 
-      # artifacts.ts emits inso-macos-<version>.zip (the x64 release asset name),
-      # so the arm64 zip is created explicitly with the arm64 marker
-      - name: Create Inso ARM64 zip artifact
+      # The release archive runs `inso` through src/scripts/inso-launcher.sh, so exercise
+      # every branch of it: native dispatch, x86_64 dispatch, symlinked invocation (the
+      # Homebrew cask) and a partial extraction.
+      - name: Test the macOS launcher
+        shell: bash
         run: |
-          mkdir -p packages/insomnia-inso/artifacts
-          ditto -c -k \
-            packages/insomnia-inso/binaries/inso \
-            "packages/insomnia-inso/artifacts/inso-macos-arm64-${{ steps.inso-variables-macos.outputs.inso-version }}.zip"
+          set -euo pipefail
+          version="${{ steps.inso-variables-macos.outputs.inso-version }}"
+          layout="$(mktemp -d)"
+          fakebin="$(mktemp -d)"
+          linked="$(mktemp -d)"
+
+          install -m 0755 packages/insomnia-inso/src/scripts/inso-launcher.sh "$layout/inso"
+          install -m 0755 packages/insomnia-inso/binaries/inso "$layout/inso-arm64"
+          printf '#!/bin/sh\necho "x64 build selected"\n' > "$layout/inso-x64"
+          chmod +x "$layout/inso-x64"
+
+          test "$("$layout/inso" --version)" = "$version"
+
+          printf '#!/bin/sh\necho x86_64\n' > "$fakebin/uname"
+          chmod +x "$fakebin/uname"
+          test "$(PATH="$fakebin:$PATH" "$layout/inso")" = "x64 build selected"
+
+          ln -s "$layout/inso" "$linked/inso"
+          test "$("$linked/inso" --version)" = "$version"
+
+          rm "$layout/inso-arm64" "$layout/inso-x64"
+          if "$layout/inso" --version; then
+            echo "launcher must fail when the binaries are missing"
+            exit 1
+          fi
+
+      - name: Create Inso zip artifact
+        run: npm run artifacts -w insomnia-inso
+        env:
+          VERSION: ${{ steps.inso-variables-macos.outputs.inso-version }}
 
       - name: Upload Inso CLI artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          if-no-files-found: ignore
+          if-no-files-found: error
           name: ${{ steps.inso-variables-macos.outputs.pkg-name }}
           path: packages/insomnia-inso/artifacts

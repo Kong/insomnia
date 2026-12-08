@@ -13,7 +13,10 @@ const spawnCompressProcess = (cwd: ProcessEnvOptions['cwd']) => {
   const version = process.env.VERSION || packageJson.version;
 
   if (platform === 'darwin') {
-    return spawn('ditto', ['-c', '-k', '../binaries/inso', `inso-macos-${version}.zip`], { cwd });
+    // The arch-less name `inso-macos-<version>.zip` is reserved for the combined archive
+    // assembled by the release workflow: it holds both architectures plus the launcher.
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+    return spawn('ditto', ['-c', '-k', '../binaries/inso', `inso-macos-${version}-${arch}.zip`], { cwd });
   }
 
   if (platform === 'win32' || platform === 'linux') {
