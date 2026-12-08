@@ -1,13 +1,11 @@
-import { isApiError } from 'insomnia-api';
-
-import { insomniaFetch } from '../common/insomnia-fetch';
-import { getKonnectRegionalApiBase } from './api';
+import { fetchWithRetry, getKonnectRegionalApiBase } from './api';
+import type { AccessTokenProvider } from './auth';
 
 const POLL_TIMEOUT_MS = 10_000;
 
 export interface DebugSessionApiContext {
-  // The access token could either be oauth access token or personal access token.
-  accessToken: string;
+  // Resolves the current credential (OAuth access token, else PAT) when a request is sent; null when none exists.
+  getAccessToken: AccessTokenProvider;
   region: string;
   controlPlaneId: string;
 }
@@ -67,21 +65,20 @@ export async function toDebugApiError(err: unknown): Promise<DebugApiError> {
   if (err instanceof DebugApiError) {
     return err;
   }
-  if (isApiError(err)) {
-    const status = err.response.status;
-    const response = err.response;
-    const responseText = response.bodyUsed ? err.message || `HTTP ${status}` : await response.text();
+  if (err instanceof Response) {
+    const status = err.status;
+    const responseText = await err.text();
     if (status === 401) {
-      return new DebugApiError('unauthorized', 'Personal access token is invalid or expired.', responseText);
+      return new DebugApiError('unauthorized', 'Konnect credential is invalid or expired.', responseText);
     }
     if (status === 403) {
-      return new DebugApiError('forbidden', 'Personal access token lacks permission for the debugger.', responseText);
+      return new DebugApiError('forbidden', 'Konnect credential lacks permission for the debugger.', responseText);
     }
     if (status === 404) {
       return new DebugApiError('not_found', 'Not found.', responseText);
     }
     if (status === 429) {
-      const retryAfter = Number.parseInt(err.response.headers.get('Retry-After') ?? '', 10);
+      const retryAfter = Number.parseInt(err.headers.get('Retry-After') ?? '', 10);
       return new DebugApiError(
         'rate_limited',
         'Konnect rate limit reached.',
@@ -101,16 +98,25 @@ async function request<T>(
   path: string,
   options: { data?: unknown; timeout?: number } = {},
 ): Promise<T> {
+  const getCredential: AccessTokenProvider = async rejectedToken => {
+    const credential = await ctx.getAccessToken(rejectedToken);
+    if (!credential) {
+      throw new DebugApiError('unauthorized', 'No Konnect token found.', '');
+    }
+    return credential;
+  };
   try {
-    return await insomniaFetch<T>({
+    const response = await fetchWithRetry(`${getKonnectRegionalApiBase(ctx.region)}${path}`, getCredential, undefined, {
       method,
-      path,
-      data: options.data,
-      timeout: options.timeout,
-      sessionId: null,
-      origin: getKonnectRegionalApiBase(ctx.region),
-      headers: { Authorization: `Bearer ${ctx.accessToken}` },
+      body: options.data,
+      timeoutMs: options.timeout,
+      maxRateLimitRetries: 0,
     });
+    if (!response.ok) {
+      throw await toDebugApiError(response);
+    }
+    const isJson = response.headers.get('content-type')?.includes('application/json');
+    return (isJson ? response.json() : response.text()) as Promise<T>;
   } catch (err) {
     throw await toDebugApiError(err);
   }

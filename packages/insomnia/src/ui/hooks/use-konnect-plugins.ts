@@ -4,7 +4,7 @@ import { useServerQuery } from '~/ui/hooks/use-query';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 import { fetchAllPlugins, fetchAvailablePluginNames, type KonnectPlugin } from '../../konnect/api';
-import { getKonnectCredential } from '../../konnect/auth';
+import { createKonnectTokenProvider, getKonnectCredential } from '../../konnect/auth';
 import type { KonnectSyncedRoute } from '../../konnect/plugin-scope';
 
 export interface KonnectPluginsState {
@@ -48,7 +48,7 @@ export function useKonnectPlugins(syncedRoute: KonnectSyncedRoute | null): Konne
       if (!credential) {
         throw new MissingKonnectAuthError();
       }
-      return fetchAllPlugins(credential.token, controlPlaneId!, region!, signal);
+      return fetchAllPlugins(createKonnectTokenProvider(accountId), controlPlaneId!, region!, signal);
     },
     enabled: Boolean(controlPlaneId && region),
     staleTime: PLUGINS_STALE_TIME_MS,
@@ -64,7 +64,7 @@ export function useKonnectPlugins(syncedRoute: KonnectSyncedRoute | null): Konne
         throw new MissingKonnectAuthError();
       }
       try {
-        return await fetchAvailablePluginNames(credential.token, controlPlaneId!, region!, signal);
+        return await fetchAvailablePluginNames(createKonnectTokenProvider(accountId), controlPlaneId!, region!, signal);
       } catch (error) {
         console.warn(`[konnect] Failed to check available plugins for control plane ${controlPlaneId}`, error);
         throw error;
