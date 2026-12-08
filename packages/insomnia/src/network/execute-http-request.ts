@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid';
 
 import {
   createSensitiveValueCollector,
+  type PersistedResponsePatch,
   redactResponsePatch,
   redactTestResults,
   redactText,
@@ -13,7 +14,6 @@ import {
 import { collectConfidentialRawValues } from '~/common/render';
 import type { RenderContextAncestor } from '~/common/templating/types';
 import { parseGraphQLReqeustBody } from '~/common/utils/graph-ql';
-import type { ResponsePatch } from '~/main/network/libcurl-promise';
 import type { TimingStep } from '~/main/network/request-timing';
 
 import {
@@ -28,19 +28,17 @@ import {
   tryToTransformRequestWithPlugins,
 } from './network';
 
-/**
- * The subset of the collection runner's context the pipeline fills in: timing,
- * response identity and the redacted request URL. Kept structural so the
- * network layer does not import a route module.
- */
-export interface RequestTestCollector {
-  results: RequestTestResult[];
-  duration: number;
-  responseId: string;
+// The collection runner's per-request context, which the pipeline fills in as it goes.
+export interface RunnerContextForRequest {
+  requestId: string;
+  requestName: string;
   requestUrl: string;
   statusCode: number;
   statusMessage: string;
+  duration: number;
   size: number;
+  results: RequestTestResult[];
+  responseId: string;
 }
 
 export interface ExecuteRequestOptions {
@@ -50,35 +48,13 @@ export interface ExecuteRequestOptions {
   userUploadEnvironment?: UserUploadEnvironment;
   iteration?: number;
   iterationCount?: number;
-  testResultCollector?: RequestTestCollector;
+  testResultCollector?: RunnerContextForRequest;
   // The example Try-it flow has no Response document to hand an after-response
   // script, so it opts out; a normal send keeps this on.
   runAfterResponseScript?: boolean;
 }
 
-export type ExecutedResponsePatch = ResponsePatch & { requestTestResults?: RequestTestResult[] };
-
-export type ExecuteHttpRequestOutcome =
-  | {
-      kind: 'error';
-      stage: 'pre-request' | 'send' | 'after-response';
-      error: string;
-      nextRequestIdOrName?: string;
-    }
-  | { kind: 'skipped'; error: string; nextRequestIdOrName?: string }
-  | {
-      kind: 'response';
-      // Final, redacted patch: the caller persists it (normal send) or renders it
-      // in place (Try it). Never written to the database here.
-      responsePatch: ExecutedResponsePatch;
-      timeline: string[];
-      nextRequestIdOrName?: string;
-    };
-
-export const executeHttpRequest = async (
-  requestData: FetchRequestDataResult,
-  options: ExecuteRequestOptions = {},
-): Promise<ExecuteHttpRequestOutcome> => {
+export const executeHttpRequest = async (requestData: FetchRequestDataResult, options: ExecuteRequestOptions = {}) => {
   const {
     userUploadEnvironment,
     ignoreUndefinedEnvVariable,
@@ -139,13 +115,13 @@ export const executeHttpRequest = async (
 
   if ('error' in mutatedContext) {
     window.main.completeExecutionStep({ requestId });
-    return { kind: 'error', stage: 'pre-request', error: redactText(mutatedContext.error, collector) ?? '' };
+    return { kind: 'error' as const, stage: 'pre-request', error: redactText(mutatedContext.error, collector) ?? '' };
   }
 
   if (mutatedContext.execution?.skipRequest) {
     window.main.completeExecutionStep({ requestId });
     return {
-      kind: 'skipped',
+      kind: 'skipped' as const,
       error: redactText('Request was cancelled by pre-request script', collector),
       nextRequestIdOrName: mutatedContext.execution?.nextRequestIdOrName,
     };
@@ -195,7 +171,7 @@ export const executeHttpRequest = async (
 
   if ('error' in response) {
     return {
-      kind: 'error',
+      kind: 'error' as const,
       stage: 'send',
       error: redactText(response.error, collector) ?? '',
       nextRequestIdOrName: mutatedContext.execution?.nextRequestIdOrName,
@@ -210,7 +186,7 @@ export const executeHttpRequest = async (
   );
 
   mutatedContext.request.afterResponseScript = afterResponseScript;
-  let responsePatchSource = baseResponsePatch;
+  let responsePatchSource: PersistedResponsePatch = baseResponsePatch;
   let nextRequestIdOrName = mutatedContext.execution?.nextRequestIdOrName;
   if (shouldRunAfterResponseScript) {
     window.main.addExecutionStep({ requestId, stepName: 'Executing after-response script' });
@@ -228,7 +204,7 @@ export const executeHttpRequest = async (
     if ('error' in postMutatedContext) {
       window.main.completeExecutionStep({ requestId });
       return {
-        kind: 'error',
+        kind: 'error' as const,
         stage: 'after-response',
         error: redactText(postMutatedContext.error, collector) ?? '',
         nextRequestIdOrName: postMutatedContext.execution?.nextRequestIdOrName,
@@ -277,7 +253,7 @@ export const executeHttpRequest = async (
   const timeline = 'timeline' in response ? response.timeline : [];
 
   return {
-    kind: 'response',
+    kind: 'response' as const,
     responsePatch: responsePatchSource,
     timeline: collector ? timeline.map(line => redactTimelineLine(line, collector)) : timeline,
     nextRequestIdOrName,

@@ -4,7 +4,6 @@ import type {
   Request,
   RequestGroup,
   RequestMeta,
-  RequestTestResult,
   ResponseInfo,
   RunnerResultPerRequestPerIteration,
   UserUploadEnvironment,
@@ -17,7 +16,7 @@ import { CONTENT_TYPE_GRAPHQL } from '~/common/constants';
 import { getContentDispositionHeader } from '~/common/misc';
 import { invariant } from '~/common/utils/invariant';
 import type { ResponsePatch } from '~/main/network/libcurl-promise';
-import { executeHttpRequest } from '~/network/execute-http-request';
+import { executeHttpRequest, type RunnerContextForRequest } from '~/network/execute-http-request';
 import { fetchRequestData, type SendActionRuntime } from '~/network/network';
 import { AnalyticsEvent, type ImportAttribution, importAttributionKey } from '~/ui/analytics';
 import { recordAction } from '~/ui/utils/record-action';
@@ -45,18 +44,6 @@ export interface CollectionRunnerContext {
   done: boolean;
   responsesInfo: ResponseInfo[];
   transientVariables: Environment;
-}
-
-export interface RunnerContextForRequest {
-  requestId: string;
-  requestName: string;
-  requestUrl: string;
-  statusCode: number;
-  statusMessage: string;
-  duration: number; // millisecond
-  size: number;
-  results: RequestTestResult[];
-  responseId: string;
 }
 
 const writeToDownloadPath = async (

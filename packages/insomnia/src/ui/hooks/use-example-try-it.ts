@@ -3,7 +3,7 @@ import type { Response } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 
 import { LARGE_RESPONSE_MB } from '~/common/constants';
-import { executeHttpRequest, type ExecuteHttpRequestOutcome } from '~/network/execute-http-request';
+import { executeHttpRequest } from '~/network/execute-http-request';
 import { fetchRequestData } from '~/network/network';
 import { showError } from '~/ui/components/modals';
 import { buildExampleRequest } from '~/ui/utils/example-request';
@@ -55,13 +55,10 @@ export async function runExampleTryIt({
   // so a failed or skipped try removes it here.
   const discardTimeline = () =>
     services.helpers.removeResponseFiles({ bodyPath: '', timelinePath: requestData.timelinePath }).catch(() => {});
-  let outcome: ExecuteHttpRequestOutcome;
-  try {
-    outcome = await executeHttpRequest(requestData, { runAfterResponseScript: false });
-  } catch (err) {
+  const outcome = await executeHttpRequest(requestData, { runAfterResponseScript: false }).catch(async error => {
     await discardTimeline();
-    throw err;
-  }
+    throw error;
+  });
 
   if (outcome.kind !== 'response') {
     await discardTimeline();
