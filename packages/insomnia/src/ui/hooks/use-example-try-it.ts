@@ -3,7 +3,7 @@ import type { Request, Response } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 
 import { LARGE_RESPONSE_MB } from '~/common/constants';
-import { executeRequest } from '~/network/execute-request';
+import { executeRequest,type ExecuteRequestOutcome } from '~/network/execute-request';
 import { fetchRequestData } from '~/network/network';
 import { showError } from '~/ui/components/modals';
 
@@ -45,14 +45,27 @@ export async function runExampleTryIt({
   if (!parentRequest) {
     throw new Error('Request not found');
   }
-  if (!models.example.canHostExamples(parentRequest)) {
+  // The snapshot is what gets sent, so the gate reads it rather than the stored parent: an
+  // example's headers and body are edited independently of the request they came from.
+  if (!models.example.canHostExamples({ body: request.body, headers: request.headers })) {
     throw new Error('Try it is only supported for plain HTTP requests');
   }
 
   const requestData = await fetchRequestData(requestId, undefined, request);
-  const outcome = await executeRequest(requestData, { runAfterResponseScript: false });
+  // The pipeline writes the timeline file before it can fail, and no result points at it then,
+  // so a failed or skipped try removes it here.
+  const discardTimeline = () =>
+    services.helpers.removeResponseFiles({ bodyPath: '', timelinePath: requestData.timelinePath }).catch(() => {});
+  let outcome: ExecuteRequestOutcome;
+  try {
+    outcome = await executeRequest(requestData, { runAfterResponseScript: false });
+  } catch (err) {
+    await discardTimeline();
+    throw err;
+  }
 
   if (outcome.kind !== 'response') {
+    await discardTimeline();
     throw new Error(outcome.error);
   }
 

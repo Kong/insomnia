@@ -1,12 +1,13 @@
 import type { Example, ExamplePatch, ExampleResponse, Request } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { href, redirect, useParams } from 'react-router';
 
 import { exampleKeys, mergeExamplePatch } from '~/common/app-data';
 import { ExampleRequestPane } from '~/ui/components/examples/example-request-pane';
 import { ExampleResponsePane } from '~/ui/components/examples/example-response-pane';
+import { showError } from '~/ui/components/modals';
 import { OrganizationTabList } from '~/ui/components/tabs/tab-list';
 import { showResourceNotFoundToast } from '~/ui/components/toast-notification';
 import WorkspacePaneHeader from '~/ui/components/workspace/workspace-pane-header';
@@ -15,7 +16,7 @@ import { ExampleEditorContext } from '~/ui/context/example-editor-context';
 import { useDebouncedCallback } from '~/ui/hooks/use-debounced-callback';
 import { exampleQueryOptions, useExampleQuery } from '~/ui/hooks/use-example-data';
 import { useUpdateExample } from '~/ui/hooks/use-example-mutations';
-import { useTryExample } from '~/ui/hooks/use-example-try-it';
+import { type ExampleTryResult, useTryExample } from '~/ui/hooks/use-example-try-it';
 import { usePaneDirection } from '~/ui/hooks/use-pane-direction';
 import { requestQueryOptions, useRequestQuery } from '~/ui/hooks/use-request-data';
 import { buildExampleRequest } from '~/ui/utils/example-request';
@@ -58,20 +59,54 @@ const ExampleRoute = () => {
   const parentRequest = useRequestQuery(requestId).data;
   const tryExample = useTryExample();
   const { mutate: runTryExample } = tryExample;
-  const canTryIt = Boolean(parentRequest && models.example.canHostExamples(parentRequest));
   const direction = usePaneDirection();
 
   const request = useMemo(
     () => (example && parentRequest ? buildExampleRequest(example, parentRequest) : undefined),
     [example, parentRequest],
   );
+  // The snapshot is what gets sent, so the gate reads it rather than the stored parent.
+  const canTryIt = Boolean(
+    request && models.example.canHostExamples({ body: request.body, headers: request.headers }),
+  );
+  // Try it's response exists only in memory, so nothing else owns its body and timeline files:
+  // delete them when the result is replaced or the tab closes. A send that finishes after the tab
+  // closed never reaches the effect below, so its result is cleaned from the mutation callback.
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+  const removeTryResponseFiles = useCallback((response: ExampleTryResult['response']) => {
+    void services.helpers.removeResponseFiles(response).catch(err => {
+      showError({ title: 'Failed to remove the try response files', error: err as Error });
+    });
+  }, []);
+  useEffect(() => {
+    const result = tryExample.data;
+    if (!result) {
+      return;
+    }
+    return () => removeTryResponseFiles(result.response);
+  }, [tryExample.data, removeTryResponseFiles]);
   const tryIt = useCallback(() => {
     if (!request) {
       return;
     }
     services.stats.incrementExecutedRequests();
-    runTryExample({ requestId, exampleId, request });
-  }, [exampleId, request, requestId, runTryExample]);
+    runTryExample(
+      { requestId, exampleId, request },
+      {
+        onSuccess: result => {
+          if (!isMountedRef.current) {
+            removeTryResponseFiles(result.response);
+          }
+        },
+      },
+    );
+  }, [exampleId, removeTryResponseFiles, request, requestId, runTryExample]);
 
   const writePendingPatch = useCallback(() => {
     const pendingKey = exampleKeys.pendingPatch(exampleId);

@@ -7,6 +7,7 @@ import {
   redactResponsePatch,
   redactTestResults,
   redactText,
+  redactTimelineLine,
   withRedaction,
 } from '~/common/network/sensitive-value-collector';
 import { collectConfidentialRawValues } from '~/common/render';
@@ -271,10 +272,14 @@ export const executeRequest = async (
     responsePatchSource = redactResponsePatch(baseResponsePatch, collector);
   }
 
+  // Only the timeline file is redacted on write; the returned array is also rendered (Try it's
+  // Console), so redact it here for every consumer.
+  const timeline = 'timeline' in response ? response.timeline : [];
+
   return {
     kind: 'response',
     responsePatch: responsePatchSource,
-    timeline: 'timeline' in response ? response.timeline : [],
+    timeline: collector ? timeline.map(line => redactTimelineLine(line, collector)) : timeline,
     nextRequestIdOrName,
   };
 };

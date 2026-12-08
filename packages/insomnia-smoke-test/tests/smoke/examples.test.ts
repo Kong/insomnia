@@ -48,12 +48,11 @@ test.describe('Examples', () => {
 
     // Applying switches back to the saved view; the canned header inputs now hold
     // the live response's values.
+    const updateButton = page.getByRole('button', { name: 'Update Example Response' });
+    await expect.soft(updateButton).toHaveCount(0);
     await page.getByTestId('response-pane').getByRole('tab', { name: 'Headers' }).click();
-    const appliedHeaderNames = await page
-      .getByTestId('response-pane')
-      .locator('input[aria-label^="Header name"]')
-      .evaluateAll(inputs => inputs.map(input => (input as HTMLInputElement).value));
-    expect.soft(appliedHeaderNames).toContain('X-Powered-By');
+    const appliedHeaderNames = page.getByTestId('response-pane').locator('input[aria-label^="Header name"]');
+    await expect.soft(appliedHeaderNames.filter({ hasValue: 'X-Powered-By' }).first()).toBeVisible();
 
     // Collapse the request's examples section; the example nodes disappear until expanded again
     await exampleToggle.click();

@@ -112,18 +112,41 @@ export const ExampleResponsePane = ({ tryItResult, isSending }: ExampleResponseP
     if (!tryItResult || tryItResult.response.error) {
       return;
     }
+    const response = tryItResult.response;
+    // Reject from the metadata first: reading a multi-hundred-MB body only to report the limit
+    // would freeze the renderer.
+    const responseBytes = Math.max(response.bytesContent, response.bytesRead);
+    if (responseBytes > models.example.MAX_EXAMPLE_RESPONSE_BODY_BYTES) {
+      showError(
+        new Error(
+          `Response body is ${(responseBytes / 1024 / 1024).toFixed(1)} MB; an example response is limited to 1 MB.`,
+        ),
+      );
+      return;
+    }
     try {
-      const body = bodyBufferToUtf8(await services.helpers.getResponseBodyBuffer(tryItResult.response));
+      const bodyBuffer = await services.helpers.getResponseBodyBuffer(response);
+      // Same rule as saving a live response: force-decoding a binary body would silently
+      // mojibake the stored example.
+      if (typeof bodyBuffer !== 'string' && bodyBuffer !== undefined) {
+        try {
+          new TextDecoder('utf-8', { fatal: true }).decode(bodyBuffer);
+        } catch {
+          showError(new Error('The response body is not text, so it was not applied to the example.'));
+          return;
+        }
+      }
+      const body = typeof bodyBuffer === 'string' ? bodyBuffer : bodyBufferToUtf8(bodyBuffer);
       if (!isExampleResponseBodyWithinLimit(body)) {
         showError(new Error('The response body is over the 1 MB example limit; it was not applied.'));
         return;
       }
       patchExampleResponse({
-        statusCode: tryItResult.response.statusCode,
-        statusMessage: tryItResult.response.statusMessage,
+        statusCode: response.statusCode,
+        statusMessage: response.statusMessage,
         // Same rule as saving a live response: session state must not be
         // stored in (or replayed from) a canned example.
-        headers: tryItResult.response.headers
+        headers: response.headers
           .filter(header => !models.example.EXAMPLE_RESPONSE_HEADER_DENYLIST.includes(header.name.toLowerCase()))
           .map(header => ({ name: header.name, value: header.value })),
         body,
