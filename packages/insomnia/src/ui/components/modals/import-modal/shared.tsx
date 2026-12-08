@@ -177,6 +177,10 @@ export const SupportedFormats = () => {
           <i className="fa-regular fa-file fa-lg" />
           WSDL
         </Pill>
+        <Pill>
+          <i className="fa-regular fa-file fa-lg" />
+          mcp.json
+        </Pill>
       </div>
     </div>
   );
