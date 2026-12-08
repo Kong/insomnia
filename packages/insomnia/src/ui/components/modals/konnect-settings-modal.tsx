@@ -69,7 +69,6 @@ export const KonnectSettingsModal = ({
   const isPatShadowedByOAuth = hasStoredPat && oauthState === 'valid';
   const isPatUnchanged = hasStoredPat && pat.trim() === connectedPat.trim();
   const otherMethodRemains = method === 'oauth' ? settings.hasKonnectPat : oauthState === 'valid';
-  const credentialName = method === 'oauth' ? 'Kong API Gateway sign in' : 'Personal Access Token';
   // Dev only, and irrelevant when the modal just refreshes the PAT (no sync runs).
   const showProjectFilter = isDevelopment() && !onlyUpdateKonnectAuth;
 
@@ -155,6 +154,8 @@ export const KonnectSettingsModal = ({
         setOauthState('valid');
       } else {
         await window.main.konnectOAuth.logout(konnectOrganizationId);
+        setOauthState('none');
+        uiEventBus.emit(KONNECT_AUTH_CHANGE, '');
         setOauthError(error ?? 'The Kong API Gateway access token was rejected.');
       }
     } catch (err) {
@@ -229,31 +230,11 @@ export const KonnectSettingsModal = ({
   const handleLoginSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const projectFilter = String(new FormData(e.currentTarget).get('projectFilter') ?? '');
-    setProjectFilter(projectFilter);
+    if (showProjectFilter) {
+      setProjectFilter(projectFilter);
+    }
     await (method === 'oauth' ? handleOAuthSignIn() : handleConnect());
   };
-
-  // Dev only project filter input
-  const ProjectFilterInput = () =>
-    showProjectFilter ? (
-      <div className="flex flex-col gap-1">
-        <label className="text-sm font-semibold" htmlFor="konnect-modal-project-filter">
-          Project filter (dev only)
-        </label>
-        <p className="text-sm text-(--hl)">
-          Only sync control planes whose name contains one of these comma-separated terms. Leave empty to sync all.
-        </p>
-        <input
-          id="konnect-modal-project-filter"
-          type="text"
-          className="w-full rounded-xs border border-solid border-(--hl-sm) bg-(--color-bg) px-2 py-1.5 text-(--color-font) focus:border-(--hl-lg) focus:outline-hidden"
-          placeholder="e.g. my-cp, staging"
-          name="projectFilter"
-          defaultValue={getProjectFilter()}
-          autoComplete="off"
-        />
-      </div>
-    ) : null;
 
   useEffect(() => {
     // Mark the Konnect OAuth notice as seen
@@ -291,9 +272,8 @@ export const KonnectSettingsModal = ({
               {showDisconnectConfirm ? (
                 <>
                   <p className="text-sm">
-                    {otherMethodRemains
-                      ? `Disconnecting will remove your ${credentialName}. Your synced projects are kept and Insomnia will keep using your ${method === 'oauth' ? 'Personal Access Token' : 'Kong API Gateway sign in'}.`
-                      : `Disconnecting will remove your ${credentialName} and delete related project data. This action cannot be undone. Are you sure?`}
+                    Disconnecting will remove your Konnect credentials and delete related project data. This action
+                    cannot be undone. Are you sure?
                   </p>
                   <div className="flex items-center justify-end gap-3 pt-2">
                     <Button
@@ -365,7 +345,7 @@ export const KonnectSettingsModal = ({
                           Your account does not have access to Kong API Gateway control planes.
                         </p>
                       )}
-                      <ProjectFilterInput />
+                      <ProjectFilterInput showProjectFilter={showProjectFilter} />
                       <div className="flex items-center gap-2">
                         <Button
                           className="rounded-xs border border-solid border-(--hl-sm) px-3 py-1.5 text-sm text-(--color-font) hover:bg-(--hl-xs) disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50"
@@ -446,7 +426,7 @@ export const KonnectSettingsModal = ({
                             <Icon icon={isPatVisible ? 'eye-slash' : 'eye'} />
                           </Button>
                         </div>
-                        <ProjectFilterInput />
+                        <ProjectFilterInput showProjectFilter={showProjectFilter} />
 
                         {patStatus === 'invalid' && (
                           <p className="text-sm text-(--color-danger)">
@@ -514,3 +494,25 @@ export const KonnectSettingsModal = ({
     </ModalOverlay>
   );
 };
+
+// Dev only project filter input
+const ProjectFilterInput = ({ showProjectFilter }: { showProjectFilter: boolean }) =>
+  showProjectFilter ? (
+    <div className="flex flex-col gap-1">
+      <label className="text-sm font-semibold" htmlFor="konnect-modal-project-filter">
+        Project filter (dev only)
+      </label>
+      <p className="text-sm text-(--hl)">
+        Only sync control planes whose name contains one of these comma-separated terms. Leave empty to sync all.
+      </p>
+      <input
+        id="konnect-modal-project-filter"
+        type="text"
+        className="w-full rounded-xs border border-solid border-(--hl-sm) bg-(--color-bg) px-2 py-1.5 text-(--color-font) focus:border-(--hl-lg) focus:outline-hidden"
+        placeholder="e.g. my-cp, staging"
+        name="projectFilter"
+        defaultValue={getProjectFilter()}
+        autoComplete="off"
+      />
+    </div>
+  ) : null;
