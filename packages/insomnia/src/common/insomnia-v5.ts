@@ -1402,6 +1402,8 @@ export async function getInsomniaV5DataExport({
       const examplesForRequest = (requestId: string) => {
         const examples = examplesByParentId.get(requestId);
         return examples?.length ? mapExampleResourcesToInsomniaExamples(examples) : undefined;
+      };
+
       /** Validates one entry and pushes it, or reports it as skipped. */
       const pushEntry = (
         entry:

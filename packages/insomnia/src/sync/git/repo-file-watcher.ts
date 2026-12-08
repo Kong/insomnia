@@ -1285,7 +1285,8 @@ class RepoFileWatcher {
   private reportExportProblem(absPath: string, errors: ExportEntityError[]): void {
     const normalised = path.normalize(absPath);
     // A blocking import problem already explains why this file is out of sync.
-    if (this.problemFiles.has(normalised)) {
+    // An earlier export error does not: it may list different entities.
+    if (this.hasBlockingProblem(normalised)) {
       return;
     }
 

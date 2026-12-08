@@ -939,7 +939,7 @@ describe('export/import round-trip is deterministic', () => {
     await services.environment.getOrCreateForParentId(sourceWorkspace._id);
     const targetProject = await services.project.create();
 
-    const exported = await getInsomniaV5DataExport({
+    const { yaml: exported } = await getInsomniaV5DataExport({
       workspaceId: sourceWorkspace._id,
       includePrivateEnvironments: true,
     });

@@ -123,7 +123,7 @@ describe('migrateRepoStructureIfNeeded', () => {
     const outsideDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'insomnia-git-migration-outside-'));
     try {
       const { getInsomniaV5DataExport } = await import('../../../common/insomnia-v5');
-      vi.mocked(getInsomniaV5DataExport).mockResolvedValueOnce('name: Escaping Workspace\n');
+      vi.mocked(getInsomniaV5DataExport).mockResolvedValueOnce({ yaml: 'name: Escaping Workspace\n', errors: [] });
 
       await fs.promises.symlink(outsideDir, path.join(baseDir, 'linked-dir'));
 
@@ -157,7 +157,7 @@ describe('migrateRepoStructureIfNeeded', () => {
       const outsideDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'insomnia-git-migration-outside-'));
       try {
         const { getInsomniaV5DataExport } = await import('../../../common/insomnia-v5');
-        vi.mocked(getInsomniaV5DataExport).mockResolvedValueOnce('name: Tmp Symlink Workspace\n');
+        vi.mocked(getInsomniaV5DataExport).mockResolvedValueOnce({ yaml: 'name: Tmp Symlink Workspace\n', errors: [] });
 
         const outsideFile = path.join(outsideDir, 'victim.txt');
         await fs.promises.writeFile(outsideFile, 'original');
