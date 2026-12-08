@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { getIdsWithExpandedChildren } from './project-navigation-sidebar-utils';
+import { areRequestExamplesCollapsed, getIdsWithExpandedChildren } from './project-navigation-sidebar-utils';
 import type { FlatItem } from './types';
 
 const project = (id: string, { collapsed = false } = {}) =>
@@ -85,5 +85,32 @@ describe('getIdsWithExpandedChildren', () => {
       request('req_1', 'wrk_1'),
     ]);
     expect(ids).toEqual(new Set(['proj_1']));
+  });
+});
+
+
+describe('areRequestExamplesCollapsed', () => {
+  const examplesSection = { requestCollapsed: false, hasExamples: true, activeFilter: false };
+
+  it('starts collapsed when the request has no stored meta', () => {
+    expect(areRequestExamplesCollapsed(examplesSection)).toBe(true);
+  });
+
+  it('follows the stored meta', () => {
+    expect(areRequestExamplesCollapsed({ ...examplesSection, requestMetaCollapsed: false })).toBe(false);
+    expect(areRequestExamplesCollapsed({ ...examplesSection, requestMetaCollapsed: true })).toBe(true);
+  });
+
+  it('stays expanded when there is nothing to show or a filter is active', () => {
+    expect(areRequestExamplesCollapsed({ ...examplesSection, hasExamples: false })).toBe(false);
+    expect(
+      areRequestExamplesCollapsed({ ...examplesSection, activeFilter: true, requestMetaCollapsed: true }),
+    ).toBe(false);
+  });
+
+  it('collapses with an ancestor even when the request itself is expanded', () => {
+    expect(
+      areRequestExamplesCollapsed({ ...examplesSection, requestCollapsed: true, requestMetaCollapsed: false }),
+    ).toBe(true);
   });
 });

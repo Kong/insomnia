@@ -22,18 +22,27 @@ test.describe('Examples', () => {
     await insomnia.navigationSidebar.openRequestActionsDropdown('example http');
     await page.getByRole('menuitemradio', { name: 'Add Example' }).click();
 
-    // The example node shows up in the sidebar and opens the example editor
+    // Adding an example opens it, and the sidebar expands the request's examples
+    // section so the selected row is visible.
+    const exampleToggle = page.getByTestId('example-toggle-example http');
     const exampleNode = page.getByTestId('example-node-200 OK');
-    await expect.soft(exampleNode).toBeVisible();
-    await exampleNode.click();
+    await expect.soft(exampleToggle).toBeVisible();
     await expect.soft(page).toHaveURL(/\/example\/exp_/);
+    await expect.soft(exampleNode).toBeVisible();
 
     // Collapse the request's examples section; the example nodes disappear until expanded again
-    const exampleToggle = page.getByTestId('example-toggle-example http');
-    await expect.soft(exampleToggle).toBeVisible();
     await exampleToggle.click();
     await expect.soft(page.getByTestId('example-node-200 OK')).toHaveCount(0);
     await exampleToggle.click();
+    await expect.soft(page.getByTestId('example-node-200 OK')).toHaveCount(1);
+
+    // Clicking the request's own row collapses and expands the section too, like a folder.
+    const requestRow = page.getByTestId('request-node-example http');
+    await requestRow.click();
+    await expect.soft(requestRow).toHaveAttribute('data-selected', 'true');
+    await requestRow.click();
+    await expect.soft(page.getByTestId('example-node-200 OK')).toHaveCount(0);
+    await requestRow.click();
     await expect.soft(page.getByTestId('example-node-200 OK')).toHaveCount(1);
 
     // Duplicate the example via its context menu

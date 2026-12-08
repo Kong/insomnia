@@ -56,6 +56,7 @@ import {
   useKonnectSyncBar,
 } from './konnect-sync-bar';
 import {
+  areRequestExamplesCollapsed,
   getIdsWithExpandedChildren,
   getSidebarGridListItemId,
   getSidebarItemParentId,
@@ -437,13 +438,18 @@ const ProjectNavigationSidebarInner = (
                 : allExamples;
               const hasChildren = examples.length > 0;
               // A request's children are its examples: reuse the same `collapsed`
-              // field folders use, sourced from the app-data cache.
+              // field folders use, sourced from the app-data cache. A request with
+              // no stored meta (fresh clone, import) starts collapsed.
               const requestMeta = requestMetaByParentId.get(child.doc._id);
               // While filtering, the tree is force-expanded (the loader ignores
               // parentIsCollapsed then), so a persisted collapse must not hide
               // the examples of a matching request.
-              const collapsed =
-                child.collapsed || (!activeFilter && hasChildren && Boolean(requestMeta?.collapsed));
+              const collapsed = areRequestExamplesCollapsed({
+                requestCollapsed: child.collapsed,
+                hasExamples: hasChildren,
+                activeFilter: Boolean(activeFilter),
+                requestMetaCollapsed: requestMeta?.collapsed,
+              });
               items.push({
                 kind: 'collectionChild',
                 organizationId,
@@ -774,7 +780,7 @@ const ProjectNavigationSidebarInner = (
         return;
       }
       const requestMeta = await services.requestMeta.getByParentId(requestId);
-      if ((requestMeta?.collapsed ?? false) === collapsed) {
+      if ((requestMeta?.collapsed ?? true) === collapsed) {
         return;
       }
       await services.requestMeta.updateOrCreateByParentId(requestId, { collapsed });
@@ -1384,12 +1390,13 @@ const ProjectNavigationSidebarInner = (
                           if (enableCollectionFocus && focusedWorkspaceId !== item.workspace._id) {
                             focusWorkspace(item.workspace._id, item.project._id);
                           }
-                          if (
-                            routeInfo?.resourceId === docId &&
-                            models.requestGroup.isRequestGroupId(docId) &&
-                            routeInfo?.routeId !== 'runner'
-                          ) {
+                          // Folder and collection rows toggle when they are already
+                          // active; a request row does the same for its examples.
+                          const isActiveRow = routeInfo?.resourceId === docId && routeInfo?.routeId !== 'runner';
+                          if (isActiveRow && models.requestGroup.isRequestGroupId(docId)) {
                             toggleRequestGroups([docId], item.workspace);
+                          } else if (isActiveRow && item.kind === 'collectionChild' && item.hasChildren) {
+                            toggleRequest(docId, !item.collapsed);
                           } else {
                             tabNavigate(
                               {

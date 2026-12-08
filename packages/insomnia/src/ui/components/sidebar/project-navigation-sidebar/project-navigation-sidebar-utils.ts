@@ -94,6 +94,20 @@ export const getSidebarItemParentId = (item: FlatItem): string | undefined => {
   }
 };
 
+// A request's examples section is open only when the request has examples, no filter is active,
+// and the user opened it; a request with no stored meta (fresh clone, import) starts collapsed.
+export const areRequestExamplesCollapsed = ({
+  requestCollapsed,
+  hasExamples,
+  activeFilter,
+  requestMetaCollapsed,
+}: {
+  requestCollapsed: boolean;
+  hasExamples: boolean;
+  activeFilter: boolean;
+  requestMetaCollapsed?: boolean;
+}): boolean => requestCollapsed || (!activeFilter && hasExamples && (requestMetaCollapsed ?? true));
+
 // Ids of the rows that have at least one expanded immediate child that can be collapsed:
 // projects with an expanded collection, and collections or folders with an expanded
 // sub-folder or an open examples section.
