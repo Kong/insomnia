@@ -77,23 +77,6 @@ export const fetchRequestGroupData = async (requestGroupId: string) => {
   return { environment, settings, clientCertificates, caCert, activeEnvironmentId, timelinePath, responseId };
 };
 
-export interface FetchRequestDataResult {
-  request: Request;
-  environment: Environment;
-  baseEnvironment: Environment;
-  activeGlobalEnvironment: Environment | undefined;
-  activeGlobalBaseEnvironment: Environment | undefined;
-  activeEnvironmentId: string;
-  settings: Settings;
-  clientCertificates: ClientCertificate[];
-  caCert: CaCertificate | undefined;
-  cookieJar: CookieJar;
-  workspace: Workspace;
-  timelinePath: string;
-  responseId: string;
-  ancestors: (Request | RequestGroup | Workspace | Project | MockRoute | MockServer)[];
-}
-
 // Intended to gather all required database objects and initialize ids
 export const fetchRequestData = async (
   requestId: string,
@@ -103,7 +86,7 @@ export const fetchRequestData = async (
   // scripts) still come from the stored request at `requestId`; the Try-it flow
   // uses this to send an unsaved copy of an example's snapshot.
   requestOverride?: Request,
-): Promise<FetchRequestDataResult> => {
+) => {
   const storedRequest = await services.request.getById(requestId);
   invariant(storedRequest, 'failed to find request ' + requestId);
   const ancestors = await db.withAncestors<Request | RequestGroup | Workspace | Project | MockRoute | MockServer>(
@@ -209,6 +192,8 @@ export const fetchMcpRequestData = async (mcpRequestId: string) => {
     responseId,
   };
 };
+
+export type FetchRequestDataResult = Awaited<ReturnType<typeof fetchRequestData>>;
 
 export const fetchWorkspaceData = async (workspaceId: string) => {
   const workspace = await services.workspace.getById(workspaceId);

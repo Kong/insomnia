@@ -17,7 +17,7 @@ import { CONTENT_TYPE_GRAPHQL } from '~/common/constants';
 import { getContentDispositionHeader } from '~/common/misc';
 import { invariant } from '~/common/utils/invariant';
 import type { ResponsePatch } from '~/main/network/libcurl-promise';
-import { executeRequest } from '~/network/execute-request';
+import { executeHttpRequest } from '~/network/execute-http-request';
 import { fetchRequestData, type SendActionRuntime } from '~/network/network';
 import { AnalyticsEvent, type ImportAttribution, importAttributionKey } from '~/ui/analytics';
 import { recordAction } from '~/ui/utils/record-action';
@@ -115,7 +115,7 @@ export const sendActionImplementation = async (options: {
   } = options;
 
   const requestData = await fetchRequestData(requestId);
-  const outcome = await executeRequest(requestData, {
+  const outcome = await executeHttpRequest(requestData, {
     transientVariables,
     runtime,
     ignoreUndefinedEnvVariable,

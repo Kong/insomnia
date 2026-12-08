@@ -1,11 +1,12 @@
 import { useMutation } from '@tanstack/react-query';
-import type { Request, Response } from 'insomnia-data';
+import type { Response } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 
 import { LARGE_RESPONSE_MB } from '~/common/constants';
-import { executeRequest,type ExecuteRequestOutcome } from '~/network/execute-request';
+import { executeHttpRequest, type ExecuteHttpRequestOutcome } from '~/network/execute-http-request';
 import { fetchRequestData } from '~/network/network';
 import { showError } from '~/ui/components/modals';
+import { buildExampleRequest } from '~/ui/utils/example-request';
 
 /**
  * Result of sending an example's snapshot. The Response is assembled in memory
@@ -18,8 +19,8 @@ export interface ExampleTryResult {
 
 /**
  * Send an example's snapshot through the normal request pipeline without
- * persisting anything. The in-memory request is the same view the example editor
- * renders, so what the user sees is what is sent.
+ * persisting anything. The editor flushes its pending patch first, so the
+ * stored snapshot is the one the user sees when Try starts.
  *
  * The after-response script is skipped: there is no persisted Response for it to
  * act on, and its writes would outlive the transient try.
@@ -27,38 +28,36 @@ export interface ExampleTryResult {
 export async function runExampleTryIt({
   requestId,
   exampleId,
-  request,
 }: {
   requestId: string;
   exampleId: string;
-  // The request as the editor currently shows it, including edits still inside
-  // the debounce window; the DB copy can be older.
-  request: Request;
 }): Promise<ExampleTryResult> {
   const [example, parentRequest] = await Promise.all([
     services.example.getById(exampleId),
     services.request.getById(requestId),
   ]);
-  if (!example || example.parentId !== requestId) {
-    throw new Error('Example not found');
+  if (!example) {
+    console.warn('[try-it] example not found', { requestId, exampleId });
+    throw new Error('This example is no longer available. It may have been deleted.');
+  }
+  if (example.parentId !== requestId) {
+    console.warn('[try-it] example no longer belongs to the request', { requestId, exampleId });
+    throw new Error('This example no longer belongs to this request.');
   }
   if (!parentRequest) {
-    throw new Error('Request not found');
-  }
-  // The snapshot is what gets sent, so the gate reads it rather than the stored parent: an
-  // example's headers and body are edited independently of the request they came from.
-  if (!models.example.canHostExamples({ body: request.body, headers: request.headers })) {
-    throw new Error('Try it is only supported for plain HTTP requests');
+    console.warn('[try-it] parent request missing', { requestId, exampleId });
+    throw new Error('The request this example belongs to was deleted, so it cannot be sent.');
   }
 
+  const request = buildExampleRequest(example, parentRequest);
   const requestData = await fetchRequestData(requestId, undefined, request);
   // The pipeline writes the timeline file before it can fail, and no result points at it then,
   // so a failed or skipped try removes it here.
   const discardTimeline = () =>
     services.helpers.removeResponseFiles({ bodyPath: '', timelinePath: requestData.timelinePath }).catch(() => {});
-  let outcome: ExecuteRequestOutcome;
+  let outcome: ExecuteHttpRequestOutcome;
   try {
-    outcome = await executeRequest(requestData, { runAfterResponseScript: false });
+    outcome = await executeHttpRequest(requestData, { runAfterResponseScript: false });
   } catch (err) {
     await discardTimeline();
     throw err;

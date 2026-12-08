@@ -1,6 +1,6 @@
 import type { Example, ExamplePatch, ExampleResponse, Request } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { href, redirect, useParams } from 'react-router';
 
@@ -51,24 +51,20 @@ const ExampleRoute = () => {
     requestId: string;
     exampleId: string;
   };
-  // The mutation object is recreated per render; the bound `mutate` is stable,
-  // which keeps the flush callback (and its unmount effect) stable too.
-  const { mutate: updateExample } = useUpdateExample();
+  const { mutateAsync: updateExampleAsync } = useUpdateExample();
   const queryClient = useDBQueryClient();
   const example = useExampleQuery(exampleId).data;
   const parentRequest = useRequestQuery(requestId).data;
   const tryExample = useTryExample();
-  const { mutate: runTryExample } = tryExample;
+  const { mutateAsync: runTryExample } = tryExample;
   const direction = usePaneDirection();
 
   const request = useMemo(
     () => (example && parentRequest ? buildExampleRequest(example, parentRequest) : undefined),
     [example, parentRequest],
   );
-  // The snapshot is what gets sent, so the gate reads it rather than the stored parent.
-  const canTryIt = Boolean(
-    request && models.example.canHostExamples({ body: request.body, headers: request.headers }),
-  );
+  // The snapshot is what gets sent; the editor is the only entry point, so it gates Try.
+  const canTryIt = Boolean(request && models.example.canHostExamples(request));
   // Try it's response exists only in memory, so nothing else owns its body and timeline files:
   // delete them when the result is replaced or the tab closes. A send that finishes after the tab
   // closed never reaches the effect below, so its result is cleaned from the mutation callback.
@@ -91,37 +87,47 @@ const ExampleRoute = () => {
     }
     return () => removeTryResponseFiles(result.response);
   }, [tryExample.data, removeTryResponseFiles]);
-  const tryIt = useCallback(() => {
-    if (!request) {
-      return;
-    }
-    services.stats.incrementExecutedRequests();
-    runTryExample(
-      { requestId, exampleId, request },
-      {
-        onSuccess: result => {
-          if (!isMountedRef.current) {
-            removeTryResponseFiles(result.response);
-          }
-        },
-      },
-    );
-  }, [exampleId, removeTryResponseFiles, request, requestId, runTryExample]);
-
-  const writePendingPatch = useCallback(() => {
+  const writePendingPatch = useCallback(async () => {
     const pendingKey = exampleKeys.pendingPatch(exampleId);
     const patch = queryClient.getQueryData<ExamplePatch>(pendingKey);
-    queryClient.removeQueries({ queryKey: pendingKey, exact: true });
-    // A debounced write can fire after the example is deleted; the cache entry
-    // is the live answer to "is it still there".
-    if (patch && queryClient.getQueryData(exampleKeys.byId(exampleId))) {
-      updateExample({ exampleId, patch });
+    if (!patch || !queryClient.getQueryData(exampleKeys.byId(exampleId))) return true;
+    try {
+      await updateExampleAsync({ exampleId, patch });
+    } catch {
+      // Stays pending for the next flush; the mutation already reported the error.
+      return false;
     }
-  }, [exampleId, queryClient, updateExample]);
+    if (queryClient.getQueryData(pendingKey) === patch) {
+      queryClient.removeQueries({ queryKey: pendingKey, exact: true });
+    }
+    return true;
+  }, [exampleId, queryClient, updateExampleAsync]);
   // Typing patches the snapshot on every keystroke; one write per keystroke would
   // rewrite the whole document, canned response body included. The hook coalesces
   // edits into one write per pause and flushes the last one on unmount.
   const schedulePatch = useDebouncedCallback(writePendingPatch);
+
+  const [isTrying, setIsTrying] = useState(false);
+  const tryIt = useCallback(async () => {
+    if (!request || isTrying) return;
+    setIsTrying(true);
+    try {
+      if (!(await writePendingPatch())) return;
+      services.stats.incrementExecutedRequests();
+      await runTryExample(
+        { requestId, exampleId },
+        {
+          onSuccess: result => {
+            if (!isMountedRef.current) {
+              removeTryResponseFiles(result.response);
+            }
+          },
+        },
+      ).catch(() => {});
+    } finally {
+      setIsTrying(false);
+    }
+  }, [exampleId, isTrying, removeTryResponseFiles, request, requestId, runTryExample, writePendingPatch]);
 
   const patchExample = useCallback(
     (patch: ExamplePatch) => {
@@ -178,9 +184,13 @@ const ExampleRoute = () => {
       <div className="new-sidebar flex h-full w-full flex-col text-(--color-font)">
         <OrganizationTabList currentPage="debug" />
         <WorkspacePaneHeader hasSettings />
-        <PanelGroup autoSaveId="insomnia-example-panels" className="min-h-0 flex-1 text-(--color-font)" direction={direction}>
+        <PanelGroup
+          autoSaveId="insomnia-example-panels"
+          className="min-h-0 flex-1 text-(--color-font)"
+          direction={direction}
+        >
           <Panel minSize={10} className="pane-one theme--pane">
-            <ExampleRequestPane canTryIt={canTryIt} onTryIt={tryIt} />
+            <ExampleRequestPane canTryIt={canTryIt} onTryIt={tryIt} isSending={isTrying} />
           </Panel>
           <PanelResizeHandle
             className={direction === 'horizontal' ? 'h-full w-px bg-(--hl-md)' : 'h-px w-full bg-(--hl-md)'}

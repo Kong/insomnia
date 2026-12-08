@@ -58,7 +58,7 @@ export interface ExecuteRequestOptions {
 
 export type ExecutedResponsePatch = ResponsePatch & { requestTestResults?: RequestTestResult[] };
 
-export type ExecuteRequestOutcome =
+export type ExecuteHttpRequestOutcome =
   | {
       kind: 'error';
       stage: 'pre-request' | 'send' | 'after-response';
@@ -75,10 +75,10 @@ export type ExecuteRequestOutcome =
       nextRequestIdOrName?: string;
     };
 
-export const executeRequest = async (
+export const executeHttpRequest = async (
   requestData: FetchRequestDataResult,
   options: ExecuteRequestOptions = {},
-): Promise<ExecuteRequestOutcome> => {
+): Promise<ExecuteHttpRequestOutcome> => {
   const {
     userUploadEnvironment,
     ignoreUndefinedEnvVariable,

@@ -12,6 +12,7 @@ export const buildExampleRequest = (example: Example, parentRequest: Request): R
   ...parentRequest,
   ...example.request,
   authentication: models.request.init().authentication,
+  // Execution identity for timers, cancellation and scripts; not a stored Request.
   _id: example._id,
   parentId: example.parentId,
   type: models.request.type,

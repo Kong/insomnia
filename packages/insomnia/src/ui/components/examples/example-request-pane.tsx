@@ -46,7 +46,15 @@ const PaneTab = ({ id, label, count, hasMarker }: { id: string; label: string; c
   </Tab>
 );
 
-export const ExampleRequestPane = ({ canTryIt, onTryIt }: { canTryIt: boolean; onTryIt: () => void }) => {
+export const ExampleRequestPane = ({
+  canTryIt,
+  onTryIt,
+  isSending,
+}: {
+  canTryIt: boolean;
+  onTryIt: () => void;
+  isSending: boolean;
+}) => {
   const { exampleId, description, request, patchExample, patchExampleRequest } = useExampleEditorContext()!;
   const { settings } = useRootLoaderData()! as { settings: Settings };
   const environmentId = useWorkspaceLoaderData()!.activeEnvironment?._id ?? '';
@@ -60,7 +68,7 @@ export const ExampleRequestPane = ({ canTryIt, onTryIt }: { canTryIt: boolean; o
   };
 
   useDocBodyKeyboardShortcuts({
-    request_send: canTryIt ? onTryIt : () => {},
+    request_send: canTryIt && !isSending ? onTryIt : () => {},
   });
 
   const createRequestFromExample = async () => {
@@ -129,8 +137,10 @@ export const ExampleRequestPane = ({ canTryIt, onTryIt }: { canTryIt: boolean; o
             <div className="flex self-stretch">
               <button
                 onClick={onTryIt}
-                disabled={!canTryIt}
-                title={canTryIt ? undefined : 'Try it is only supported for plain HTTP requests'}
+                disabled={!canTryIt || isSending}
+                title={
+                  isSending ? 'Sending…' : canTryIt ? undefined : 'Try it is only supported for plain HTTP requests'
+                }
                 className="rounded-l-sm bg-(--color-surprise) px-(--padding-md) text-(--color-font-surprise) disabled:opacity-50"
                 type="button"
               >
