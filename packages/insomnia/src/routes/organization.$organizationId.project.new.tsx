@@ -75,7 +75,12 @@ export const reportGitProjectCount = async (organizationId: string, sessionId: s
 export const reportDiscoverableGitProject = async (
   organizationId: string,
   sessionId: string,
-  { name, uri, shareWithOrganization, discoverableGitProjectId }: CreateProjectData,
+  {
+    name,
+    uri,
+    shareWithOrganization,
+    discoverableGitProjectId,
+  }: Pick<CreateProjectData, 'name' | 'uri' | 'shareWithOrganization' | 'discoverableGitProjectId'>,
 ) => {
   // Never send a password or token embedded in the URL; the server strips it too.
   const remoteUrl = uri ? sanitizeGitRemoteUrl(uri) : null;

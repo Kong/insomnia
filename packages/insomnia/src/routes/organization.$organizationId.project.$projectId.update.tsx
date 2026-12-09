@@ -5,7 +5,7 @@ import { href } from 'react-router';
 import { database } from '~/common/database';
 import { projectLock, regenerateProjectDocIds } from '~/common/project';
 import { invariant } from '~/common/utils/invariant';
-import { reportGitProjectCount } from '~/routes/organization.$organizationId.project.new';
+import { reportDiscoverableGitProject, reportGitProjectCount } from '~/routes/organization.$organizationId.project.new';
 import { initializeLocalBackendProjectAndMarkForSync, pushSnapshotOnInitialize } from '~/sync/vcs/initialize-backend-project';
 import { AnalyticsEvent } from '~/ui/analytics';
 import { showToast } from '~/ui/components/toast-notification';
@@ -22,6 +22,8 @@ interface UpdateProjectInputData {
   ref?: string;
   connectRepositoryLater?: boolean;
   selectedAuthorEmail?: string | null;
+  /** Share the project with the organization when it is connected to a repository for the first time. */
+  shareWithOrganization?: boolean;
 }
 
 /**
@@ -358,6 +360,15 @@ export async function clientAction({ request, params }: Route.ClientActionArgs) 
             error: errors.join(', '),
           };
         }
+
+        // Converting a project to Git and cloning creates a Git project, so it is shared like a new one.
+        if (sessionId) {
+          void reportDiscoverableGitProject(organizationId, sessionId, {
+            name,
+            uri: projectData.uri,
+            shareWithOrganization: projectData.shareWithOrganization,
+          });
+        }
       }
 
       reportGitProjectCount(organizationId, sessionId);
@@ -379,13 +390,23 @@ export async function clientAction({ request, params }: Route.ClientActionArgs) 
       !projectData.connectRepositoryLater
     ) {
       invariant(projectData.credentialsId, 'Credentials ID is required to clone git repository');
-      await window.main.git.updateGitRepo({
+      // Connecting a "connect later" project creates its Git project, so it is shared like a new one.
+      // Re-authenticating an already connected repository is not.
+      const isFirstConnection = project.gitRepositoryId === models.project.EMPTY_GIT_PROJECT_ID;
+      const updateResult = await window.main.git.updateGitRepo({
         projectId: project._id,
         uri: projectData.uri ?? '',
         credentialsId: projectData.credentialsId,
         ref: projectData.ref,
         selectedAuthorEmail,
       });
+      if (isFirstConnection && !updateResult?.errors && sessionId) {
+        void reportDiscoverableGitProject(organizationId, sessionId, {
+          name,
+          uri: projectData.uri,
+          shareWithOrganization: projectData.shareWithOrganization,
+        });
+      }
 
       showToast({
         title: 'Project updated',

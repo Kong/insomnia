@@ -30,6 +30,11 @@ import { useGitProviderEmailsLoaderFetcher } from '~/routes/git-provider.emails'
 import type { GitProviderOption } from '~/sync/git/providers/types';
 import { GitConnectionInfo } from '~/ui/components/git/connection-info';
 import { GitOauthAuthBanner } from '~/ui/components/git/git-oauth-auth-banner';
+import {
+  getGitProjectShareMode,
+  GitProjectShareOption,
+  shouldShareWithOrganization,
+} from '~/ui/components/project/git-project-discovery';
 import { GitRepoForm } from '~/ui/components/project/git-repo-form';
 import { GitRepoScanResult } from '~/ui/components/project/git-repo-scan-result';
 import { ProjectTypeSelect } from '~/ui/components/project/project-type-select';
@@ -120,6 +125,7 @@ export const ProjectSettingsForm: FC<Props> = ({
     credentialsId?: string;
     connectRepositoryLater?: boolean;
     selectedAuthorEmail?: string | null;
+    shareWithOrganization?: boolean;
   }>({
     name: project?.name || defaultProjectName,
     uri: gitRepository?.uri || '',
@@ -190,6 +196,7 @@ export const ProjectSettingsForm: FC<Props> = ({
         projectData: {
           ...projectData,
           storageType,
+          shareWithOrganization: shouldShareWithOrganization(shareMode, projectData.shareWithOrganization),
         },
       });
     };
@@ -229,6 +236,17 @@ export const ProjectSettingsForm: FC<Props> = ({
   const selectedProvider = providers.find(p => p.type === selectedCredential?.provider);
 
   const hideActionButtons = storageType === 'git' && !projectData.connectRepositoryLater && credentials.length === 0;
+
+  // Connecting a project to a repository for the first time, either a "connect later" Git project or a
+  // local or Cloud Sync project converted to Git, is offered for sharing like a new Git project.
+  const isFirstGitConnection =
+    storageType === 'git' &&
+    !projectData.connectRepositoryLater &&
+    (isSwitchingStorageType(project!, storageType) ||
+      project?.gitRepositoryId === models.project.EMPTY_GIT_PROJECT_ID);
+  const shareMode = isFirstGitConnection
+    ? getGitProjectShareMode(discoverableGitProjects, projectData.uri, false)
+    : 'none';
 
   // Switching to git (or reconnecting an empty/unauthenticated git project) scans
   // the remote for files first; every other case updates directly.
@@ -722,8 +740,16 @@ export const ProjectSettingsForm: FC<Props> = ({
       {/* Actions */}
 
       {activeView === 'project' && !hideActionButtons && (
-        <div className="flex w-full items-center justify-end gap-2 px-0.5">
-          <div className="flex items-center gap-2">
+        <div className="flex w-full flex-col gap-3 px-0.5">
+          {shareMode !== 'none' && !isGitCredentialInvalid && (
+            <GitProjectShareOption
+              mode={shareMode}
+              organizationName={organizationName}
+              isSelected={projectData.shareWithOrganization !== false}
+              onChange={shareWithOrganization => setProjectData(prev => ({ ...prev, shareWithOrganization }))}
+            />
+          )}
+          <div className="flex items-center gap-2 self-end">
             {onCancel && (
               <Button
                 onPress={onCancel}
