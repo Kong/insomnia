@@ -138,6 +138,30 @@ export function isApiSpecScanResult(scanResult: ScanResult) {
   );
 }
 
+// Import collection-level properties into existing workspace, only when override is enabled or the existing workspace setting is empty.
+export function getCollectionPropertiesToApply(
+  imported: Workspace,
+  existing: Workspace,
+  override: boolean,
+): Partial<Workspace> {
+  const isEmptyValue = (v: unknown) => !v || (typeof v === 'object' && Object.keys(v).length === 0);
+
+  const COLLECTION_PROPERTY_KEYS: (keyof Workspace)[] = [
+    'description',
+    'preRequestScript',
+    'afterResponseScript',
+    'authentication',
+  ];
+  const result: Record<string, any> = {};
+  for (const key of COLLECTION_PROPERTY_KEYS) {
+    if (isEmptyValue(imported[key])) continue;
+    if (override || isEmptyValue(existing[key])) {
+      result[key] = imported[key];
+    }
+  }
+  return result;
+}
+
 export function requiresNewWorkspace(scanResult: ScanResult) {
   return (
     isApiSpecScanResult(scanResult) ||
@@ -442,23 +466,11 @@ export const importResourcesToWorkspace = async ({
           ...(toImport.headers?.length ? { headers: [...(existingWorkspace.headers ?? []), ...toImport.headers] } : {}),
         });
       }
-      // Apply imported collection-level properties when overrideCollectionProperties is true or when the existing workspace has no value for the settings
-      const canApply = (existingIsEmpty: boolean) => overrideCollectionProperties || existingIsEmpty;
-      const propertiesToApply = {
-        ...(toImport.description && canApply(!existingWorkspace.description)
-          ? { description: toImport.description }
-          : {}),
-        ...(toImport.preRequestScript && canApply(!existingWorkspace.preRequestScript)
-          ? { preRequestScript: toImport.preRequestScript }
-          : {}),
-        ...(toImport.afterResponseScript && canApply(!existingWorkspace.afterResponseScript)
-          ? { afterResponseScript: toImport.afterResponseScript }
-          : {}),
-        ...(Object.keys(toImport.authentication ?? {}).length &&
-        canApply(!Object.keys(existingWorkspace.authentication ?? {}).length)
-          ? { authentication: toImport.authentication }
-          : {}),
-      };
+      const propertiesToApply = getCollectionPropertiesToApply(
+        toImport,
+        existingWorkspace,
+        overrideCollectionProperties,
+      );
       if (Object.keys(propertiesToApply).length > 0) {
         existingWorkspace = await services.workspace.update(existingWorkspace, propertiesToApply);
       }
