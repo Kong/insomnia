@@ -78,6 +78,7 @@ import { RepoFileWatcherRegistry, type WatcherNotifier } from '../sync/git/repo-
 import { routableFSClient } from '../sync/git/routable-fs-client';
 import { shallowClone } from '../sync/git/shallow-clone';
 import { AnalyticsEvent, trackAnalyticsEvent } from './analytics';
+import { enforceGitRepoPolicy, notifyGitRepoPolicyUnverified, readGitOriginUrl } from './git-repo-policy';
 import { ipcMainHandle } from './ipc/electron';
 import { writeFileWithinDir } from './safe-fs-write';
 
@@ -1353,6 +1354,7 @@ const recursivelyFindInsomniaFiles = async (
 
 // Actions
 export const initGitRepoCloneAction = async ({
+  organizationId,
   uri,
   credentialsId,
   ref,
@@ -1378,6 +1380,11 @@ export const initGitRepoCloneAction = async ({
       errors: string[];
     }
 > => {
+  const policy = await enforceGitRepoPolicy({ organizationId, uri });
+  if (policy.errors) {
+    return { errors: policy.errors };
+  }
+
   const repoSettingsPatch: Partial<GitRepository> = {};
   repoSettingsPatch.uri = parseGitToHttpsURL(uri);
 
@@ -1471,6 +1478,14 @@ export const cloneGitRepoAction = async ({
   directory?: string | null;
 }) => {
   try {
+    const policy = await enforceGitRepoPolicy({ organizationId, uri });
+    if (policy.errors) {
+      return { errors: policy.errors };
+    }
+    if (policy.unverified) {
+      notifyGitRepoPolicyUnverified();
+    }
+
     const repoSettingsPatch: Partial<GitRepository> = {};
     repoSettingsPatch.uri = parseGitToHttpsURL(uri);
 
@@ -1964,6 +1979,18 @@ export const openGitRepoAction = async ({
       return { errors: [`A project is already connected to this folder: ${resolvedDirectory}`] };
     }
 
+    // Checked read-only before anything is created, so a denied folder is left untouched.
+    const policy = await enforceGitRepoPolicy({
+      organizationId,
+      uri: await readGitOriginUrl(resolvedDirectory),
+    });
+    if (policy.errors) {
+      return { errors: policy.errors };
+    }
+    if (policy.unverified) {
+      notifyGitRepoPolicyUnverified();
+    }
+
     const bufferId = await database.bufferChanges();
 
     const gitRepository = await services.gitRepository.create({
@@ -2251,11 +2278,13 @@ export const updateGitRepoAction = async ({
 }) => {
   try {
     let gitRepositoryId: string | null | undefined = null;
+    let organizationId: string | undefined;
     const gitURI = parseGitToHttpsURL(uri);
 
     if (workspaceId) {
       const workspace = await services.workspace.getById(workspaceId);
       invariant(workspace, 'Workspace not found');
+      organizationId = (await services.project.getById(workspace.parentId))?.parentId;
 
       const workspaceMeta = await services.workspaceMeta.getByParentId(workspaceId);
       gitRepositoryId = workspaceMeta?.gitRepositoryId;
@@ -2263,7 +2292,19 @@ export const updateGitRepoAction = async ({
       const project = await services.project.getById(projectId);
       invariant(project, 'Project not found');
       gitRepositoryId = project.gitRepositoryId;
+      organizationId = project.parentId;
     }
+
+    const enforcePolicy = async () => {
+      if (!organizationId) {
+        return null;
+      }
+      const policy = await enforceGitRepoPolicy({ organizationId, uri });
+      if (!policy.errors && policy.unverified) {
+        notifyGitRepoPolicyUnverified();
+      }
+      return policy.errors ?? null;
+    };
 
     let gitRepository: GitRepository | undefined;
 
@@ -2271,7 +2312,19 @@ export const updateGitRepoAction = async ({
       const effectiveId = models.project.decodeRepoId(gitRepositoryId);
       gitRepository = await services.gitRepository.getById(effectiveId);
       invariant(gitRepository, 'GitRepository not found');
+
+      if (gitRepository.uri !== gitURI) {
+        const errors = await enforcePolicy();
+        if (errors) {
+          return { errors };
+        }
+      }
     } else {
+      const errors = await enforcePolicy();
+      if (errors) {
+        return { errors };
+      }
+
       const newRepo: Partial<GitRepository> = {
         uri: gitURI,
         credentialsId: credentialsId,
