@@ -12,6 +12,7 @@ import { fetchRequestData } from '~/network/network';
 import { showError } from '~/ui/components/modals';
 import { useDBQueryClient } from '~/ui/context/app/insomnia-app-data-context';
 import { buildExampleRequest } from '~/ui/utils/example-request';
+import { trackExampleTryExecuted } from '~/ui/utils/example-telemetry';
 
 import { useFlushExamplePatch } from './use-example-mutations';
 import { useDBQuery } from './use-query';
@@ -25,6 +26,11 @@ export interface ExampleTryResult {
   timeline: string[];
 }
 
+export interface ExampleTryAnalytics {
+  projectId: string;
+  collectionId: string;
+}
+
 /**
  * Send an example's snapshot through the normal request pipeline without
  * persisting anything. The editor flushes its pending patch first, so the
@@ -36,9 +42,11 @@ export interface ExampleTryResult {
 export async function runExampleTryIt({
   requestId,
   exampleId,
+  analytics,
 }: {
   requestId: string;
   exampleId: string;
+  analytics?: ExampleTryAnalytics;
 }): Promise<ExampleTryResult> {
   const [example, parentRequest] = await Promise.all([
     services.example.getById(exampleId),
@@ -92,6 +100,13 @@ export async function runExampleTryIt({
   if (length <= LARGE_RESPONSE_MB * 1024 * 1024) {
     const buffer = await services.helpers.getResponseBodyBuffer(response);
     response.bodyBuffer = typeof buffer === 'string' ? undefined : buffer;
+  }
+
+  if (analytics) {
+    trackExampleTryExecuted(
+      { response },
+      { ...analytics, requestId, exampleId, request, hasDescription: Boolean(example.description) },
+    );
   }
 
   return { response, timeline };
@@ -148,9 +163,11 @@ const watchRemovals = (queryClient: QueryClient) => {
 export const useTryExample = ({
   requestId,
   exampleId,
+  analytics,
 }: {
   requestId: string;
   exampleId: string;
+  analytics?: ExampleTryAnalytics;
 }) => {
   const queryClient = useDBQueryClient();
   const flush = useFlushExamplePatch(exampleId);
@@ -180,7 +197,7 @@ export const useTryExample = ({
       if (!(await flush())) return;
       queryClient.setQueryData<TryExampleState>(queryKey, previous => ({ ...previous, isPending: true }));
       services.stats.incrementExecutedRequests();
-      const result = await runExampleTryIt({ requestId, exampleId });
+      const result = await runExampleTryIt({ requestId, exampleId, analytics });
       if (!hasEntry()) {
         // Removed while the send was in flight: no pane will ever show it.
         removeResultFiles(result);

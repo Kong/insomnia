@@ -99,7 +99,10 @@ export const RequestActionsDropdown = ({
 
   const addExample = async () => {
     try {
-      const example = await createExampleMutation.mutateAsync({ requestId: request._id });
+      const example = await createExampleMutation.mutateAsync({
+        requestId: request._id,
+        analytics: { projectId, collectionId: workspaceId, source: 'request-menu' },
+      });
       navigate(buildResourceUrl({ organizationId, projectId, workspaceId, resource: example }));
     } catch {
       // The mutation has already reported the failure.

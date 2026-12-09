@@ -73,7 +73,11 @@ export const ExampleRequestPane = ({
 
   const createRequestFromExample = async () => {
     try {
-      const created = await createRequestFromExampleMutation.mutateAsync({ exampleId, parentId: request.parentId });
+      const created = await createRequestFromExampleMutation.mutateAsync({
+        exampleId,
+        parentId: request.parentId,
+        analytics: { projectId, collectionId: workspaceId, source: 'example-pane' },
+      });
       navigate(buildResourceUrl({ organizationId, projectId, workspaceId, resource: created }));
     } catch {
       // The mutation has already reported the failure.

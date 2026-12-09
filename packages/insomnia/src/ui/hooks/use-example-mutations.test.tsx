@@ -14,8 +14,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const testState = vi.hoisted(() => ({
   showError: vi.fn(),
+  trackAnalyticsEvent: vi.fn(),
   queryClient: null as QueryClient | null,
 }));
+
+window.main = { trackAnalyticsEvent: testState.trackAnalyticsEvent } as unknown as typeof window.main;
 
 vi.mock('~/ui/components/modals', () => ({
   showError: testState.showError,

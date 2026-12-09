@@ -181,6 +181,13 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
         try {
           const example = await createExampleMutation.mutateAsync({
             requestId: activeRequest._id,
+            analytics: {
+              projectId,
+              collectionId: workspaceId,
+              source: 'response-pane',
+              hasSensitiveHeaders: sensitiveHeaders.length > 0,
+              isNonUtf8Body: isNonUtf8,
+            },
             response: {
               statusCode: activeResponse.statusCode,
               statusMessage: activeResponse.statusMessage,
