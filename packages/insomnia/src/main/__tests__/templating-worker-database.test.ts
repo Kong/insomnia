@@ -46,13 +46,12 @@ vi.mock('../prompt-bridge', () => ({ requestPromptFromRenderer: vi.fn() }));
 vi.mock('../secure-read-file', () => ({ secureReadFile: vi.fn() }));
 
 import { parsePluginPermissions } from '~/common/plugins/permissions';
+import { getPluginEntrySource, readPluginModuleMap } from '~/templating/sandbox/plugin-export-discovery';
 
 import { requestPromptFromRenderer } from '../prompt-bridge';
 import {
   _testOnlyResetMigrationWarnings,
-  getPluginEntrySource,
   maybeWarnMissingManifest,
-  readPluginModuleMap,
   resolveDbByKey,
   runPluginTagInSandbox,
 } from '../templating-worker-database';

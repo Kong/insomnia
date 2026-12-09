@@ -32,6 +32,8 @@ interface Props extends Partial<DropdownProps> {
   activeWorkspace: Workspace;
   onOpenChange: (isOpen: boolean) => void;
   onRename: () => void;
+  // Collapse the folder's immediate sub-folders; the menu item is hidden when omitted
+  onCollapseAll?: () => void;
   onDelete: () => void;
 }
 
@@ -41,6 +43,7 @@ export const RequestGroupActionsDropdown = ({
   isOpen,
   onOpenChange,
   onRename,
+  onCollapseAll,
   onDelete,
   activeProject,
   activeWorkspace,
@@ -327,6 +330,17 @@ export const RequestGroupActionsDropdown = ({
           icon: 'wrench',
           action: () => setIsSettingsModalOpen(true),
         },
+        ...(onCollapseAll
+          ? [
+              {
+                id: 'CollapseAll',
+                name: 'Collapse All',
+                icon: 'down-left-and-up-right-to-center' as IconName,
+                hint: hotKeyRegistry.sidebar_collapseAll,
+                action: onCollapseAll,
+              },
+            ]
+          : []),
         {
           id: 'Delete',
           name: 'Delete',

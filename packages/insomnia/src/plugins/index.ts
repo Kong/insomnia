@@ -73,7 +73,9 @@ async function discoverUserPluginExports(
   if (__IS_RENDERER__) {
     return (await fetchFromTemplateWorkerDatabase('plugin.discoverUserPluginExports', body)) as PluginExportManifest;
   }
-  const { discoverUserPluginExportsForLoader } = await import('~/main/templating-worker-database');
+  // Dynamic import so the renderer (plugin-window) bundle can dead-code-eliminate the main-only
+  // QuickJS sandbox discovery module behind `__IS_RENDERER__`.
+  const { discoverUserPluginExportsForLoader } = await import('~/templating/sandbox/plugin-export-discovery');
   return discoverUserPluginExportsForLoader(body);
 }
 

@@ -17,6 +17,8 @@ interface WorkspaceNodeProps {
   highlighted?: boolean;
   nodeRef?: Ref<HTMLDivElement> | ((node: HTMLDivElement | null) => void);
   onRename: () => void;
+  // Collapse the collection's top-level folders; omitted when none are expanded
+  onCollapseAll?: () => void;
   onDelete: () => void;
 }
 
@@ -28,6 +30,7 @@ export const WorkspaceNode = ({
   highlighted,
   nodeRef,
   onRename,
+  onCollapseAll,
   onDelete,
 }: WorkspaceNodeProps) => {
   const { doc, collapsed, project, organizationId, hasUncommittedChanges, hasUnpushedChanges } = item;
@@ -84,6 +87,7 @@ export const WorkspaceNode = ({
           isOpen={isContextMenuOpen}
           onOpenChange={setIsContextMenuOpen}
           onRename={onRename}
+          onCollapseAll={onCollapseAll}
           onDelete={onDelete}
         />
       </div>
