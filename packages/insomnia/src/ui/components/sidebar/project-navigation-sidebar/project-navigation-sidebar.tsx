@@ -42,6 +42,7 @@ import { SidebarFocusOnboarding } from '~/ui/components/sidebar/project-navigati
 import { UnsyncedWorkspaceNode } from '~/ui/components/sidebar/project-navigation-sidebar/unsynced-workspace-node';
 import { useProjectNavigationSidebarData } from '~/ui/components/sidebar/project-navigation-sidebar/use-navigation-sidebar-data';
 import { useDBQueryClient } from '~/ui/context/app/insomnia-app-data-context';
+import { useConnectedGitRepoUris } from '~/ui/hooks/data/use-connected-git-repos';
 import { useDiscoverableGitProjects } from '~/ui/hooks/use-discoverable-git-projects';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
 import { useRemoteFilesByProjectId } from '~/ui/hooks/use-remote-files';
@@ -176,15 +177,17 @@ const ProjectNavigationSidebarInner = (
   // (deduped with the project view). Refresh is handled inside the hook via CLOUD_SYNC_FILE_CHANGE.
   const unsyncedFilesByProjectId = useRemoteFilesByProjectId(organizationId, organizationProjects);
 
-  // Git projects other members shared with the organization, listed after the local projects until cloned here.
+  // Git projects other members shared with the organization, listed after the local projects until the
+  // repository is cloned on this machine, in this or any other organization.
   const { projects: discoverableGitProjects } = useDiscoverableGitProjects(organizationId);
+  const connectedGitRepoUris = useConnectedGitRepoUris();
   const unclonedDiscoverableGitProjects = useMemo(
     () =>
-      getUnclonedDiscoverableGitProjects(
-        discoverableGitProjects,
-        organizationProjects.map(p => p.gitRepository?.uri || '').filter(Boolean),
-      ),
-    [discoverableGitProjects, organizationProjects],
+      getUnclonedDiscoverableGitProjects(discoverableGitProjects, [
+        ...connectedGitRepoUris,
+        ...organizationProjects.map(p => p.gitRepository?.uri || '').filter(Boolean),
+      ]),
+    [discoverableGitProjects, connectedGitRepoUris, organizationProjects],
   );
 
   useEffect(() => {

@@ -26,6 +26,11 @@ export const cloudCredentialKeys = {
   all: ['cloudCredentials'],
 };
 
+// Git repositories connected to a local project in any organization.
+export const connectedGitRepoKeys = {
+  all: ['connectedGitRepos'],
+};
+
 const COLLECTION_REQUEST_DOC_TYPES: string[] = [
   models.request.type,
   models.grpcRequest.type,
@@ -249,6 +254,7 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
   const organizationIdsToRevalidate = new Set<string>();
   const workspaceIdsToRevalidate = new Set<string>();
   let shouldRevalidateCloudCredentials = false;
+  let shouldRevalidateConnectedGitRepos = false;
 
   // We do not use the patches here because some db operations do not contain patches like git repo file watcher
   for (const [event, doc] of changes) {
@@ -260,6 +266,10 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
 
     if (!MONITOR_DOC_TYPES.includes(doc.type)) {
       continue;
+    }
+
+    if (doc.type === models.project.type || doc.type === models.gitRepository.type) {
+      shouldRevalidateConnectedGitRepos = true;
     }
 
     if (doc.type === models.project.type) {
@@ -392,5 +402,8 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
   );
   if (shouldRevalidateCloudCredentials) {
     queryClient.invalidateQueries({ queryKey: cloudCredentialKeys.all, refetchType: 'all' });
+  }
+  if (shouldRevalidateConnectedGitRepos) {
+    queryClient.invalidateQueries({ queryKey: connectedGitRepoKeys.all, refetchType: 'all' });
   }
 }
