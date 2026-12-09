@@ -4,12 +4,12 @@ import { models, services } from 'insomnia-data';
 import { useCallback, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 
+import { getRouteTabLocationUpdate } from '~/ui/components/tabs/tab-location';
 import { formatMethodName, getRequestMethodShortHand } from '~/ui/components/tags/method-tag';
 import { showResourceNotFoundToast } from '~/ui/components/toast-notification';
 
 import { useDocBodyKeyboardShortcuts } from '../components/keydown-binder';
-import type { BaseTab, TabType } from '../components/tabs/tab';
-import { useInsomniaTabContext } from '../context/app/insomnia-tab-context';
+import { type BaseTab, type TabType, useInsomniaTabContext } from '../context/app/insomnia-tab-context';
 import {
   buildResourceUrl,
   type InsomniaNavigationRouteInfo,
@@ -113,6 +113,34 @@ const buildRunnerTab = ({
   };
 };
 
+export const buildKonnectDebuggerTabId = (projectId: string) => `konnect_debugger_${projectId}`;
+
+// The Konnect debugger tab belongs to a project (one global debug session per project), not to a workspace
+const buildKonnectDebuggerTab = async ({
+  organizationId,
+  projectId,
+}: {
+  organizationId: string;
+  projectId: string;
+}): Promise<BaseTab> => {
+  const project = await services.project.getById(projectId);
+  if (!project) {
+    throw new Error(`Project not found: ${projectId}`);
+  }
+
+  return {
+    type: 'konnectDebugger',
+    id: buildKonnectDebuggerTabId(project._id),
+    name: 'Debugger',
+    url: `/organization/${organizationId}/project/${project._id}/konnect-debugger`,
+    organizationId,
+    projectId: project._id,
+    workspaceId: '',
+    projectName: project.name,
+    workspaceName: '',
+  };
+};
+
 const buildTabUrlFromResource = ({
   resource,
   organizationId,
@@ -212,6 +240,12 @@ const buildTabFromNavigation = async (
 ): Promise<BaseTab | null> => {
   const { project, workspace, resource } = await getNavigationResources();
 
+  if (routeInfo.routeId === 'project:konnect-debugger') {
+    return project
+      ? await buildKonnectDebuggerTab({ organizationId: routeInfo.organizationId, projectId: project._id })
+      : null;
+  }
+
   if (!project || !workspace || !resource || models.project.isProject(resource)) {
     return null;
   }
@@ -238,6 +272,10 @@ const buildTabFromNavigation = async (
 };
 
 const getNavigationTabId = async (routeInfo?: InsomniaNavigationRouteInfo | null) => {
+  if (routeInfo?.routeId === 'project:konnect-debugger' && routeInfo.projectId) {
+    return buildKonnectDebuggerTabId(routeInfo.projectId);
+  }
+
   if (!routeInfo || !routeInfo.workspaceId || !routeInfo.resourceId) {
     return null;
   }
@@ -312,22 +350,49 @@ export const useTabNavigate = () => {
   return tabNavigate;
 };
 
+export const useOpenKonnectDebuggerTab = () => {
+  const navigate = useNavigate();
+  const { addTab } = useInsomniaTabContext();
+  return useCallback(
+    async (organizationId: string, projectId: string) => {
+      const tab = await buildKonnectDebuggerTab({ organizationId, projectId });
+      addTab(tab);
+      navigate(tab.url);
+    },
+    [addTab, navigate],
+  );
+};
+
 export const useInsomniaTab = ({ organizationId }: InsomniaTabProps) => {
-  const { appTabsRef, changeActiveTab, closeTabById, addTemporaryTab } = useInsomniaTabContext();
+  const { appTabsRef, changeActiveTab, closeTabById, addTemporaryTab, updateTabById } = useInsomniaTabContext();
   const { routeInfo, getNavigationResources } = useInsomniaNavigation();
 
   // Sync active tab with current route (only activates existing tabs, or creates/updates temporary tab if no match)
   useEffect(() => {
-    const currentOrgTab = appTabsRef?.current?.[organizationId];
-    const currentTabList = currentOrgTab?.tabList;
-    const currentActiveTabId = currentOrgTab?.activeTabId;
+    let cancelled = false;
+    // Route identity is pathname + search (runner tabs differ only by `?folder=`).
+    const routeAtStart = window.location.pathname + window.location.search;
+    // This effect syncs the tab for the route it started on. Cleanup only runs once the
+    // next route has rendered, so also compare against the live location: in between, the
+    // app has already moved on and any result would apply to a route the user left.
+    // Dropping a run is safe: `routeInfo` is derived from the same location, so every
+    // location change also re-runs this effect for the settled route.
+    const isStale = () => cancelled || window.location.pathname + window.location.search !== routeAtStart;
 
     (async () => {
       const routeTabId = await getNavigationTabId(routeInfo);
+      if (isStale()) return;
+      // Read the tab list after the await so the decision uses current state. That await
+      // is a microtask; the slow resource loads start in `buildTabFromNavigation` below,
+      // and its outcome is re-validated by `isStale()`.
+      const currentOrgTab = appTabsRef?.current?.[organizationId];
+      const currentTabList = currentOrgTab?.tabList;
+      const currentActiveTabId = currentOrgTab?.activeTabId;
       const matchingTab = (routeTabId && currentTabList?.find(tab => tab.id === routeTabId)) || null;
 
       if (!matchingTab && routeInfo) {
         const newTemporaryTab = await buildTabFromNavigation(routeInfo, getNavigationResources);
+        if (isStale()) return;
 
         if (newTemporaryTab) {
           addTemporaryTab(newTemporaryTab, { setActive: true });
@@ -335,11 +400,30 @@ export const useInsomniaTab = ({ organizationId }: InsomniaTabProps) => {
         }
       }
 
-      if (currentActiveTabId !== matchingTab?.id) {
+      if (!isStale() && currentActiveTabId !== matchingTab?.id) {
         changeActiveTab(matchingTab?.id ?? '');
       }
+
+      // The tab was stored with an old location (its resource moved while the tab wasn't synced, e.g.
+      // before an app restart) and the route guards have since redirected to the real one: persist it,
+      // so the next click doesn't go through the redirect again.
+      if (
+        matchingTab &&
+        routeInfo?.projectId &&
+        routeInfo.workspaceId &&
+        (matchingTab.projectId !== routeInfo.projectId || matchingTab.workspaceId !== routeInfo.workspaceId)
+      ) {
+        const update = await getRouteTabLocationUpdate(matchingTab, await getNavigationResources());
+        if (!isStale() && update) {
+          updateTabById?.(update.id, update.fields);
+        }
+      }
     })();
-  }, [addTemporaryTab, appTabsRef, changeActiveTab, getNavigationResources, organizationId, routeInfo]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [addTemporaryTab, appTabsRef, changeActiveTab, getNavigationResources, organizationId, routeInfo, updateTabById]);
 
   // Keyboard shortcut to close current tab
   useDocBodyKeyboardShortcuts({

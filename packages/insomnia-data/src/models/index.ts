@@ -6,6 +6,9 @@ export * from './db-models';
 
 export * as organization from './organization';
 
+export * from './utils/ignore-keys';
+export { getEncryptedFieldPathsByType, getEncryptedFieldPathsForType } from './encrypted-field-paths';
+
 // Type assertion to ensure dbModels has the expected structure
 dbModels satisfies Record<
   string,
@@ -103,6 +106,7 @@ export const getAllDescendantMap = (): Partial<Record<AllTypes, AllTypes[]>> => 
       dbModels.oAuth2Token.type,
     ],
     [dbModels.request.type]: [
+      dbModels.example.type,
       dbModels.requestMeta.type,
       dbModels.response.type,
       dbModels.requestVersion.type,

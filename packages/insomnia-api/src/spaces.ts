@@ -14,6 +14,8 @@ export type { Space } from '@getinsomnia/insomnia-v3-fetch';
 interface V3ClientConfig {
   getBaseURL: () => string;
   getClientString: () => string;
+  // Extra headers added to every SDK request (e.g. the dev swimlane header).
+  getExtraHeaders?: () => Record<string, string>;
   generateRequestId: () => string;
   // Proxy-aware `fetch` used for every SDK request. Without it the SDK falls back to the
   // global `fetch`, which in the Electron main/CLI processes is Node's fetch and ignores the
@@ -43,6 +45,7 @@ function buildClient(sessionId: string): DefaultApi {
       'X-Insomnia-Client': v3Config.getClientString(),
       'X-Origin': baseURL,
       'insomnia-request-id': v3Config.generateRequestId(),
+      ...v3Config.getExtraHeaders?.(),
     },
   });
   return new DefaultApi(configuration);

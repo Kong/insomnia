@@ -4,6 +4,7 @@ import { fuzzyMatchAll } from 'insomnia-data/common';
 
 import { sortMethodMap } from '~/common/sorting';
 import type { Child } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
+import { dedupeCollectionItems } from '~/ui/utils/dedupe-collection-items';
 
 export function flattenCollectionChildren(
   workspaceId: string,
@@ -17,16 +18,7 @@ export function flattenCollectionChildren(
 
   const collection: Child[] = [];
 
-  const seenIds = new Set<string>();
-  // Dedup requests with same ID, keeping the first occurrence of each ID
-  const uniqueRequests = allRequests.filter(doc => {
-    if (seenIds.has(doc._id)) {
-      console.warn(`Duplicate request or request group ID found in workspace ${workspaceId}: ${doc._id}`);
-      return false;
-    }
-    seenIds.add(doc._id);
-    return true;
-  });
+  const uniqueRequests = dedupeCollectionItems(allRequests, doc => doc._id);
 
   // map of parentId to its direct children requests and request groups
   const requestsByParentId = new Map<string, CollectionChildDoc[]>();
@@ -86,21 +78,24 @@ export function flattenCollectionChildren(
   return collection;
 }
 
+// Docs are read straight off disk, where a field can hold a non-string value (e.g. a
+// `description` object from a Postman collection). Only strings are searchable text.
+const toSearchableText = (value: unknown): string => (typeof value === 'string' ? value : '');
+
 export function filterCollection(collection: Child[], filter: string): Child[] {
   if (!filter) return collection;
-  const filtered = collection.map(node => ({
-    ...node,
-    hidden: !fuzzyMatchAll(
-      filter,
-      [
-        node.doc.name,
-        (node.doc as { description?: string }).description ?? '',
-        ...(!models.requestGroup.isRequestGroup(node.doc) ? [(node.doc as { url?: string }).url ?? ''] : []),
-      ],
-      { splitSpace: false, loose: true },
-    )?.indexes,
-    collapsed: false,
-  }));
+  const filtered = collection.map(node => {
+    const searchableFields = [
+      toSearchableText(node.doc.name),
+      toSearchableText(node.doc.description),
+      ...(!models.requestGroup.isRequestGroup(node.doc) ? [toSearchableText(node.doc.url)] : []),
+    ];
+    return {
+      ...node,
+      hidden: !fuzzyMatchAll(filter, searchableFields, { splitSpace: false, loose: true })?.indexes,
+      collapsed: false,
+    };
+  });
   const nodeById = new Map(filtered.map(item => [item.doc._id, item]));
 
   filtered.forEach(node => {

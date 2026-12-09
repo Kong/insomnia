@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import type { HiddenBrowserWindowToMainBridgeAPI } from '../src/hidden-window-preload';
+import type { HiddenBrowserWindowToMainBridgeAPI } from '../src/entry.hidden-window-preload';
 import type { RendererToMainBridgeAPI } from '../src/main/ipc/main';
 import type { DatabaseBridgeAPI } from '../src/main/ipc/database';
 import type { DiffMatchPatch, DiffOp } from 'diff-match-patch-ts';
@@ -18,16 +18,20 @@ type RendererEnv = {
   INSOMNIA_VAULT_KEY: string | undefined;
   INSOMNIA_VAULT_SRP_SECRET: string | undefined;
   INSOMNIA_ENV: string | undefined;
+  INSOMNIA_DATA_PATH: string | undefined;
   BUILD_DATE: string | undefined;
   PORTABLE_EXECUTABLE_DIR: string | undefined;
   ALLOW_UPDATES_IN_DEV: string | undefined;
   OAUTH_REDIRECT_URL: string | undefined;
   OAUTH_RELAY_URL: string | undefined;
   INSOMNIA_API_URL: string | undefined;
+  INSOMNIA_API_LANE: string | undefined;
   INSOMNIA_MOCK_API_URL: string | undefined;
   INSOMNIA_AI_URL: string | undefined;
   KONNECT_API_URL: string | undefined;
   KONNECT_API_REGIONS: string | undefined;
+  KONNECT_CLOUD_ORIGIN: string | undefined;
+  KONG_DOCS_ORIGIN: string | undefined;
   INSOMNIA_APP_WEBSITE_URL: string | undefined;
   INSOMNIA_GITHUB_REST_API_URL: string | undefined;
   INSOMNIA_GITHUB_API_URL: string | undefined;
@@ -43,6 +47,7 @@ declare global {
     _dataServices?: Services;
     // Under contextIsolation the services Proxy can't cross the bridge; the preload exposes this flat invoke instead and the renderer rebuilds the Proxy.
     _dataServicesInvoke?: (serviceName: string, methodName: string, ...args: unknown[]) => Promise<unknown>;
+    _mainInvoke?: (domain: string, methodName: string, ...args: unknown[]) => Promise<unknown>;
     dialog: Pick<Electron.Dialog, 'showOpenDialog' | 'showSaveDialog'>;
     app: Pick<Electron.App, 'getPath' | 'getAppPath'> & { process: { platform: NodeJS.Platform } };
     shell: Pick<Electron.Shell, 'showItemInFolder' | 'openPath'>;

@@ -1,7 +1,7 @@
 import type { IconName } from '@fortawesome/fontawesome-svg-core';
 import type { UnitTestSuite } from 'insomnia-data';
 import { models } from 'insomnia-data';
-import { Suspense, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import {
   Button,
   DropIndicator,
@@ -20,13 +20,12 @@ import { Route as RouteComponent, Routes, useFetchers, useLoaderData, useParams 
 import { DEFAULT_SIDEBAR_SIZE } from '~/common/constants';
 import { database } from '~/common/database';
 import { invariant } from '~/common/utils/invariant';
-import { useRootLoaderData } from '~/root';
 import { useTestSuiteDeleteActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.test.test-suite.$testSuiteId.delete';
 import { useRunAllTestsActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.test.test-suite.$testSuiteId.run-all-tests';
 import { TestRunStatus } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.test.test-suite.$testSuiteId.test-result.$testResultId';
 import { useTestSuiteUpdateActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.test.test-suite.$testSuiteId.update';
 import { useTestSuiteNewActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.test.test-suite.new';
-import { DocumentTab } from '~/ui/components/document-tab';
+import { CollectionTab } from '~/ui/components/collection-tab';
 import { EditableInput } from '~/ui/components/editable-input';
 import { ErrorBoundary } from '~/ui/components/error-boundary';
 import { Icon } from '~/ui/components/icon';
@@ -40,6 +39,8 @@ import { WorkspaceEnvironmentsEditModal } from '~/ui/components/modals/workspace
 import { OrganizationTabList } from '~/ui/components/tabs/tab-list';
 import WorkspacePaneHeader from '~/ui/components/workspace/workspace-pane-header';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
+import { usePaneDirection } from '~/ui/hooks/use-pane-direction';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { isPrimaryClickModifier } from '~/ui/utils';
 
 import type { Route } from './+types/organization.$organizationId.project.$projectId.workspace.$workspaceId.test';
@@ -233,33 +234,36 @@ const Component = () => {
     },
   });
 
-  const [direction, setDirection] = useState<'horizontal' | 'vertical'>(
-    settings.forceVerticalLayout ? 'vertical' : 'horizontal',
-  );
-  useLayoutEffect(() => {
-    if (settings.forceVerticalLayout) {
-      setDirection('vertical');
-      return () => {};
+  const direction = usePaneDirection();
+  const hasLegacyUnitTests = unitTestSuites.length > 0;
+
+  useEffect(() => {
+    if (!settings.enableLegacyUnitTests && !hasLegacyUnitTests) {
+      // If legacy unit tests are disabled and the collection has none, redirect to the spec route for the workspace
+      tabNavigate(
+        {
+          organization: organizationId,
+          project: activeProject,
+          workspace: activeWorkspace,
+          item: activeWorkspace,
+        },
+        { shouldNavigate: true },
+      );
     }
-    // Listen on media query changes
-    const mediaQuery = window.matchMedia('(max-width: 880px)');
-    setDirection(mediaQuery.matches ? 'vertical' : 'horizontal');
-
-    const handleChange = (e: MediaQueryListEvent) => {
-      setDirection(e.matches ? 'vertical' : 'horizontal');
-    };
-
-    mediaQuery.addEventListener('change', handleChange);
-
-    return () => {
-      mediaQuery.removeEventListener('change', handleChange);
-    };
-  }, [settings.forceVerticalLayout, direction]);
+  }, [activeProject, activeWorkspace, hasLegacyUnitTests, organizationId, settings.enableLegacyUnitTests, tabNavigate]);
 
   return (
     <div className="flex h-full flex-col">
       <OrganizationTabList />
       <WorkspacePaneHeader hasSettings />
+      <CollectionTab
+        organizationId={organizationId}
+        projectId={projectId}
+        workspaceId={workspaceId}
+        activeItemId="test"
+        enableLegacyUnitTests={settings.enableLegacyUnitTests}
+        hasLegacyUnitTests={hasLegacyUnitTests}
+      />
       <PanelGroup
         ref={sidebarPanelRef}
         autoSaveId="insomnia-sidebar"
@@ -277,9 +281,6 @@ const Component = () => {
         >
           <ErrorBoundary showAlert>
             <div className="flex flex-1 flex-col divide-y divide-solid divide-(--hl-md) overflow-hidden">
-              <div className="flex flex-col items-start divide-y divide-solid divide-(--hl-md)">
-                <DocumentTab organizationId={organizationId} projectId={projectId} workspaceId={workspaceId} />
-              </div>
               <div className="p-(--padding-sm)">
                 <Button
                   className="flex items-center justify-center gap-2 rounded-xs px-4 py-1 text-sm text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"

@@ -6,7 +6,6 @@ import * as reactUse from 'react-use';
 
 import { SECURITY_SETTINGS_PATH_LABEL } from '~/common/misc';
 import { buildQueryStringFromParams, joinUrlAndQueryString } from '~/common/utils/url/querystring';
-import { useRootLoaderData } from '~/root';
 import {
   type ConnectActionParams,
   useRequestConnectActionFetcher,
@@ -18,6 +17,7 @@ import {
 import { OneLineEditor, type OneLineEditorHandle } from '~/ui/components/.client/codemirror/one-line-editor';
 import { showSettingsModal } from '~/ui/components/modals/settings-modal';
 import { clearPendingFocusUrlBar, shouldFocusUrlBar } from '~/ui/components/request-url-bar-focus';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { recordProjectRecentRequest } from '~/ui/utils/recent-project-requests';
 import { renderRealtimeConnectPayload } from '~/ui/utils/render-realtime-connect';
 
@@ -31,6 +31,7 @@ import { useInsomniaTabContext } from '../context/app/insomnia-tab-context';
 import { useReadyState } from '../hooks/use-ready-state';
 import { useRequestMetaPatcher, useRequestPatcher } from '../hooks/use-request';
 import { useTimeoutWhen } from '../hooks/use-timeout-when';
+import { useGitVCSVersion } from '../hooks/use-vcs-version';
 import { Dropdown, type DropdownHandle, DropdownItem, DropdownSection, ItemContent } from './base/dropdown';
 import { MethodSelector } from './dropdowns/method-selector';
 import { createKeybindingsHandler, useDocBodyKeyboardShortcuts } from './keydown-binder';
@@ -109,7 +110,8 @@ export const RequestUrlBar = forwardRef<RequestUrlBarHandle, Props>(
       setSearchParams({});
     }, [searchParams, setSearchParams]);
 
-    const { activeWorkspace, activeEnvironment } = useWorkspaceLoaderData()!;
+    const { activeWorkspace, activeEnvironment, activeGlobalEnvironment } = useWorkspaceLoaderData()!;
+    const gitVersion = useGitVCSVersion();
     const { settings } = useRootLoaderData()!;
     const { hotKeyRegistry } = settings;
     const {
@@ -207,8 +209,10 @@ export const RequestUrlBar = forwardRef<RequestUrlBarHandle, Props>(
                 url: joinUrlAndQueryString(rendered.url, buildQueryStringFromParams(rendered.parameters)),
                 headers: rendered.headers,
                 authentication: rendered.authentication,
+                body: rendered.body,
                 cookieJar: rendered.workspaceCookieJar,
                 suppressUserAgent: rendered.suppressUserAgent,
+                sensitiveValues: rendered.sensitiveValues,
               });
             rendered &&
               recordProjectRecentRequest({
@@ -315,9 +319,9 @@ export const RequestUrlBar = forwardRef<RequestUrlBarHandle, Props>(
           <OneLineEditor
             id="request-url-bar"
             // Remount on request switch or environment change (switch/edit) so nunjucks
-            // previews refresh. Excludes the response id / sync versions that churn on
-            // send and local edits, which used to remount and blur the editor mid-edit.
-            key={`${requestId}::${activeEnvironment?._id}::${activeEnvironment?.modified}`}
+            // previews refresh. The Git version is only updated by external file
+            // sync, so it refreshes defaultValue without remounting on local edits.
+            key={`${requestId}::${activeEnvironment?._id}::${activeEnvironment?.modified}::${activeGlobalEnvironment?._id}::${activeGlobalEnvironment?.modified}::${gitVersion}`}
             // Stable across that remount, so undo history is restored from the cache.
             historyKey={historyKey}
             ref={inputRef}

@@ -1,6 +1,6 @@
 import type { IconName, IconProp } from '@fortawesome/fontawesome-svg-core';
 import type { GitProject, GitRepository } from 'insomnia-data';
-import { models } from 'insomnia-data';
+import type { MergeConflict } from 'insomnia-vcs';
 import { type FC, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
@@ -22,17 +22,15 @@ import { useGitProjectFetchActionFetcher } from '~/routes/git.fetch';
 import { useGitProjectPushActionFetcher } from '~/routes/git.push';
 import { useGitProjectRepoFetcher } from '~/routes/git.repo';
 import { useGitProjectStatusActionFetcher } from '~/routes/git.status';
-import { useStorageRulesLoaderFetcher } from '~/routes/organization.$organizationId.storage-rules';
 import { GitVCSOperationErrors } from '~/sync/git/git-vcs-operation-errors';
+import type { FileProblemsChangedPayload } from '~/sync/git/repo-file-watcher';
 import { AnalyticsEvent } from '~/ui/analytics';
 import { ProjectModal } from '~/ui/components/modals/project-modal';
 import { showSettingsModal } from '~/ui/components/modals/settings-modal';
 import { useGitCredentials } from '~/ui/hooks/use-git-credentials';
-import { useLoaderDeferData } from '~/ui/hooks/use-loader-defer-data';
-import { DEFAULT_STORAGE_RULES } from '~/ui/organization-utils';
+import { useOrganizationStorageRule } from '~/ui/hooks/use-organization-storage-rule';
 import { resolveGitRepoBaseDir } from '~/ui/utils/git-repo-path';
 
-import type { MergeConflict } from '../../../sync/types';
 import { GitNonOriginBranchBanner } from '../git/git-non-origin-branch-banner';
 import { Icon } from '../icon';
 import { showModal } from '../modals';
@@ -46,7 +44,7 @@ import {
 } from '../modals/git-project-staging-modal';
 import { GitPullRequiredModal } from '../modals/git-pull-required-modal';
 import { SyncMergeModal } from '../modals/sync-merge-modal';
-import { queue, showToast } from '../toast-notification';
+import { queue, showAutoResolvedConflictsToast, showToast } from '../toast-notification';
 interface Props {
   gitRepository?: GitRepository;
   activeProject: GitProject;
@@ -63,6 +61,7 @@ export const GitProjectSyncDropdown: FC<Props> = ({ gitRepository, activeProject
   const [isGitPullRequiredModalOpen, setIsGitPullRequiredModalOpen] = useState(false);
   const [isMigrationModalOpen, setIsMigrationModalOpen] = useState(false);
   const prevHadPullError = useRef(false);
+  const writeBlockedPaths = useRef<Set<string>>(new Set());
 
   const [pushCount, setPushCount] = useState(0);
   const gitPushFetcher = useGitProjectPushActionFetcher({ key: `push-${pushCount}` });
@@ -73,17 +72,7 @@ export const GitProjectSyncDropdown: FC<Props> = ({ gitRepository, activeProject
   const gitStatusFetcher = useGitProjectStatusActionFetcher();
   const [isUpdateProjectModalOpen, setIsUpdateProjectModalOpen] = useState(false);
 
-  const storageRuleFetcher = useStorageRulesLoaderFetcher({ key: `storage-rule:${organizationId}` });
-  useEffect(() => {
-    if (!models.organization.isScratchpadOrganizationId(organizationId)) {
-      const load = storageRuleFetcher.load;
-      load({ organizationId });
-    }
-  }, [organizationId, storageRuleFetcher.load]);
-
-  const { storagePromise } = storageRuleFetcher.data || {};
-
-  const [storageRules = DEFAULT_STORAGE_RULES] = useLoaderDeferData(storagePromise, organizationId);
+  const storageRules = useOrganizationStorageRule(organizationId);
   const { credentials } = useGitCredentials();
 
   const [isPulling, setIsPulling] = useState(false);
@@ -102,12 +91,12 @@ export const GitProjectSyncDropdown: FC<Props> = ({ gitRepository, activeProject
   }, [providerName]);
 
   useEffect(() => {
-    if (gitRepository?.uri && gitRepository?._id && gitRepoDataFetcher.state === 'idle' && !gitRepoDataFetcher.data) {
+    if (gitRepository?._id && gitRepoDataFetcher.state === 'idle' && !gitRepoDataFetcher.data) {
       gitRepoDataFetcher.load({
         projectId,
       });
     }
-  }, [gitRepoDataFetcher, gitRepository?.uri, gitRepository?._id, organizationId, projectId]);
+  }, [gitRepoDataFetcher, gitRepository?._id, organizationId, projectId]);
 
   const legacyInsomniaWorkspace =
     gitRepoDataFetcher.data &&
@@ -155,6 +144,36 @@ export const GitProjectSyncDropdown: FC<Props> = ({ gitRepository, activeProject
       });
     }
   }, [gitStatusFetcher, projectId, shouldFetchGitRepoStatus]);
+
+  // The DB→FS flush (runs on every git-status check, including on mount) can
+  // be blocked mid-write outside the git working directory. That has no
+  // request/response of its own, so listen directly and toast once per path.
+  useEffect(() => {
+    if (!gitRepository?._id) {
+      return;
+    }
+
+    return window.main.on('git.file-problems-changed', (_event, payload: FileProblemsChangedPayload) => {
+      if (payload.repoId !== gitRepository._id) {
+        return;
+      }
+
+      const currentlyBlocked = payload.problems.filter(problem => problem.kind === 'write-blocked');
+
+      for (const problem of currentlyBlocked) {
+        if (!writeBlockedPaths.current.has(problem.filePath)) {
+          showToast({
+            icon,
+            title: 'Write blocked',
+            description: `Blocked write: ${problem.relPath} — ${problem.message}`,
+            status: 'error',
+          });
+        }
+      }
+
+      writeBlockedPaths.current = new Set(currentlyBlocked.map(problem => problem.filePath));
+    });
+  }, [gitRepository?._id, icon]);
 
   useEffect(() => {
     const data = gitPushFetcher.data;
@@ -406,6 +425,7 @@ export const GitProjectSyncDropdown: FC<Props> = ({ gitRepository, activeProject
           showToast({
             icon,
             title: `Pull failed`,
+            description: pullResult.errors.join('\n'),
             status: 'error',
           });
           setOperationError(pullResult.errors.join('\n'));
@@ -436,12 +456,31 @@ export const GitProjectSyncDropdown: FC<Props> = ({ gitRepository, activeProject
                 commitMessage: pullResult.commitMessage,
                 commitParent: pullResult.commitParent,
               })
-              .then(() => {
-                showToast({
-                  icon,
-                  title: 'Resolved merge conflicts, pull completed',
-                  status: 'success',
-                });
+              .then(result => {
+                // continueMerge reports a failure by returning `errors` rather than rejecting
+                if ('errors' in result && result.errors) {
+                  showToast({
+                    icon,
+                    title: 'Failed to resolve merge conflicts',
+                    description: result.errors.join('\n'),
+                    status: 'error',
+                  });
+
+                  return { success: false };
+                }
+
+                if (pullResult.autoResolvedConflicts?.length) {
+                  showAutoResolvedConflictsToast(pullResult.autoResolvedConflicts, {
+                    icon,
+                    title: 'Resolved merge conflicts, pull completed',
+                  });
+                } else {
+                  showToast({
+                    icon,
+                    title: 'Resolved merge conflicts, pull completed',
+                    status: 'success',
+                  });
+                }
 
                 return { success: true };
               })
@@ -479,11 +518,17 @@ export const GitProjectSyncDropdown: FC<Props> = ({ gitRepository, activeProject
         };
       } else {
         setIsPulling(false);
-        showToast({
-          icon,
-          title: `Pull completed`,
-          status: 'success',
-        });
+        const autoResolvedConflicts =
+          'autoResolvedConflicts' in pullResult ? pullResult.autoResolvedConflicts : undefined;
+        if (autoResolvedConflicts?.length) {
+          showAutoResolvedConflictsToast(autoResolvedConflicts, { icon });
+        } else {
+          showToast({
+            icon,
+            title: `Pull completed`,
+            status: 'success',
+          });
+        }
         revalidate();
 
         return {
@@ -497,6 +542,7 @@ export const GitProjectSyncDropdown: FC<Props> = ({ gitRepository, activeProject
       showToast({
         icon,
         title: `Pull failed`,
+        description: message,
         status: 'error',
       });
 
@@ -585,7 +631,27 @@ export const GitProjectSyncDropdown: FC<Props> = ({ gitRepository, activeProject
       label: 'Open folder',
       isDisabled: !repoPath,
       icon: 'folder-open',
-      action: () => window.shell.openPath(repoPath),
+      action: async () => {
+        if (!gitRepository?._id) {
+          return;
+        }
+        // Resolve (and confirm it still exists) before opening — unlike a plain
+        // `window.shell.openPath`, this never recreates a folder that was
+        // renamed, moved, or deleted outside Insomnia.
+        const result = await window.main.git.resolveGitRepoFolderPath({ gitRepositoryId: gitRepository._id });
+        if ('errors' in result && result.errors) {
+          showToast({
+            icon,
+            title: 'Folder not found',
+            description: result.errors.join(', '),
+            status: 'error',
+          });
+          return;
+        }
+        if (result.path) {
+          window.shell.openPath(result.path);
+        }
+      },
     },
     {
       id: 'branches',
@@ -600,6 +666,7 @@ export const GitProjectSyncDropdown: FC<Props> = ({ gitRepository, activeProject
     () => {
       gitIntervalFetchFetcher.submit({
         projectId,
+        background: true,
       });
     },
     1000 * 60 * 5,
@@ -760,6 +827,7 @@ export const GitProjectSyncDropdown: FC<Props> = ({ gitRepository, activeProject
                         'flex h-(--line-height-xs) w-full items-center gap-2 bg-transparent px-(--padding-md) whitespace-nowrap text-(--color-font) transition-colors hover:bg-(--hl-sm) focus:bg-(--hl-xs) focus:outline-hidden disabled:cursor-not-allowed aria-disabled:cursor-not-allowed aria-disabled:opacity-30 aria-selected:font-bold'
                       }
                       aria-label={item.label}
+                      data-testid={`git-sync-menu-${item.id}`}
                     >
                       <Icon icon={item.icon} />
                       <span>{item.label}</span>
@@ -773,6 +841,7 @@ export const GitProjectSyncDropdown: FC<Props> = ({ gitRepository, activeProject
                     <MenuItem
                       className={`flex h-(--line-height-xs) w-full items-center gap-2 bg-transparent px-(--padding-md) whitespace-nowrap text-(--color-font) transition-colors hover:bg-(--hl-sm) focus:bg-(--hl-xs) focus:outline-hidden disabled:cursor-not-allowed aria-disabled:cursor-not-allowed aria-disabled:opacity-30 aria-selected:font-bold ${item.isActive ? 'font-bold' : ''}`}
                       aria-label={item.label}
+                      data-testid={`git-sync-menu-${item.id}`}
                     >
                       <Icon icon={item.icon} className={item.isActive ? 'text-(--color-success)' : ''} />
                       <span className="truncate">{item.label}</span>
@@ -788,6 +857,7 @@ export const GitProjectSyncDropdown: FC<Props> = ({ gitRepository, activeProject
                         'flex h-(--line-height-xs) w-full items-center gap-2 bg-transparent px-(--padding-md) whitespace-nowrap text-(--color-font) transition-colors hover:bg-(--hl-sm) focus:bg-(--hl-xs) focus:outline-hidden disabled:cursor-not-allowed aria-disabled:cursor-not-allowed aria-disabled:opacity-30 aria-selected:font-bold'
                       }
                       aria-label={item.label}
+                      data-testid={`git-sync-menu-${item.id}`}
                     >
                       <Icon icon={item.icon} />
                       <span>{item.label}</span>

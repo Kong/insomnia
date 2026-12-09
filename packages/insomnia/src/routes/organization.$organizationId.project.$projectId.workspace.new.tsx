@@ -8,6 +8,7 @@ import { database } from '~/common/database';
 import type { MockRouteData } from '~/common/plugins/types';
 import { invariant } from '~/common/utils/invariant';
 import { safeToUseInsomniaFileNameWithExt } from '~/sync/git/insomnia-filename';
+import { isSafeRepoFolderPath } from '~/sync/git/repo-folder-path';
 import { AnalyticsEvent } from '~/ui/analytics';
 import { showToast } from '~/ui/components/toast-notification';
 import { trackCioEvent } from '~/ui/hooks/use-cio';
@@ -88,17 +89,25 @@ export async function clientAction({ request, params }: Route.ClientActionArgs) 
 
       if (mockServerType === 'self-hosted') {
         const mockServerUrl = workspaceData.mockServerUrl;
-        invariant(typeof mockServerUrl === 'string' && mockServerUrl.trim() !== '', 'Mock Server URL is required');
+        invariant(
+          typeof mockServerUrl === 'string' && mockServerUrl.trim().replace(/\/+$/, '') !== '',
+          'Mock Server URL is required',
+        );
       }
+    }
+
+    if (models.project.isGitProject(project) && !isSafeRepoFolderPath(workspaceData.folderPath)) {
+      return { error: 'Invalid folder path. Files cannot be created outside the repository or in the .git folder.' };
     }
 
     const flushId = await database.bufferChanges();
 
-    const workspaceName = name || (scope === 'collection' ? 'My Collection' : 'my-spec.yaml');
+    const workspaceName = name || (scope === 'collection' ? 'My API Collection' : 'my-spec.yaml');
 
     const workspace = await services.workspace.create({
       name: workspaceName,
-      scope,
+      // There will be no design scope workspaces in the future, so we are mapping design to collection with apiSpec for now
+      scope: scope === 'design' ? 'collection' : scope,
       parentId: projectId,
     });
 
@@ -314,7 +323,7 @@ async function createMockServer(
       mockServerPatch.useInsomniaCloud = true;
     } else {
       mockServerPatch.useInsomniaCloud = false;
-      mockServerPatch.url = workspaceData.mockServerUrl!;
+      mockServerPatch.url = workspaceData.mockServerUrl!.trim().replace(/\/+$/, '');
     }
 
     await services.environment.getOrCreateForParentId(workspace._id);

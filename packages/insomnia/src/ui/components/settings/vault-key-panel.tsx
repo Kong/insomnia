@@ -1,76 +1,18 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button } from 'react-aria-components';
-import * as reactUse from 'react-use';
 
-import { getProductName } from '~/common/constants';
 import { decryptVaultKeyFromSession, deleteVaultKeyFromStorage, saveVaultKeyIfNecessary } from '~/common/utils/vault';
-import { useRootLoaderData } from '~/root';
 import { useCreateVaultKeyFetcher } from '~/routes/auth.create-vault-key';
 import { useUpdateVaultSaltFetcher } from '~/routes/auth.update-vault-salt';
-import { CopyButton } from '~/ui/components/base/copy-button';
 import { HelpTooltip } from '~/ui/components/help-tooltip';
 import { Icon } from '~/ui/components/icon';
 import { showError, showModal } from '~/ui/components/modals';
 import { AskModal } from '~/ui/components/modals/ask-modal';
 import { InputVaultKeyModal } from '~/ui/components/modals/input-vault-key-modal';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 import { BooleanSetting } from './boolean-setting';
-
-export const VaultKeyDisplayInput = ({ vaultKey }: { vaultKey: string }) => {
-  const [showCopyConfirmation, setShowCopyConfirmation] = useState(false);
-
-  reactUse.useInterval(() => {
-    setShowCopyConfirmation(false);
-  }, 2000);
-
-  const donwloadVaultKey = async () => {
-    const { canceled, filePath: outputPath } = await window.dialog.showSaveDialog({
-      title: 'Download Vault Key',
-      buttonLabel: 'Save',
-      defaultPath: `${getProductName()}-vault-key-${Date.now()}.txt`,
-    });
-
-    if (canceled || !outputPath) {
-      return;
-    }
-
-    await window.main.writeFile({
-      path: outputPath,
-      content: vaultKey,
-    });
-  };
-
-  return (
-    <div className="flex w-full items-center gap-3 border border-solid border-(--hl-sm) bg-(--hl-xs) px-2 py-1">
-      <div
-        className="w-[calc(100%-50px)] truncate"
-        data-testid="VaultKeyDisplayPanel"
-        onDoubleClick={(event: React.MouseEvent) => {
-          event.preventDefault();
-          event.stopPropagation();
-          if (vaultKey) {
-            window.clipboard.writeText(vaultKey);
-          }
-          setShowCopyConfirmation(true);
-        }}
-      >
-        {vaultKey}
-      </div>
-      <CopyButton
-        size="small"
-        content={vaultKey}
-        title="Copy Vault Key"
-        showConfirmation={showCopyConfirmation}
-        style={{ borderWidth: 0 }}
-      >
-        <i className="fa fa-copy" />
-      </CopyButton>
-      <Button onPress={donwloadVaultKey}>
-        <i className="fa-solid fa-download" />
-      </Button>
-    </div>
-  );
-};
+import { VaultKeyDisplayInput } from './vault-key-display-input';
 
 export const VaultKeyPanel = () => {
   const { userSession, settings } = useRootLoaderData()!;
@@ -155,18 +97,16 @@ export const VaultKeyPanel = () => {
     <div>
       {/* Show Gen Vault button when vault salt does not exist */}
       {!vaultSaltExists && (
-        <div className="form-row pad-top-sm justify-start">
+        <div className="form-row form-row--start pad-top-sm justify-start">
           <Button
-            className={`btn btn--outlined btn--super-compact flex items-center ${isGenerating ? 'w-56' : 'w-48'}`}
+            className="btn btn--outlined btn--super-compact width-auto flex items-center justify-center gap-2"
             onPress={generateVaultKey}
             isDisabled={isGenerating}
             aria-label="Generate Vault Key"
           >
-            {isGenerating && (
-              <Icon icon="spinner" className="m-auto mr-2 inline-block animate-spin text-(--color-font)" />
-            )}
+            {isGenerating && <Icon icon="spinner" className="inline-block animate-spin text-(--color-font)" />}
             Generate Vault Key
-            <HelpTooltip className="space-left">
+            <HelpTooltip>
               Generate an encryption key to save secrets in private environment. This ensures all secrets are securely
               stored and encrypted locally.
             </HelpTooltip>
@@ -205,9 +145,9 @@ export const VaultKeyPanel = () => {
       )}
       {/* User has not input vault key after re-login */}
       {vaultSaltExists && !vaultKeyExists && (
-        <div className="form-row pad-top-sm justify-start">
+        <div className="form-row form-row--start pad-top-sm justify-start">
           <Button
-            className="btn btn--outlined btn--super-compact flex w-48 items-center"
+            className="btn btn--outlined btn--super-compact width-auto flex items-center justify-center gap-2"
             onPress={() => setShowModal(true)}
           >
             Enter Vault Key

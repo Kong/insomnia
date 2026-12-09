@@ -13,8 +13,10 @@ import { isMac } from 'insomnia-data/common';
 import { servicesNodeImpl } from 'insomnia-data/node';
 
 import { insomniaFetch, setFetchImplementation } from '~/common/insomnia-fetch';
+import { SyncIpcHandler } from '~/main/cloud-sync/sync-ipc-handler';
 import { mainDatabase } from '~/main/database.main';
 import { initElectronStorage } from '~/main/electron-storage';
+import { GitIpcHandler } from '~/main/git/git-ipc-handler';
 import { runGitCredentialsMigration } from '~/main/git/migrations';
 import { registerPathHandlers } from '~/main/ipc/path';
 import { registerLLMConfigServiceAPI } from '~/main/llm-config-service';
@@ -28,11 +30,13 @@ import { getAppVersion, getProductName, isDevelopment } from './common/constants
 import { AnalyticsEvent, trackAnalyticsEvent } from './main/analytics';
 import { registerInsomniaProtocols } from './main/api.protocol';
 import { backupIfNewerVersionAvailable } from './main/backup';
-import { registerSyncHandlers } from './main/cloud-sync/ipc';
+import { reportDatabaseStartupFailure } from './main/database-startup-error';
 import { backfillAllManagedGitFolderSlugs, registerGitServiceAPI } from './main/git-service';
+import { registerAllIpcHandlers } from './main/ipc/base-ipc-handler';
 import { registerCookieHandlers } from './main/ipc/cookies';
 import { ipcMainOn, ipcMainOnce, registerElectronHandlers } from './main/ipc/electron';
 import { registerElectronStorageHandlers } from './main/ipc/electron-storage';
+import { FieldEncryptionIpcHandler } from './main/ipc/field-encryption';
 import { registergRPCHandlers } from './main/ipc/grpc';
 import { registerMainHandlers } from './main/ipc/main';
 import { registerSecretStorageHandlers } from './main/ipc/secret-storage';
@@ -109,7 +113,7 @@ app.on('ready', async () => {
   registerMcpHandlers();
   registerSecretStorageHandlers();
   registerElectronStorageHandlers();
-  registerSyncHandlers();
+  registerAllIpcHandlers([new SyncIpcHandler(), new GitIpcHandler(), new FieldEncryptionIpcHandler()]);
 
   /**
    * There's no option that prevents Electron from fetching spellcheck dictionaries from Chromium's CDN and passing a non-resolving URL is the only known way to prevent it from fetching.
@@ -123,7 +127,9 @@ app.on('ready', async () => {
   disableSpellcheckerDownload();
 
   // Default-deny web-API permissions; only allow-listed ones are granted (see permission-policy.ts).
-  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => callback(isPermissionAllowed(permission)));
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) =>
+    callback(isPermissionAllowed(permission)),
+  );
   session.defaultSession.setPermissionCheckHandler((_webContents, permission) => isPermissionAllowed(permission));
 
   if (isDevelopment()) {
@@ -138,7 +144,13 @@ app.on('ready', async () => {
   }
 
   // Init some important things first
-  await initDatabase(mainDatabase);
+  try {
+    await initDatabase(mainDatabase);
+  } catch (error) {
+    // There is no window yet. Without this the process would stay alive with nothing on screen.
+    await reportDatabaseStartupFailure(error, dataPath);
+    return;
+  }
   // Initialize services for main process
   initServices(servicesNodeImpl);
   initRuntime(nodeRuntime);
@@ -345,6 +357,7 @@ const _launchApp = async () => {
 async function _createModelInstances() {
   await services.stats.get();
   await services.settings.getOrCreate();
+
   try {
     const scratchpadProject = await services.project.getById(models.project.SCRATCHPAD_PROJECT_ID);
     const scratchPad = await services.workspace.getById(models.workspace.SCRATCHPAD_WORKSPACE_ID);

@@ -1,18 +1,24 @@
-import { exportRequestsToFile } from 'insomnia/src/ui/components/settings/import-export';
-import type { GrpcRequest, Request, RequestGroup, SocketIORequest, WebSocketRequest } from 'insomnia-data';
-import { models } from 'insomnia-data';
-import React, { type FC, type ReactNode, useEffect, useState } from 'react';
+import type {
+  CollectionWorkspaceChildren,
+  GrpcRequest,
+  Request,
+  RequestGroup,
+  SocketIORequest,
+  WebSocketRequest,
+} from 'insomnia-data';
+import { models, services } from 'insomnia-data';
+import React, { type FC, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
-import { useParams } from 'react-router';
 
-import {
-  type Child,
-  useWorkspaceLoaderFetcher,
-  type WorkspaceLoaderData,
-} from '../../../routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
+import { flattenCollectionChildren } from '~/common/collection';
+
+import type { Child } from '../../../routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
 import { AnalyticsEvent } from '../../analytics';
 import { Icon } from '../icon';
+import { exportRequestsToFile } from '../settings/export';
 import { getMethodShortHand } from '../tags/method-tag';
+import { showToast } from '../toast-notification';
+import { InviteBox } from './invite-modal/invite-box';
 
 const { isRequest } = models.request;
 
@@ -189,30 +195,83 @@ export const Tree: FC<{
   return <ul className="flex flex-col">{renderChildren(root)}</ul>;
 };
 
+const setItemSelected = (node: Node, isSelected: boolean, id?: string) => {
+  if (id == null || node.doc._id === id) {
+    // Switch the flags of all children in this subtree.
+    node.children.forEach(child => setItemSelected(child, isSelected));
+    node.selectedRequests = isSelected ? node.totalRequests : 0;
+    return true;
+  }
+  for (const child of node.children) {
+    const found = setItemSelected(child, isSelected, id);
+    if (found) {
+      node.selectedRequests = node.children.map(ch => ch.selectedRequests).reduce((acc, selected) => acc + selected, 0);
+      return true;
+    }
+  }
+  return false;
+};
+
 export const ExportRequestsModal = ({
   workspaceIdToExport,
+  initialSelectedId,
   onClose,
 }: {
   workspaceIdToExport: string;
+  /** When set, only this request or folder (and its descendants) is selected initially. */
+  initialSelectedId?: string;
   onClose: () => void;
 }) => {
-  const { organizationId, projectId } = useParams() as { organizationId: string; projectId: string };
-  const workspaceFetcher = useWorkspaceLoaderFetcher();
+  const [requestTree, setRequestTree] = useState<Child[]>();
   const [state, setState] = useState<{
     treeRoot: Node | null;
   }>();
+  const [includeCookies, setIncludeCookies] = useState(true);
+  const [includeEnvironments, setIncludeEnvironments] = useState(true);
+  // Callers pass a new onClose on every render; a ref keeps it out of the load effect's deps
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
+  // Read the tree from the data service, not by fetcher-loading the workspace route: the modal can
+  // export a workspace from another project (sidebar) or open outside the organization route
+  // (Settings > Data), while the route only loads under the workspace's own project.
   useEffect(() => {
-    const isIdleAndUninitialized = workspaceFetcher.state === 'idle' && !workspaceFetcher.data;
-    if (isIdleAndUninitialized) {
-      workspaceFetcher.load({
-        organizationId,
-        projectId,
-        workspaceId: workspaceIdToExport,
-      });
-    }
-  }, [organizationId, projectId, workspaceFetcher, workspaceIdToExport]);
-  const workspaceLoaderData = workspaceFetcher?.data as WorkspaceLoaderData;
+    let cancelled = false;
+    // Drop the previous workspace's tree so it is never listed (and exported) under the new id
+    setRequestTree(undefined);
+    (async () => {
+      try {
+        const children = (await services.appData.getWorkspaceChildren([workspaceIdToExport])).get(workspaceIdToExport);
+        if (cancelled) {
+          return;
+        }
+        setRequestTree(
+          children && 'requestsAndGroups' in children.data
+            ? flattenCollectionChildren(workspaceIdToExport, false, children as CollectionWorkspaceChildren).filter(
+                child => child.level === 0,
+              )
+            : [],
+        );
+      } catch (error) {
+        if (cancelled) {
+          return;
+        }
+        // Don't open the modal: an empty tree would export the whole workspace (an empty id list
+        // means "everything"). Close it so the caller's open state resets and the user can retry.
+        console.error('[export-requests] Could not load the requests to export', error);
+        showToast({
+          icon: 'circle-exclamation',
+          title: 'Could not load the requests to export',
+          description: error instanceof Error ? error.message : String(error),
+          status: 'error',
+        });
+        onCloseRef.current();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceIdToExport]);
 
   useEffect(() => {
     const createTreeNode = (child: Child): Node => {
@@ -231,33 +290,32 @@ export const ExportRequestsModal = ({
         selectedRequests: totalRequests, // Default select all
       };
     };
-    const requestTree = workspaceLoaderData?.requestTree || [];
-    const children: Node[] = requestTree.map(child => createTreeNode(child));
-    setState({
-      treeRoot: {
-        doc: {
-          ...models.requestGroup.init(),
-          _id: 'all',
-          type: models.requestGroup.type,
-          name: 'All requests',
-          parentId: '',
-          modified: 0,
-          created: 0,
-          isPrivate: false,
-        },
-        collapsed: false,
-        children: children,
-        totalRequests: children
-          .map(child => child.totalRequests)
-          .reduce((acc, totalRequests) => acc + totalRequests, 0),
-        selectedRequests: children
-          .map(child => child.totalRequests)
-          .reduce((acc, totalRequests) => acc + totalRequests, 0), // Default select all
+    const children: Node[] = (requestTree || []).map(child => createTreeNode(child));
+    const totalSelected = children.reduce((acc, child) => acc + child.totalRequests, 0);
+    const treeRoot: Node = {
+      doc: {
+        ...models.requestGroup.init(),
+        _id: 'all',
+        type: models.requestGroup.type,
+        name: 'All requests',
+        parentId: '',
+        modified: 0,
+        created: 0,
+        isPrivate: false,
       },
-    });
-  }, [workspaceLoaderData?.requestTree]);
+      collapsed: false,
+      children: children,
+      totalRequests: children.map(child => child.totalRequests).reduce((acc, totalRequests) => acc + totalRequests, 0),
+      selectedRequests: totalSelected, // Default select all
+    };
+    if (initialSelectedId) {
+      setItemSelected(treeRoot, false);
+      setItemSelected(treeRoot, true, initialSelectedId);
+    }
+    setState({ treeRoot });
+  }, [requestTree, initialSelectedId]);
 
-  if (!workspaceLoaderData) {
+  if (!requestTree) {
     return null;
   }
 
@@ -271,25 +329,6 @@ export const ExportRequestsModal = ({
       return [node.doc._id];
     }
     return node.children.flatMap(child => getSelectedRequestIds(child));
-  };
-
-  const setItemSelected = (node: Node, isSelected: boolean, id?: string) => {
-    if (id == null || node.doc._id === id) {
-      // Switch the flags of all children in this subtree.
-      node.children.forEach(child => setItemSelected(child, isSelected));
-      node.selectedRequests = isSelected ? node.totalRequests : 0;
-      return true;
-    }
-    for (const child of node.children) {
-      const found = setItemSelected(child, isSelected, id);
-      if (found) {
-        node.selectedRequests = node.children
-          .map(ch => ch.selectedRequests)
-          .reduce((acc, selected) => acc + selected, 0);
-        return true;
-      }
-    }
-    return false;
   };
 
   const setRequestGroupCollapsed = (node: Node, isCollapsed: boolean, requestGroupId: string): boolean => {
@@ -333,6 +372,9 @@ export const ExportRequestsModal = ({
                   <Icon icon="x" />
                 </Button>
               </div>
+              <InviteBox source="export-modal" />
+              <hr className="m-0 shrink-0 border-0 border-t border-solid border-(--hl-md)" />
+              <p className="shrink-0 text-lg font-semibold">Select requests to export:</p>
               <div className="max-h-96 min-h-80 w-full overflow-y-auto rounded-sm border border-solid border-(--hl-sm) select-none">
                 <Tree
                   root={state?.treeRoot}
@@ -347,6 +389,37 @@ export const ExportRequestsModal = ({
                     }
                   }}
                 />
+              </div>
+              <div className="flex shrink-0 flex-col gap-2">
+                <span className="text-xs text-(--hl)">These options apply to the Insomnia format only.</span>
+                <div className="flex items-center gap-4">
+                <Checkbox
+                  isSelected={includeCookies}
+                  onChange={setIncludeCookies}
+                  className="group flex items-center gap-2"
+                >
+                  <div className="flex h-4 w-4 items-center justify-center rounded-sm ring-1 ring-(--hl-sm) transition-colors group-focus:ring-2 group-data-selected:bg-(--hl-xs)">
+                    <Icon
+                      icon="check"
+                      className="h-3 w-3 opacity-0 group-data-selected:text-(--color-success) group-data-selected:opacity-100"
+                    />
+                  </div>
+                  Include cookies
+                </Checkbox>
+                <Checkbox
+                  isSelected={includeEnvironments}
+                  onChange={setIncludeEnvironments}
+                  className="group flex items-center gap-2"
+                >
+                  <div className="flex h-4 w-4 items-center justify-center rounded-sm ring-1 ring-(--hl-sm) transition-colors group-focus:ring-2 group-data-selected:bg-(--hl-xs)">
+                    <Icon
+                      icon="check"
+                      className="h-3 w-3 opacity-0 group-data-selected:text-(--color-success) group-data-selected:opacity-100"
+                    />
+                  </div>
+                  Include environments
+                </Checkbox>
+                </div>
               </div>
               <div className="flex flex-1 shrink-0 items-center justify-end gap-2">
                 <Button
@@ -366,7 +439,11 @@ export const ExportRequestsModal = ({
                         },
                       });
                     }
-                    state?.treeRoot && exportRequestsToFile(workspaceIdToExport, getSelectedRequestIds(state.treeRoot));
+                    state?.treeRoot &&
+                      exportRequestsToFile(workspaceIdToExport, getSelectedRequestIds(state.treeRoot), {
+                        includeCookies,
+                        includeEnvironments,
+                      });
                     close();
                   }}
                   isDisabled={isExportDisabled}

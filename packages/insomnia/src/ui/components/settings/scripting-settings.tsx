@@ -1,7 +1,8 @@
 import { Switch } from 'react-aria-components';
 
-import { useRootLoaderData } from '~/root';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
+import { QUICKJS_SANDBOX_ENABLED } from '../../../scripting/run-script-quickjs';
 import {
   type ASTRule,
   blockedPropertyRules,
@@ -15,12 +16,14 @@ const DISABLED_TOOLTIP = 'Enable the script sandbox to configure individual rule
 
 const RuleToggle = ({
   name,
+  testId,
   description,
   isEnabled,
   isDisabled,
   onChange,
 }: {
   name?: string;
+  testId?: string;
   description: string;
   isEnabled: boolean;
   isDisabled: boolean;
@@ -33,6 +36,7 @@ const RuleToggle = ({
     </div>
     <span className="group/tooltip relative inline-flex h-6 w-11 shrink-0">
       <Switch
+        data-testid={testId}
         isSelected={isEnabled}
         onChange={onChange}
         isDisabled={isDisabled}
@@ -86,6 +90,7 @@ const RuleCard = ({
         <RuleToggle
           key={rule.name}
           name={rule.name}
+          testId={`script-sandbox-rule-${rule.name}`}
           description={rule.description}
           isEnabled={!disabledNames.includes(rule.name)}
           isDisabled={!sandboxEnabled}
@@ -98,6 +103,7 @@ const RuleCard = ({
             <RuleToggle
               key={rule.name}
               name={rule.name}
+              testId={`script-sandbox-rule-${rule.name}`}
               description={rule.description}
               isEnabled={!disabledNames.includes(rule.name)}
               isDisabled={!sandboxEnabled}
@@ -115,6 +121,7 @@ const RuleCard = ({
               {group.title}
             </h4>
             <RuleToggle
+              testId={`script-sandbox-group-${group.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
               description={group.description}
               isEnabled={allEnabled}
               isDisabled={!sandboxEnabled}
@@ -299,6 +306,7 @@ export const ScriptingSettings = () => {
               </p>
             </div>
             <Switch
+              data-testid="toggle-script-sandbox"
               isSelected={sandboxEnabled}
               onChange={enabled => patchSettings({ scriptSandboxEnabled: enabled })}
               className="group flex items-center gap-2"
@@ -320,32 +328,34 @@ export const ScriptingSettings = () => {
         </div>
       </div>
 
-      <div className="rounded-md border border-solid border-(--hl-sm) bg-(--hl-xs) p-4">
-        <div className="flex items-center justify-between">
-          <div className="flex flex-col gap-1">
-            <span className="text-sm font-medium text-(--color-font)">
-              Use QuickJS sandbox for scripts (proof of concept)
-            </span>
-            <p className="text-xs text-(--hl)">
-              Run pre-request and after-response scripts inside the QuickJS-WASM sandbox instead of the hidden browser
-              window. Only a minimal API is supported so far (console, insomnia.environment/variables get/set, read-only
-              insomnia.request) — scripts calling insomnia.sendRequest() or insomnia.test()/pm.test() will throw. Leave
-              this off to keep using the full-featured hidden-window sandbox.
-            </p>
-          </div>
-          <Switch
-            aria-label="Use QuickJS sandbox for scripts (proof of concept)"
-            data-testid="toggle-quickjs-script-sandbox"
-            isSelected={useQuickJsScriptSandbox}
-            onChange={enabled => patchSettings({ useQuickJsScriptSandbox: enabled })}
-            className="group flex items-center gap-2"
-          >
-            <div className="flex h-6 w-11 cursor-pointer items-center rounded-full border-2 border-solid border-transparent bg-(--hl-md) transition-colors group-data-selected:bg-(--color-surprise)">
-              <span className="h-5 w-5 translate-x-0 rounded-full bg-white transition-transform group-data-selected:translate-x-5" />
+      {QUICKJS_SANDBOX_ENABLED && (
+        <div className="rounded-md border border-solid border-(--hl-sm) bg-(--hl-xs) p-4">
+          <div className="flex items-center justify-between">
+            <div className="flex flex-col gap-1">
+              <span className="text-sm font-medium text-(--color-font)">
+                Use QuickJS sandbox for scripts (proof of concept)
+              </span>
+              <p className="text-xs text-(--hl)">
+                Run pre-request and after-response scripts inside the QuickJS-WASM sandbox instead of the hidden browser
+                window. Only a minimal API is supported so far (console, insomnia.environment/variables get/set, read-only
+                insomnia.request) — scripts calling insomnia.sendRequest() or insomnia.test()/pm.test() will throw. Leave
+                this off to keep using the full-featured hidden-window sandbox.
+              </p>
             </div>
-          </Switch>
+            <Switch
+              aria-label="Use QuickJS sandbox for scripts (proof of concept)"
+              data-testid="toggle-quickjs-script-sandbox"
+              isSelected={useQuickJsScriptSandbox}
+              onChange={enabled => patchSettings({ useQuickJsScriptSandbox: enabled })}
+              className="group flex items-center gap-2"
+            >
+              <div className="flex h-6 w-11 cursor-pointer items-center rounded-full border-2 border-solid border-transparent bg-(--hl-md) transition-colors group-data-selected:bg-(--color-surprise)">
+                <span className="h-5 w-5 translate-x-0 rounded-full bg-white transition-transform group-data-selected:translate-x-5" />
+              </div>
+            </Switch>
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="rounded-md border border-solid border-(--hl-sm) bg-(--hl-xs) p-4">
         <div className="flex items-center justify-between">

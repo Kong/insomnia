@@ -20,30 +20,50 @@ const currentPlan: CurrentPlan = {
   type: 'enterprise',
 };
 
-const projectsByOrgId = new Map(
-  Object.entries({
-    'org_7ef19d06-5a24-47ca-bc81-3dea011edec2': [
-      {
-        id: 'proj_org_7ef19d06-5a24-47ca-bc81-3dea011edec2',
-        name: 'Personal Workspace',
-      },
-    ],
-    'team_195a6ce0edb1427eb2e8ba7b986072e4': [
-      {
-        id: 'proj_team_195a6ce0edb1427eb2e8ba7b986072e4',
-        name: 'Personal Workspace',
-      },
-    ],
-    // User B personal org — used by cloud-sync multi-user smoke tests so user B
-    // can resolve a personal organization and reach a project page.
-    'org_74b577e6b59d43a5a607f84b4f73e3df': [
-      {
-        id: 'proj_org_7ef19d06-5a24-47ca-bc81-3dea011edec2',
-        name: 'Personal Workspace',
-      },
-    ],
-  }),
-);
+let konnectControlPlanes: Record<string, unknown>[] = [];
+let konnectServices: Record<string, unknown>[] = [];
+let konnectRoutes: Record<string, unknown>[] = [];
+const DEFAULT_KONNECT_AVAILABLE_PLUGINS = [
+  'datakit',
+  'key-auth',
+  'openid-connect',
+  'cors',
+  'rate-limiting-advanced',
+  'request-transformer',
+];
+
+let konnectPlugins: Record<string, unknown>[] = [];
+let konnectAvailablePlugins: string[] = [...DEFAULT_KONNECT_AVAILABLE_PLUGINS];
+let konnectPluginsError = false;
+let konnectAvailablePluginsError = false;
+
+const initialProjectsByOrgId = {
+  'org_7ef19d06-5a24-47ca-bc81-3dea011edec2': [
+    {
+      id: 'proj_org_7ef19d06-5a24-47ca-bc81-3dea011edec2',
+      name: 'Personal Workspace',
+    },
+  ],
+  'team_195a6ce0edb1427eb2e8ba7b986072e4': [
+    {
+      id: 'proj_team_195a6ce0edb1427eb2e8ba7b986072e4',
+      name: 'Personal Workspace',
+    },
+  ],
+  // User B personal org — used by cloud-sync multi-user smoke tests so user B
+  // can resolve a personal organization and reach a project page.
+  'org_74b577e6b59d43a5a607f84b4f73e3df': [
+    {
+      id: 'proj_org_7ef19d06-5a24-47ca-bc81-3dea011edec2',
+      name: 'Personal Workspace',
+    },
+  ],
+};
+
+// One server process serves every test of a CI shard, so a test that deletes or adds a project changes what all later
+// tests see. `POST /__test/reset-team-projects` puts the list back to the initial one, and the Playwright `app` fixture
+// calls it when a test ends.
+const projectsByOrgId = new Map(Object.entries(structuredClone(initialProjectsByOrgId)));
 
 const organizations = [
   // Personal organization
@@ -121,14 +141,24 @@ const defaultOrganizationFeatures = {
   bulkImport: {
     enabled: true,
   },
-  konnectSync: {
-    enabled: true,
-  },
 };
 
 let organizationFeatures = {
   features: { ...defaultOrganizationFeatures },
 };
+
+interface Entitlement {
+  featureKey: string;
+  type: 'metered';
+  hasAccess: boolean;
+  allowance: number | null;
+}
+
+const defaultEntitlements: Entitlement[] = [
+  { featureKey: 'konnectControlPlanes_default', type: 'metered', hasAccess: true, allowance: null },
+];
+
+let entitlements: Entitlement[] = [...defaultEntitlements];
 
 const v3User = {
   id: 'acct_64a477e6b59d43a5a607f84b4f73e3ce',
@@ -497,6 +527,14 @@ export default function setup(app: Application) {
     res.status(200).send({ is_new_signup: false, first_request_treatment: null });
   });
 
+  app.post('/v3/users/me/onboarding/request-threshold', (_req, res) => {
+    res.status(204).send();
+  });
+
+  app.post('/v3/users/me/actions', (_req, res) => {
+    res.status(204).send();
+  });
+
   app.get('/v1/organizations/:orgId/features', (_req, res) => {
     res.status(200).send(organizationFeatures);
   });
@@ -512,7 +550,29 @@ export default function setup(app: Application) {
     res.status(200).send();
   });
 
+  // An account without the feature gets an empty list rather than `hasAccess: false`.
+  app.get('/v1/user/entitlements', (req, res) => {
+    const feature = typeof req.query.feature === 'string' ? req.query.feature : undefined;
+    res.status(200).send({
+      entitlements: feature ? entitlements.filter(e => e.featureKey.startsWith(`${feature}_`)) : entitlements,
+    });
+  });
+
+  // Test Utility Endpoint - Allows altering entitlements at runtime.
+  app.post('/v1/test-utils/user/entitlements', json(), (req, res) => {
+    entitlements = Array.isArray(req.body?.entitlements) ? req.body.entitlements : [...defaultEntitlements];
+    res.status(200).send();
+  });
+
   // Projects
+  app.post('/__test/reset-team-projects', (_req, res) => {
+    projectsByOrgId.clear();
+    for (const [orgId, projects] of Object.entries(structuredClone(initialProjectsByOrgId))) {
+      projectsByOrgId.set(orgId, projects);
+    }
+    res.status(200).send();
+  });
+
   app.get('/v1/organizations/:orgId/team-projects', (_req, res) => {
     res.status(200).send({
       data: projectsByOrgId.get(_req.params.orgId),
@@ -703,7 +763,45 @@ export default function setup(app: Application) {
     });
   });
 
+  app.post('/v1/test-utils/konnect/fixtures', json(), (req, res) => {
+    konnectControlPlanes = req.body.controlPlanes ?? [];
+    konnectServices = req.body.services ?? [];
+    konnectRoutes = req.body.routes ?? [];
+    konnectPlugins = req.body.plugins ?? [];
+    konnectAvailablePlugins = req.body.availablePlugins ?? [...DEFAULT_KONNECT_AVAILABLE_PLUGINS];
+    konnectPluginsError = req.body.failPlugins === true;
+    konnectAvailablePluginsError = req.body.failAvailability === true;
+    res.json({ ok: true });
+  });
+
   app.get('/v2/control-planes', (_req, res) => {
-    res.status(200).json({ data: [] });
+    res.status(200).json({
+      data: konnectControlPlanes,
+      meta: { page: { total: konnectControlPlanes.length } },
+    });
+  });
+
+  app.get('/v2/control-planes/:controlPlaneId/core-entities/services', (_req, res) => {
+    res.json({ data: konnectServices, offset: null });
+  });
+
+  app.get('/v2/control-planes/:controlPlaneId/core-entities/services/:serviceId/routes', (_req, res) => {
+    res.json({ data: konnectRoutes, offset: null });
+  });
+
+  app.get('/v2/control-planes/:controlPlaneId/core-entities/plugins', (_req, res) => {
+    if (konnectPluginsError) {
+      konnectPluginsError = false;
+      return res.status(500).json({ message: 'Injected plugins failure' });
+    }
+    res.json({ data: konnectPlugins, offset: null });
+  });
+
+  app.get('/v2/control-planes/:controlPlaneId/core-entities/v1/available-plugins', (_req, res) => {
+    if (konnectAvailablePluginsError) {
+      konnectAvailablePluginsError = false;
+      return res.status(500).json({ message: 'Injected available-plugins failure' });
+    }
+    res.json({ names: konnectAvailablePlugins });
   });
 }

@@ -7,6 +7,7 @@ const jsonResponse = (body: unknown) =>
 
 afterEach(() => {
   setFetchImplementation((input, init) => globalThis.fetch(input, init));
+  vi.unstubAllEnvs();
 });
 
 describe('insomniaFetch', () => {
@@ -106,5 +107,52 @@ describe('insomniaFetch', () => {
     await expect(insomniaFetch({ method: 'GET', path: '/v1/test', sessionId: 'ses_123' })).rejects.toThrow(
       'insomniaFetch timed out: GET /v1/test',
     );
+  });
+
+  describe('X-Insomnia-Lane', () => {
+    const sendAndGetHeaders = async (origin?: string) => {
+      const impl = vi.fn().mockResolvedValue(jsonResponse({ ok: true }));
+      setFetchImplementation(impl);
+      await insomniaFetch({ method: 'GET', path: '/v1/test', sessionId: 'ses_123', origin });
+      return impl.mock.calls[0][1].headers;
+    };
+
+    it('is sent to the API base URL when INSOMNIA_API_LANE is set', async () => {
+      vi.stubEnv('INSOMNIA_API_URL', 'https://api.dev.example.test');
+      vi.stubEnv('INSOMNIA_API_LANE', 'sl');
+
+      expect((await sendAndGetHeaders())['X-Insomnia-Lane']).toBe('sl');
+      expect((await sendAndGetHeaders('https://api.dev.example.test'))['X-Insomnia-Lane']).toBe('sl');
+    });
+
+    it('is not sent to a custom origin', async () => {
+      vi.stubEnv('INSOMNIA_API_URL', 'https://api.dev.example.test');
+      vi.stubEnv('INSOMNIA_API_LANE', 'sl');
+
+      expect(await sendAndGetHeaders('https://storage.googleapis.com')).not.toHaveProperty('X-Insomnia-Lane');
+    });
+
+    it('is not sent when the API host is not a dev host', async () => {
+      vi.stubEnv('INSOMNIA_API_LANE', 'sl');
+      vi.stubEnv('INSOMNIA_API_URL', 'https://api.example.test/');
+      expect(await sendAndGetHeaders()).not.toHaveProperty('X-Insomnia-Lane');
+
+      vi.stubEnv('INSOMNIA_API_URL', 'https://api.example.test/dev');
+      expect(await sendAndGetHeaders()).not.toHaveProperty('X-Insomnia-Lane');
+    });
+
+    it('is not sent when INSOMNIA_API_LANE is unset', async () => {
+      vi.stubEnv('INSOMNIA_API_URL', 'https://api.dev.example.test');
+      vi.stubEnv('INSOMNIA_API_LANE', '');
+
+      expect(await sendAndGetHeaders()).not.toHaveProperty('X-Insomnia-Lane');
+    });
+
+    it('is not sent when INSOMNIA_API_LANE is not a valid lane name', async () => {
+      vi.stubEnv('INSOMNIA_API_URL', 'https://api.dev.example.test');
+      vi.stubEnv('INSOMNIA_API_LANE', 'dev\nx');
+
+      expect(await sendAndGetHeaders()).not.toHaveProperty('X-Insomnia-Lane');
+    });
   });
 });

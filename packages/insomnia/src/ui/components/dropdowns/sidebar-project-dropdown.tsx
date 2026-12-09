@@ -25,11 +25,10 @@ import { scopeToBgColorMap, scopeToTextColorMap } from '~/common/get-workspace-l
 import { AnalyticsEvent } from '~/ui/analytics';
 import { ImportModal } from '~/ui/components/modals/import-modal/import-modal';
 import { NewWorkspaceModal } from '~/ui/components/modals/new-workspace-modal';
-import { exportProjectToFile } from '~/ui/components/settings/import-export';
+import { exportProjectToFile } from '~/ui/components/settings/export';
+import { useOpenKonnectDebuggerTab } from '~/ui/hooks/use-insomnia-tab';
 
 import { Icon } from '../icon';
-import { showModal } from '../modals';
-import { AskModal } from '../modals/ask-modal';
 import { ProjectModal } from '../modals/project-modal';
 import { createWorkspaceActionItems } from './actions/create-actions';
 
@@ -52,7 +51,9 @@ interface Props {
   onSortOrderChange: (newOrder: WorkspaceSortOrder) => void;
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
-  onDeleteProject: (projectId: string) => void;
+  // Collapse the project's collections; the menu item is hidden when omitted
+  onCollapseAll?: () => void;
+  onDelete: () => void;
 }
 
 interface ProjectActionItem {
@@ -73,7 +74,8 @@ export const ProjectDropdown: FC<Props> = ({
   onSortOrderChange,
   isOpen,
   onOpenChange,
-  onDeleteProject,
+  onCollapseAll,
+  onDelete,
 }) => {
   const [isProjectSettingsModalOpen, setIsProjectSettingsModalOpen] = useState(false);
   const [newWorkspaceModalState, setNewWorkspaceModalState] = useState<{
@@ -86,6 +88,8 @@ export const ProjectDropdown: FC<Props> = ({
   });
   const { workspaceId } = useParams() as { workspaceId?: string };
   const [importModalType, setImportModalType] = useState<'file' | 'clipboard' | 'uri' | null>(null);
+  const openKonnectDebuggerTab = useOpenKonnectDebuggerTab();
+  const isKonnectProject = models.project.isKonnectProject(project);
 
   const isRemoteProjectInconsistent = models.project.isRemoteProject(project) && !storageRules.enableCloudSync;
   const isLocalProjectInconsistent =
@@ -95,8 +99,6 @@ export const ProjectDropdown: FC<Props> = ({
 
   const createNewCollection = () =>
     setNewWorkspaceModalState({ scope: 'collection', isOpen: true, source: 'sidebar-dropdown' });
-  const createNewDocument = () =>
-    setNewWorkspaceModalState({ scope: 'design', isOpen: true, source: 'sidebar-dropdown' });
   const canCreateMockServer = project?._id;
   const createNewMockServer = () =>
     canCreateMockServer &&
@@ -154,42 +156,36 @@ export const ProjectDropdown: FC<Props> = ({
         action: () => onSortOrderChange(order),
       })),
     },
+    ...(onCollapseAll
+      ? [
+          {
+            id: 'collapse-all',
+            name: 'Collapse All',
+            icon: 'down-left-and-up-right-to-center' as IconProp,
+            action: onCollapseAll,
+          },
+        ]
+      : []),
     {
       id: 'delete',
       name: 'Delete',
       icon: 'trash',
-      action: (projectId: string, projectName: string) => {
-        let title = 'Delete Project';
-        let message = `You are deleting the project "${projectName}" that may have collaborators. As a result of this, the project will be permanently deleted for every collaborator of the organization. Do you really want to continue?`;
-        let yesText = 'Delete';
-
-        if (project.konnectControlPlaneId) {
-          title = 'Remove Project';
-          message = `Do you wish to remove your local copy of the "${projectName}" project? This will not affect anything in Konnect, or any other users.`;
-          yesText = 'Remove';
-        } else if (models.project.isGitProject(project)) {
-          message = `You are deleting the Git project "${projectName}". Deleting this project will not delete the remote repository but all your local changes will be lost. Do you really want to continue?`;
-        }
-
-        showModal(AskModal, {
-          title,
-          message,
-          yesText,
-          noText: 'Cancel',
-          color: 'danger',
-          onDone: async (isYes: boolean) => {
-            if (isYes) {
-              onDeleteProject(projectId);
-            }
-          },
-        });
-      },
+      action: onDelete,
     },
+    ...(isKonnectProject
+      ? [
+          {
+            id: 'debugger',
+            name: 'Start Debugging',
+            icon: 'bug' as IconProp,
+            action: () => openKonnectDebuggerTab(organizationId, project._id),
+          },
+        ]
+      : []),
   ];
 
   const createInProjectActionList: ProjectActionItem[] = createWorkspaceActionItems({
     createCollection: createNewCollection,
-    createDocument: createNewDocument,
     createMcpClient: createNewMcpClient,
     createMockServer: createNewMockServer,
     createEnvironment: createNewGlobalEnvironment,

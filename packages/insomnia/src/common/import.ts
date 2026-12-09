@@ -1,5 +1,4 @@
 import type {
-  AllTypes,
   ApiSpec,
   BaseModel,
   CookieJar,
@@ -28,6 +27,7 @@ import { getRuntime } from '../runtimes';
 import { parseApiSpec, type ParsedApiSpec } from './api-specs';
 import { JSON_ORDER_PREFIX, JSON_ORDER_SEPARATOR } from './constants';
 import { database as db } from './database';
+import { type AllExportTypes, MODELS_BY_EXPORT_TYPE } from './export-types';
 import { tryImportV5Data } from './insomnia-v5';
 import { generateId } from './misc';
 import { pathWithParamsAsPathParameters } from './path-with-params';
@@ -39,25 +39,6 @@ const { isRequestGroup } = models.requestGroup;
 export const IMPORT_SOURCE_TYPES = ['file', 'uri', 'curl', 'clipboard', 'mcp'] as const;
 export type ImportSourceType = (typeof IMPORT_SOURCE_TYPES)[number];
 
-export type AllExportTypes =
-  | 'request'
-  | 'mcp_request'
-  | 'grpc_request'
-  | 'websocket_request'
-  | 'websocket_payload'
-  | 'socketio_request'
-  | 'socketio_payload'
-  | 'mock'
-  | 'mock_route'
-  | 'request_group'
-  | 'unit_test_suite'
-  | 'unit_test'
-  | 'workspace'
-  | 'cookie_jar'
-  | 'environment'
-  | 'api_spec'
-  | 'proto_file'
-  | 'proto_directory';
 export interface ExportedModel extends BaseModel {
   _type: AllExportTypes;
 }
@@ -137,6 +118,20 @@ export interface ScanResult {
   errors: string[];
 }
 
+// Whether a workspace parsed from an import file carries a collection-level description, headers, scripts or authentication.
+export function hasCollectionLevelProperties(workspace: Workspace) {
+  return (
+    ['collection', 'design'].includes(workspace.scope) &&
+    !!(
+      workspace.headers?.length ||
+      workspace.preRequestScript ||
+      workspace.afterResponseScript ||
+      Object.keys(workspace.authentication ?? {}).length ||
+      !!workspace.description
+    )
+  );
+}
+
 export function isApiSpecScanResult(scanResult: ScanResult) {
   return (
     (scanResult.apiSpecs?.length ?? 0) > 0 || scanResult.type?.id === 'openapi3' || scanResult.type?.id === 'swagger2'
@@ -163,28 +158,6 @@ let resourceCacheList: ResourceCacheType[] = [];
 export function clearResourceCache() {
   resourceCacheList = [];
 }
-
-// All models that can be exported should be listed here
-export const MODELS_BY_EXPORT_TYPE: Record<AllExportTypes, AllTypes> = {
-  request: 'Request',
-  mcp_request: 'McpRequest',
-  websocket_payload: 'WebSocketPayload',
-  websocket_request: 'WebSocketRequest',
-  socketio_payload: 'SocketIOPayload',
-  socketio_request: 'SocketIORequest',
-  mock: 'MockServer',
-  mock_route: 'MockRoute',
-  grpc_request: 'GrpcRequest',
-  request_group: 'RequestGroup',
-  unit_test_suite: 'UnitTestSuite',
-  unit_test: 'UnitTest',
-  workspace: 'Workspace',
-  cookie_jar: 'CookieJar',
-  environment: 'Environment',
-  api_spec: 'ApiSpec',
-  proto_file: 'ProtoFile',
-  proto_directory: 'ProtoDirectory',
-};
 
 export { mcpUrlToInsomniaV5Yaml } from './insomnia-v5';
 
@@ -345,22 +318,7 @@ export async function importResourcesToProject({
     const { resources, importer } = resourceCacheItem;
     const bufferId = await db.bufferChanges();
 
-    // if the resource is postman collection
-    const postmanTopLevelFolder = resources.find(
-      resource => isRequestGroup(resource) && resource.parentId === '__WORKSPACE_ID__',
-    ) as Workspace | undefined;
-    if (importer.id === 'postman' && postmanTopLevelFolder) {
-      const newWorkspace = await importResourcesToNewWorkspace({
-        projectId,
-        resourceCacheItem,
-        workspaceToImport: postmanTopLevelFolder,
-        syncNewWorkspaceIfNeeded,
-      });
-      importedWorkspaces.push(newWorkspace);
-      continue;
-    }
-
-    // if the resource is postman environment,
+    // if the resource is postman environment
     if (importer.id === postmanEnvImporterId && resources.find(models.environment.isEnvironment)) {
       const newWorkspaces = await Promise.all(
         resources.filter(models.environment.isEnvironment).map(resource =>
@@ -455,12 +413,15 @@ function filterResourcesInWorkspace(resources: BaseModel[], workspace: Workspace
 export const importResourcesToWorkspace = async ({
   workspaceId,
   overrideBaseEnvironmentData = true,
+  overrideCollectionProperties = false,
 }: {
   workspaceId: string;
   overrideBaseEnvironmentData?: boolean;
+  // Apply the imported collection-level description, scripts and authentication (replacing existing ones). Defaults to discarding them.
+  overrideCollectionProperties?: boolean;
 }) => {
   invariant(resourceCacheList.length > 0, 'No resources to import');
-  const existingWorkspace = await services.workspace.getById(workspaceId);
+  let existingWorkspace = await services.workspace.getById(workspaceId);
 
   for (const resourceCacheItem of resourceCacheList) {
     const resources = resourceCacheItem.resources;
@@ -473,6 +434,24 @@ export const importResourcesToWorkspace = async ({
     ResourceIdMap.set('__WORKSPACE_ID__', existingWorkspace._id);
     const toImport = resources.find(models.workspace.isWorkspace);
     toImport && ResourceIdMap.set(toImport._id, existingWorkspace._id);
+
+    if (toImport && hasCollectionLevelProperties(toImport)) {
+      if (toImport.headers && toImport.headers.length > 0) {
+        // Append imported headers to the existing workspace headers
+        existingWorkspace = await services.workspace.update(existingWorkspace, {
+          ...(toImport.headers?.length ? { headers: [...(existingWorkspace.headers ?? []), ...toImport.headers] } : {}),
+        });
+      }
+      // Handle other collection-level properties if overrideCollectionProperties is true.
+      if (overrideCollectionProperties) {
+        existingWorkspace = await services.workspace.update(existingWorkspace, {
+          ...(toImport.description ? { description: toImport.description } : {}),
+          ...(toImport.preRequestScript ? { preRequestScript: toImport.preRequestScript } : {}),
+          ...(toImport.afterResponseScript ? { afterResponseScript: toImport.afterResponseScript } : {}),
+          ...(Object.keys(toImport.authentication ?? {}).length ? { authentication: toImport.authentication } : {}),
+        });
+      }
+    }
 
     const optionalResources = resources.filter(
       resource =>
@@ -568,11 +547,11 @@ export const importResourcesToWorkspace = async ({
           parentId: ResourceIdMap.get(resource.parentId),
         };
         if (models.grpcRequest.isGrpcRequest(resource)) {
-          await services.grpcRequest.create(objectToWrite);
+          await services.grpcRequest.create(objectToWrite as Partial<GrpcRequest>);
         } else if (models.unitTest.isUnitTest(resource)) {
-          await services.unitTest.create(objectToWrite);
+          await services.unitTest.create(objectToWrite as Partial<UnitTest>);
         } else if (isRequest(resource)) {
-          await services.request.create(objectToWrite);
+          await services.request.create(objectToWrite as Partial<Request>);
         } else {
           await db.docCreate(model.type, objectToWrite);
         }
@@ -606,13 +585,27 @@ export const importResourcesToNewWorkspace = async ({
   const resources = resourceCacheItem.resources;
   const ResourceIdMap = new Map();
   let newWorkspace: Workspace;
+  // Collection-level headers, scripts and authentication parsed from the import file.
+  const collectionProperties =
+    workspaceToImport &&
+    ['collection', 'design'].includes(workspaceToImport.scope) &&
+    models.workspace.isWorkspace(workspaceToImport)
+      ? {
+          headers: workspaceToImport.headers,
+          preRequestScript: workspaceToImport.preRequestScript,
+          afterResponseScript: workspaceToImport.afterResponseScript,
+          authentication: workspaceToImport.authentication,
+          description: workspaceToImport.description || '',
+        }
+      : {};
   // support import from both insomnia export and api spec yaml
   const apiSpecResource = resources.find(isApiSpec);
   if (apiSpecResource || isApiSpecImport(resourceCacheItem.importer)) {
     newWorkspace = await services.workspace.create({
       name: workspaceToImport?.name,
-      scope: 'design',
+      scope: workspaceToImport?.scope ?? 'collection',
       parentId: projectId,
+      ...collectionProperties,
     });
 
     // For an Insomnia v5 export the parsed spec resource already holds just the
@@ -626,9 +619,10 @@ export const importResourcesToNewWorkspace = async ({
     });
   } else {
     newWorkspace = await services.workspace.create({
-      name: workspaceToImport?.name || 'Imported Collection',
+      name: workspaceToImport?.name || 'Imported API Collection',
       scope: workspaceToImport?.scope || 'collection',
       parentId: projectId,
+      ...collectionProperties,
     });
   }
 
@@ -662,11 +656,11 @@ export const importResourcesToNewWorkspace = async ({
         parentId: newParentId,
       };
       if (models.grpcRequest.isGrpcRequest(resource)) {
-        await services.grpcRequest.create(objectToWrite);
+        await services.grpcRequest.create(objectToWrite as Partial<GrpcRequest>);
       } else if (models.unitTest.isUnitTest(resource)) {
-        await services.unitTest.create(objectToWrite);
+        await services.unitTest.create(objectToWrite as Partial<UnitTest>);
       } else if (isRequest(resource)) {
-        await services.request.create(objectToWrite);
+        await services.request.create(objectToWrite as Partial<Request>);
       } else {
         await db.docCreate(model.type, objectToWrite);
       }
@@ -694,7 +688,7 @@ export const importResourcesToNewWorkspace = async ({
 
   if (models.project.isGitProject(project)) {
     await services.workspaceMeta.update(workspaceMeta, {
-      gitFilePath: `${newWorkspace.name}-${newWorkspace._id}.yaml`,
+      gitFilePath: `${sanitizeGitFileNameSegment(newWorkspace.name)}-${newWorkspace._id}.yaml`,
     });
   }
   // we sync the new workspace to the cloud in workspaceLoader when user enters the workspace
@@ -706,6 +700,17 @@ export const importResourcesToNewWorkspace = async ({
 
   return newWorkspace;
 };
+
+/**
+ * `gitFilePath` is later joined onto a git repo's working directory (see
+ * `repo-file-watcher.ts` and `git-repo-migration.ts`) — a name straight from
+ * an imported file (Insomnia export, Postman collection, OpenAPI `info.title`,
+ * etc) must never carry a path separator or traversal sequence into that path.
+ */
+export function sanitizeGitFileNameSegment(name: string): string {
+  const sanitized = name.replace(/[/\\]/g, '-').replace(/\.\./g, '_').replace(/\0/g, '');
+  return sanitized.trim() || 'workspace';
+}
 
 export function resolveOperationId(operationId: string): { method: string; name: string } | undefined {
   for (const cache of resourceCacheList) {

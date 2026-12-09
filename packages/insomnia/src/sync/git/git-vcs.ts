@@ -3,15 +3,18 @@ import path from 'node:path';
 import type { Change } from 'diff';
 import { diffLines } from 'diff';
 import type { GitAuthor, GitRemoteConfig } from 'insomnia-data';
+import { type AutoResolvedConflict, type MergeConflict } from 'insomnia-vcs';
 import * as git from 'isomorphic-git';
 import { parse, stringify } from 'yaml';
 
 import { migrateToLatestYaml } from '~/common/insomnia-schema-migrations';
+import type { BlockedWrite } from '~/sync/git/fs-client';
 import { GitVCSOperationErrors } from '~/sync/git/git-vcs-operation-errors';
 import type { WriteFileMap } from '~/sync/git/project-routable-fs-client';
+import { RESOLUTION_SOURCE } from '~/sync/vcs/utils';
 
+import { InsomniaFileTypeValues } from '../../common/import-v5-parser';
 import { hasSignificantChanges } from '../../common/significant-diff-detection';
-import { type AutoResolvedConflict, type MergeConflict, RESOLUTION_SOURCE } from '../types';
 import { httpClient } from './http-client';
 import { convertToPosixSep } from './path-sep';
 import { getAuthorFromGitRepository, gitCallbacks } from './utils';
@@ -127,6 +130,8 @@ interface BaseOpts {
     | (git.PromiseFsClient & {
         startCollectWriteAction?: (oriWriteFileMap: WriteFileMap) => void;
         stopCollectWriteAction?: () => void;
+        startCollectBlockedWrites?: (target: BlockedWrite[]) => void;
+        stopCollectBlockedWrites?: () => void;
       });
   http: git.HttpClient;
   onMessage: (message: string) => void;
@@ -347,7 +352,7 @@ export class GitVCS {
 
     // Use isomorphic-git's walk API to traverse the HEAD, WORKDIR, and STAGE trees for the given file.
     // This is adapted from isomorphic-git's statusMatrix logic.
-    const [blobs]: [[string, string, string, string]] = await git.walk({
+    const [blobs]: [[string, string, string, string, string, string, string]] = await git.walk({
       ...baseOpts,
       // trees: HEAD (last commit), WORKDIR (current files), STAGE (index)
       trees: [git.TREE({ ref: 'HEAD' }), git.WORKDIR(), git.STAGE()],
@@ -450,7 +455,7 @@ export class GitVCS {
         });
 
         // Return an array: [filepath, headContent, workdirContent, stageContent]
-        return [filepath, ...blobsAsStrings];
+        return [filepath, ...blobsAsStrings, headOid ?? null, workdirOid ?? null, stageOid ?? null];
       },
     });
 
@@ -466,6 +471,13 @@ export class GitVCS {
       head: cleanedHead, // Content from HEAD (last commit)
       workdir: blobs[2], // Content from working directory
       stage: cleanedStage, // Content from staging area (index)
+      rawHead: blobs[1], // Content from HEAD exactly as committed, before migration/normalization
+      rawStage: blobs[3], // Content from staging area exactly as staged, before migration/normalization
+      oids: {
+        head: blobs[4],
+        workdir: blobs[5],
+        stage: blobs[6],
+      },
     };
 
     return diff;
@@ -978,6 +990,16 @@ export class GitVCS {
     return enhancedStatus;
   }
 
+  async readFileAtHead(filepath: string): Promise<string | null> {
+    try {
+      const oid = await git.resolveRef({ ...this._baseOpts, ref: 'HEAD' });
+      const { blob } = await git.readBlob({ ...this._baseOpts, oid, filepath });
+      return Buffer.from(blob).toString('utf8');
+    } catch {
+      return null;
+    }
+  }
+
   classifyStatus(head: git.StageStatus, workdir: git.WorkdirStatus, stage: git.StageStatus): FileStatus {
     // Untracked
     if (head === 0 && stage === 0 && workdir === 2) {
@@ -1144,6 +1166,10 @@ export class GitVCS {
       email = author.email;
     }
 
+    if (!name && !email) {
+      return;
+    }
+
     await git.setConfig({ ...this._baseOpts, path: 'user.name', value: name });
     await git.setConfig({
       ...this._baseOpts,
@@ -1271,6 +1297,11 @@ export class GitVCS {
     }
 
     const writeFileMap = {};
+    // Collects paths refused by the containment guard during checkout (see
+    // fs-client.ts). Shared across the CheckoutConflictError retry below, so
+    // dedupe by relPath before returning.
+    const blockedWrites: BlockedWrite[] = [];
+    const dedupedBlockedWrites = () => Array.from(new Map(blockedWrites.map(b => [b.relPath, b])).values());
 
     try {
       if (
@@ -1279,6 +1310,12 @@ export class GitVCS {
       ) {
         this._baseOpts.fs.startCollectWriteAction(writeFileMap);
       }
+      if (
+        'startCollectBlockedWrites' in this._baseOpts.fs &&
+        typeof this._baseOpts.fs.startCollectBlockedWrites === 'function'
+      ) {
+        this._baseOpts.fs.startCollectBlockedWrites(blockedWrites);
+      }
       // Try to pull changes from the remote repository
       await git.pull({
         ...this._baseOpts,
@@ -1286,6 +1323,10 @@ export class GitVCS {
         remote: 'origin',
         singleBranch: true,
       });
+
+      if (blockedWrites.length > 0) {
+        return { success: false, blockedWrites: dedupedBlockedWrites() };
+      }
 
       return { success: true };
     } catch (err) {
@@ -1312,6 +1353,11 @@ export class GitVCS {
           });
 
           console.log('[git] Pull successful after resolving checkout conflicts');
+
+          if (blockedWrites.length > 0) {
+            return { success: false, blockedWrites: dedupedBlockedWrites() };
+          }
+
           return { success: true };
         } catch (retryError) {
           console.error('[git] Retry pull failed after resolving checkout conflicts:', retryError);
@@ -1341,6 +1387,12 @@ export class GitVCS {
         typeof this._baseOpts.fs.stopCollectWriteAction === 'function'
       ) {
         this._baseOpts.fs.stopCollectWriteAction();
+      }
+      if (
+        'stopCollectBlockedWrites' in this._baseOpts.fs &&
+        typeof this._baseOpts.fs.stopCollectBlockedWrites === 'function'
+      ) {
+        this._baseOpts.fs.stopCollectBlockedWrites();
       }
     }
   }
@@ -1481,9 +1533,13 @@ export class GitVCS {
         deleteByTheirs: 'they deleted and you modified',
       }[conflictType];
       for (const conflictPath of conflictPaths) {
-        // Auto-resolve non-YAML files to theirs (remote) since Insomnia only manages YAML files.
+        // Auto-resolve non-Insomnia files to theirs (remote) since Insomnia only manages its own YAML files.
+        // A `.yaml` extension is not enough: the repo may hold unrelated YAML (e.g. GitHub workflows, Helm config).
         // Collect for deferred staging in continueMerge() so cancel has zero side effects.
-        if (!conflictPath.endsWith('.yaml')) {
+        if (
+          !conflictPath.endsWith('.yaml') ||
+          !(await this.isInsomniaFileConflict(conflictPath, conflictType, oursHeadCommitOid, theirsHeadCommitOid))
+        ) {
           autoResolvedConflicts.push({
             filepath: conflictPath,
             action: conflictType === 'deleteByTheirs' ? 'delete' : 'use-theirs',
@@ -1533,15 +1589,15 @@ export class GitVCS {
       }
     }
 
-    // If all conflicts were auto-resolved (no YAML conflicts), complete the merge automatically
-    if (mergeConflicts.length === 0 && autoResolvedConflicts.length > 0) {
+    // If no conflict needs the user (only non-Insomnia files, or nothing both sides touched), complete the merge automatically
+    if (mergeConflicts.length === 0) {
       await this.continueMerge({
         handledMergeConflicts: [],
         autoResolvedConflicts,
         commitMessage: `Merge branch '${theirsBranch}' into ${oursBranch}`,
         commitParent: [oursHeadCommitOid, theirsHeadCommitOid],
       });
-      return { autoResolved: true };
+      return { autoResolved: true, autoResolvedConflicts };
     }
 
     throw new MergeConflictError('Need to solve merge conflicts first', {
@@ -1560,6 +1616,11 @@ export class GitVCS {
    * Returns an object indicating which files were:
    * - modified by both local and remote
    * - deleted by local or remote side
+   *
+   * Compares the local and remote trees, and uses the merge base to tell which side changed a file.
+   * A change only one side made is not a conflict: a file only the local side added or edited, or that
+   * the local side deleted, keeps the local state. Without a merge base (e.g. a shallow clone) that
+   * cannot be told, so a file only the local side has is kept and every other difference is a conflict.
    */
   async findConflictLikeChanges(oursBranch: string, theirsBranch: string): Promise<ConflictPaths> {
     const result: ConflictPaths = {
@@ -1578,26 +1639,32 @@ export class GitVCS {
       ref: theirsBranch,
     });
 
+    const [baseOid] = await git.findMergeBase({ ...this._baseOpts, oids: [localOid, remoteOid] });
     const localTree = await this.getTreeMap(localOid);
     const remoteTree = await this.getTreeMap(remoteOid);
+    const baseTree = baseOid ? await this.getTreeMap(baseOid) : {};
 
     for (const [file, localBlob] of Object.entries(localTree)) {
       const remoteBlob = remoteTree[file];
+      const baseBlob = baseTree[file];
 
       if (remoteBlob) {
         // Exists in both
-        if (localBlob.oid !== remoteBlob.oid) {
+        // Unchanged on the remote since the merge base means only the local side edited it
+        if (localBlob.oid !== remoteBlob.oid && baseBlob?.oid !== remoteBlob.oid) {
           result.bothModified.push(file);
         }
-      } else {
-        // Deleted by remote
+      } else if (baseBlob) {
+        // Deleted by remote. A file that is not in the merge base was added locally, the remote never had it
         result.deleteByTheirs.push(file);
       }
     }
 
-    for (const [file] of Object.entries(remoteTree)) {
+    for (const [file, remoteBlob] of Object.entries(remoteTree)) {
       const localBlob = localTree[file];
-      if (!localBlob) {
+      // Unchanged on the remote since the merge base means the local side deleted it and the remote did not touch it.
+      // A file that is not in the merge base was added by the remote
+      if (!localBlob && baseTree[file]?.oid !== remoteBlob.oid) {
         // Deleted by us
         result.deleteByUs.push(file);
       }
@@ -1632,6 +1699,50 @@ export class GitVCS {
     // This allows us to easily check for conflicts between local and remote trees
     // and to extract file contents when needed
     return treeMap;
+  }
+
+  /**
+   * Whether a conflicted file is an Insomnia file, judged by its content (a top-level `type` that is an
+   * Insomnia file type) on whichever sides still have the file. Not by the first line, so a hand-written
+   * comment above `type` doesn't make an Insomnia file look foreign.
+   *
+   * Content that isn't valid YAML is only an Insomnia file if it still has a top-level `type:` line with an
+   * Insomnia file type. That keeps a broken Insomnia file in the conflict flow, where reading it fails the pull
+   * instead of silently replacing it with the remote version, while e.g. a Helm template is not an Insomnia file.
+   */
+  async isInsomniaFileConflict(
+    filepath: string,
+    conflictType: 'bothModified' | 'deleteByUs' | 'deleteByTheirs',
+    oursOid: string,
+    theirsOid: string,
+  ) {
+    const insomniaFileTypes: string[] = InsomniaFileTypeValues;
+    const oids = [];
+    if (conflictType !== 'deleteByUs') {
+      oids.push(oursOid);
+    }
+    if (conflictType !== 'deleteByTheirs') {
+      oids.push(theirsOid);
+    }
+    for (const oid of oids) {
+      const { blob } = await git.readBlob({ ...this._baseOpts, oid, filepath });
+      const content = Buffer.from(blob).toString('utf8');
+      try {
+        const type = parse(content)?.type;
+        if (typeof type === 'string' && insomniaFileTypes.includes(type)) {
+          return true;
+        }
+      } catch {
+        const hasInsomniaTypeLine = content.split('\n').some(line => {
+          const type = /^type:\s*["']?([^"'\s#]+)/.exec(line)?.[1];
+          return type !== undefined && insomniaFileTypes.includes(type);
+        });
+        if (hasInsomniaTypeLine) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   extractConflictParts(content: any) {
@@ -1705,9 +1816,13 @@ export class GitVCS {
           deleteByTheirs: 'they deleted and you modified',
         }[conflictType];
         for (const conflictPath of conflictPaths) {
-          // Auto-resolve non-YAML files to theirs (remote) since Insomnia only manages YAML files.
+          // Auto-resolve non-Insomnia files to theirs (remote) since Insomnia only manages its own YAML files.
+          // A `.yaml` extension is not enough: the repo may hold unrelated YAML (e.g. GitHub workflows, Helm config).
           // Collect for deferred staging in continueMerge() so cancel has zero side effects.
-          if (!conflictPath.endsWith('.yaml')) {
+          if (
+            !conflictPath.endsWith('.yaml') ||
+            !(await this.isInsomniaFileConflict(conflictPath, conflictType, oursHeadCommitOid, theirsHeadCommitOid))
+          ) {
             autoResolvedConflicts.push({
               filepath: conflictPath,
               action: conflictType === 'deleteByTheirs' ? 'delete' : 'use-theirs',
@@ -1785,7 +1900,7 @@ export class GitVCS {
           commitMessage: `Merge branch '${theirsBranch}' into ${oursBranch}`,
           commitParent: [oursHeadCommitOid, theirsHeadCommitOid],
         });
-        return { autoResolved: true };
+        return { autoResolved: true, autoResolvedConflicts };
       }
 
       throw new MergeConflictError('Need to solve merge conflicts first', {
@@ -1820,6 +1935,14 @@ export class GitVCS {
     // Stage auto-resolved non-YAML files (deferred from conflict collection)
     for (const autoResolved of autoResolvedConflicts ?? []) {
       if (autoResolved.action === 'delete') {
+        // git.remove only updates the index. Delete the file from the working directory as well, otherwise
+        // the `git.add('.')` below stages it again and the merge commit keeps the file the remote deleted.
+        assertIsPromiseFsClient(this._baseOpts.fs);
+        try {
+          await this._baseOpts.fs.promises.unlink(autoResolved.filepath);
+        } catch (error) {
+          console.error('Failed to delete file:', autoResolved.filepath, error);
+        }
         await git.remove({ ...this._baseOpts, filepath: autoResolved.filepath });
       } else {
         await git.checkout({
@@ -1936,16 +2059,19 @@ export class GitVCS {
     depth,
     credentialsId,
     relative = false,
+    interactive = true,
   }: {
     singleBranch: boolean;
     depth?: number;
     credentialsId?: string | null;
     relative?: boolean;
+    /** False for background fetches: authentication must not start a sign-in. */
+    interactive?: boolean;
   }) {
     console.log('[git] Fetch remote=origin');
     return git.fetch({
       ...this._baseOpts,
-      ...gitCallbacks(credentialsId),
+      ...gitCallbacks(credentialsId, undefined, { interactive }),
       singleBranch,
       remote: 'origin',
       relative,
@@ -2062,6 +2188,29 @@ export class GitVCS {
     for (const change of changes) {
       await git.resetIndex({ ...this._baseOpts, filepath: change.path });
     }
+  }
+
+  // Sets the git index entry for `filepath` to `content` directly, independent of
+  // whatever is currently on disk in the working directory. Used to stage/unstage a
+  // single entity out of a file that bundles many entities (eg. a whole workspace
+  // export) without staging the rest of that file's changes. `null` removes the
+  // file from the index, leaving the working directory untouched.
+  async stagePartialContent(filepath: string, content: string | null) {
+    const normalizedFilepath = convertToPosixSep(path.join('.', filepath));
+    if (content === null) {
+      await git.remove({ ...this._baseOpts, filepath: normalizedFilepath });
+      return;
+    }
+    const oid = await git.writeBlob({ ...this._baseOpts, blob: new TextEncoder().encode(content) });
+    await git.updateIndex({ ...this._baseOpts, filepath: normalizedFilepath, oid, add: true });
+  }
+
+  // Overwrites the working-directory copy of `filepath` with `content`, leaving
+  // the index untouched. Used to discard a single entity's unstaged changes out
+  // of a file that bundles many entities.
+  async discardPartialContent(filepath: string, content: string) {
+    // @ts-expect-error -- TSCONVERSION
+    await this._baseOpts.fs.promises.writeFile(filepath, content, 'utf8');
   }
 
   async discardChanges(changes: { path: string; status: Status }[]) {

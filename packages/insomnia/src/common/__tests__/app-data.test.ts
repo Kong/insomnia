@@ -1,9 +1,24 @@
 import { QueryClient } from '@tanstack/react-query';
 import type * as InsomniaData from 'insomnia-data';
-import type { BaseModel, ChangeBufferEvent, CollectionWorkspaceChildren, OrganizationData } from 'insomnia-data';
+import type {
+  ApiSpec,
+  BaseModel,
+  ChangeBufferEvent,
+  CollectionWorkspaceChildren,
+  Example,
+  OrganizationData,
+  Request,
+} from 'insomnia-data';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { organizationDataKeys, workspaceChildrenKeys } from '~/common/app-data';
+import {
+  exampleKeys,
+  mergeExamplePatch,
+  organizationDataKeys,
+  requestKeys,
+  untrackedProjectsKeys,
+  workspaceChildrenKeys,
+} from '~/common/app-data';
 
 vi.mock('insomnia-data', async () => {
   const actual = await vi.importActual<typeof InsomniaData>('insomnia-data');
@@ -34,6 +49,10 @@ function fakeDoc(type: BaseModel['type'], overrides: Partial<BaseModel> = {}): B
   };
 }
 
+function fakeApiSpec(overrides: Partial<ApiSpec> = {}): ApiSpec {
+  return { ...fakeDoc('ApiSpec', { _id: 'spc_1' }), fileName: 'spec', contentType: 'yaml', contents: '', ...overrides };
+}
+
 function change(event: ChangeBufferEvent[0], doc: BaseModel): ChangeBufferEvent {
   return [event, doc, []];
 }
@@ -56,6 +75,22 @@ describe('updateAppDataOnDbChanges', () => {
     updateAppDataOnDbChanges(queryClient, [change('insert', project)]);
 
     expect(queryClient.getQueryState(organizationDataKeys.byOrganizationId(organizationId))?.isInvalidated).toBe(true);
+  });
+
+  it('invalidates both the origin and destination organization when a project moves parents', () => {
+    const organizationAId = 'org_a';
+    const organizationBId = 'org_b';
+    const project = { _id: 'proj_1', parentId: organizationAId } as OrganizationData['projects'][0];
+    const orgDataA: OrganizationData = { projects: [project], workspaces: [], workspaceMetas: [] };
+    const orgDataB: OrganizationData = { projects: [], workspaces: [], workspaceMetas: [] };
+    queryClient.setQueryData(organizationDataKeys.byOrganizationId(organizationAId), orgDataA);
+    queryClient.setQueryData(organizationDataKeys.byOrganizationId(organizationBId), orgDataB);
+
+    const moved = fakeDoc('Project', { _id: 'proj_1', parentId: organizationBId });
+    updateAppDataOnDbChanges(queryClient, [change('update', moved)]);
+
+    expect(queryClient.getQueryState(organizationDataKeys.byOrganizationId(organizationAId))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(organizationDataKeys.byOrganizationId(organizationBId))?.isInvalidated).toBe(true);
   });
 
   it('invalidates the organization matched via project when a workspace changes', () => {
@@ -134,7 +169,10 @@ describe('updateAppDataOnDbChanges', () => {
     const workspaceId = 'wrk_1';
     const request = fakeDoc('Request', { _id: 'req_1', parentId: workspaceId });
     const collectionChildren: CollectionWorkspaceChildren = {
-      data: { requestsAndGroups: [request as CollectionWorkspaceChildren['data']['requestsAndGroups'][0]] },
+      data: {
+        requestsAndGroups: [request as CollectionWorkspaceChildren['data']['requestsAndGroups'][0]],
+        examples: [],
+      },
       dataMetas: { allRequestMetas: [], requestGroupMetas: [] },
     };
     queryClient.setQueryData(workspaceChildrenKeys.byWorkspaceId(workspaceId), collectionChildren);
@@ -154,11 +192,14 @@ describe('updateAppDataOnDbChanges', () => {
     const workspaceBId = 'wrk_b';
     const request = fakeDoc('Request', { _id: 'req_1', parentId: workspaceAId });
     const childrenA: CollectionWorkspaceChildren = {
-      data: { requestsAndGroups: [request as CollectionWorkspaceChildren['data']['requestsAndGroups'][0]] },
+      data: {
+        requestsAndGroups: [request as CollectionWorkspaceChildren['data']['requestsAndGroups'][0]],
+        examples: [],
+      },
       dataMetas: { allRequestMetas: [], requestGroupMetas: [] },
     };
     const childrenB: CollectionWorkspaceChildren = {
-      data: { requestsAndGroups: [] },
+      data: { requestsAndGroups: [], examples: [] },
       dataMetas: { allRequestMetas: [], requestGroupMetas: [] },
     };
     queryClient.setQueryData(workspaceChildrenKeys.byWorkspaceId(workspaceAId), childrenA);
@@ -184,6 +225,261 @@ describe('updateAppDataOnDbChanges', () => {
     expect(queryClient.getQueryState(workspaceChildrenKeys.byWorkspaceId(workspaceId))?.isInvalidated).toBe(true);
   });
 
+  it('patches an updated api spec into the cached collection children in place, without invalidating', () => {
+    const workspaceId = 'wrk_1';
+    const request = fakeDoc('Request', { _id: 'req_1', parentId: workspaceId });
+    const requestsAndGroups = [request as CollectionWorkspaceChildren['data']['requestsAndGroups'][0]];
+    const collectionChildren: CollectionWorkspaceChildren = {
+      data: { apiSpec: fakeApiSpec({ parentId: workspaceId, contents: 'old' }), requestsAndGroups, examples: [] },
+      dataMetas: { allRequestMetas: [], requestGroupMetas: [] },
+    };
+    queryClient.setQueryData(workspaceChildrenKeys.byWorkspaceId(workspaceId), collectionChildren);
+
+    updateAppDataOnDbChanges(queryClient, [change('update', fakeApiSpec({ parentId: workspaceId, contents: 'new' }))]);
+
+    const updated = queryClient.getQueryData<CollectionWorkspaceChildren>(
+      workspaceChildrenKeys.byWorkspaceId(workspaceId),
+    );
+    expect(updated?.data.apiSpec?.contents).toBe('new');
+    expect(updated?.data.requestsAndGroups).toBe(requestsAndGroups);
+    expect(queryClient.getQueryState(workspaceChildrenKeys.byWorkspaceId(workspaceId))?.isInvalidated).toBe(false);
+  });
+
+  it('sets the api spec in place when the cached collection children do not have one yet', () => {
+    const workspaceId = 'wrk_1';
+    queryClient.setQueryData<CollectionWorkspaceChildren>(workspaceChildrenKeys.byWorkspaceId(workspaceId), {
+      data: { requestsAndGroups: [], examples: [] },
+      dataMetas: { allRequestMetas: [], requestGroupMetas: [] },
+    });
+
+    updateAppDataOnDbChanges(queryClient, [
+      change('update', fakeApiSpec({ parentId: workspaceId, contents: 'first' })),
+    ]);
+
+    const updated = queryClient.getQueryData<CollectionWorkspaceChildren>(
+      workspaceChildrenKeys.byWorkspaceId(workspaceId),
+    );
+    expect(updated?.data.apiSpec?.contents).toBe('first');
+    expect(queryClient.getQueryState(workspaceChildrenKeys.byWorkspaceId(workspaceId))?.isInvalidated).toBe(false);
+  });
+
+  it('only patches the workspace that owns the updated api spec', () => {
+    const workspaceAId = 'wrk_a';
+    const workspaceBId = 'wrk_b';
+    const specA = fakeApiSpec({ _id: 'spc_a', parentId: workspaceAId, contents: 'a' });
+    const specB = fakeApiSpec({ _id: 'spc_b', parentId: workspaceBId, contents: 'b' });
+    const emptyMetas = { allRequestMetas: [], requestGroupMetas: [] };
+    queryClient.setQueryData<CollectionWorkspaceChildren>(workspaceChildrenKeys.byWorkspaceId(workspaceAId), {
+      data: { apiSpec: specA, requestsAndGroups: [], examples: [] },
+      dataMetas: emptyMetas,
+    });
+    queryClient.setQueryData<CollectionWorkspaceChildren>(workspaceChildrenKeys.byWorkspaceId(workspaceBId), {
+      data: { apiSpec: specB, requestsAndGroups: [], examples: [] },
+      dataMetas: emptyMetas,
+    });
+
+    updateAppDataOnDbChanges(queryClient, [change('update', { ...specB, contents: 'b2' } as ApiSpec)]);
+
+    const a = queryClient.getQueryData<CollectionWorkspaceChildren>(workspaceChildrenKeys.byWorkspaceId(workspaceAId));
+    const b = queryClient.getQueryData<CollectionWorkspaceChildren>(workspaceChildrenKeys.byWorkspaceId(workspaceBId));
+    expect(a?.data.apiSpec).toBe(specA);
+    expect(b?.data.apiSpec?.contents).toBe('b2');
+  });
+
+  it('invalidates the workspace cache when an api spec is created', () => {
+    const workspaceId = 'wrk_1';
+    queryClient.setQueryData<CollectionWorkspaceChildren>(workspaceChildrenKeys.byWorkspaceId(workspaceId), {
+      data: { requestsAndGroups: [], examples: [] },
+      dataMetas: { allRequestMetas: [], requestGroupMetas: [] },
+    });
+
+    updateAppDataOnDbChanges(queryClient, [change('insert', fakeApiSpec({ parentId: workspaceId }))]);
+
+    expect(queryClient.getQueryState(workspaceChildrenKeys.byWorkspaceId(workspaceId))?.isInvalidated).toBe(true);
+  });
+
+  it('invalidates the workspace cache when an api spec is removed', () => {
+    const workspaceId = 'wrk_1';
+    queryClient.setQueryData<CollectionWorkspaceChildren>(workspaceChildrenKeys.byWorkspaceId(workspaceId), {
+      data: { apiSpec: fakeApiSpec({ parentId: workspaceId }), requestsAndGroups: [], examples: [] },
+      dataMetas: { allRequestMetas: [], requestGroupMetas: [] },
+    });
+
+    updateAppDataOnDbChanges(queryClient, [change('remove', fakeApiSpec({ parentId: workspaceId }))]);
+
+    expect(queryClient.getQueryState(workspaceChildrenKeys.byWorkspaceId(workspaceId))?.isInvalidated).toBe(true);
+  });
+
+  it('does not create or invalidate any cache entry for an api spec of an uncached workspace', () => {
+    const workspaceId = 'wrk_uncached';
+
+    expect(() =>
+      updateAppDataOnDbChanges(queryClient, [change('update', fakeApiSpec({ parentId: workspaceId }))]),
+    ).not.toThrow();
+
+    expect(queryClient.getQueryState(workspaceChildrenKeys.byWorkspaceId(workspaceId))).toBeUndefined();
+  });
+
+  it('invalidates untracked projects on project and workspace changes, but not on workspace meta changes', () => {
+    const key = untrackedProjectsKeys.byTrackedOrganizationIds(['org_1']);
+    const isInvalidated = () => queryClient.getQueryState(key)?.isInvalidated;
+
+    queryClient.setQueryData(key, { untrackedProjects: [], untrackedWorkspaces: [] });
+    updateAppDataOnDbChanges(queryClient, [change('update', fakeDoc('WorkspaceMeta', { parentId: 'wrk_1' }))]);
+    expect(isInvalidated()).toBe(false);
+
+    updateAppDataOnDbChanges(queryClient, [change('insert', fakeDoc('Project', { parentId: 'org_gone' }))]);
+    expect(isInvalidated()).toBe(true);
+
+    queryClient.setQueryData(key, { untrackedProjects: [], untrackedWorkspaces: [] });
+    updateAppDataOnDbChanges(queryClient, [change('remove', fakeDoc('Workspace', { parentId: 'proj_1' }))]);
+    expect(isInvalidated()).toBe(true);
+  });
+
+  it('patches an open example in place instead of invalidating its query', () => {
+    const example = { ...fakeDoc('Example', { _id: 'exp_1', parentId: 'req_1' }), name: '200 OK' } as unknown as Example;
+    queryClient.setQueryData(exampleKeys.byId(example._id), example);
+    const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries');
+
+    updateAppDataOnDbChanges(queryClient, [change('update', { ...example, name: 'Renamed' })]);
+
+    expect(queryClient.getQueryData<Example>(exampleKeys.byId(example._id))).toMatchObject({ name: 'Renamed' });
+    expect(invalidateQueries).not.toHaveBeenCalled();
+  });
+
+  it('patches a cached example summary in place with a summary, not the full document', () => {
+    const workspaceId = 'wrk_1';
+    const request = fakeDoc('Request', { _id: 'req_9', parentId: workspaceId }) as Request;
+    // A DB change event carries the whole document, bodies included.
+    const example = {
+      ...fakeDoc('Example', { _id: 'exp_9', parentId: 'req_9' }),
+      name: '200 OK',
+      description: '',
+      metaSortKey: -1,
+      request: {
+        method: 'GET',
+        url: 'https://example.com',
+        headers: [],
+        parameters: [],
+        body: { text: 'x'.repeat(1024) },
+      },
+      response: { statusCode: 200, statusMessage: 'OK', headers: [{ name: 'a', value: 'b' }], body: 'y'.repeat(1024) },
+    } as unknown as Example;
+
+    queryClient.setQueryData<CollectionWorkspaceChildren>(workspaceChildrenKeys.byWorkspaceId(workspaceId), {
+      data: {
+        requestsAndGroups: [request],
+        examples: [
+          {
+            _id: 'exp_9',
+            parentId: 'req_9',
+            type: 'Example',
+            name: '200 OK',
+            description: '',
+            metaSortKey: -1,
+            modified: 0,
+            created: 0,
+            isPrivate: false,
+            request: { method: 'GET' },
+            response: { statusCode: 200 },
+          },
+        ],
+      },
+      dataMetas: { allRequestMetas: [], requestGroupMetas: [] },
+    });
+    const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries');
+
+    updateAppDataOnDbChanges(queryClient, [change('update', { ...example, name: 'Renamed' })]);
+
+    const cachedExamples = queryClient.getQueryData<CollectionWorkspaceChildren>(
+      workspaceChildrenKeys.byWorkspaceId(workspaceId),
+    )?.data.examples;
+    expect(cachedExamples).toEqual([expect.objectContaining({ _id: 'exp_9', name: 'Renamed' })]);
+    expect(cachedExamples?.[0].request).toEqual({ method: 'GET' });
+    expect(cachedExamples?.[0].response).toEqual({ statusCode: 200 });
+    expect(invalidateQueries).not.toHaveBeenCalled();
+  });
+
+  it('refetches the workspace instead of throwing when an updated example does not fit the summary', () => {
+    const workspaceId = 'wrk_1';
+    const request = fakeDoc('Request', { _id: 'req_9', parentId: workspaceId }) as Request;
+    queryClient.setQueryData<CollectionWorkspaceChildren>(workspaceChildrenKeys.byWorkspaceId(workspaceId), {
+      data: { requestsAndGroups: [request], examples: [] },
+      dataMetas: { allRequestMetas: [], requestGroupMetas: [] },
+    });
+    // No `metaSortKey`, `request` or `response`: not a valid summary.
+    const malformed = fakeDoc('Example', { _id: 'exp_bad', parentId: 'req_9' });
+
+    expect(() => updateAppDataOnDbChanges(queryClient, [change('update', malformed)])).not.toThrow();
+
+    expect(queryClient.getQueryState(workspaceChildrenKeys.byWorkspaceId(workspaceId))?.isInvalidated).toBe(true);
+  });
+
+  it('keeps an unwritten request edit when an earlier write echoes back', () => {
+    const example = {
+      ...fakeDoc('Example', { _id: 'exp_3', parentId: 'req_1' }),
+      name: '200 OK',
+      description: '',
+      metaSortKey: -1,
+      request: { method: 'GET', url: 'https://old.example.com' },
+      response: { statusCode: 200, statusMessage: 'OK', body: 'old' },
+    } as unknown as Example;
+    queryClient.setQueryData(exampleKeys.byId(example._id), example);
+    const pending = mergeExamplePatch(
+      { description: 'draft', request: { url: 'https://typed.example.com' } },
+      { response: { body: 'new' } },
+    );
+    queryClient.setQueryData(exampleKeys.pendingPatch(example._id), pending);
+
+    const earlierWrite: Example = {
+      ...example,
+      request: { ...example.request, url: 'https://earlier-write.example.com' },
+    };
+    updateAppDataOnDbChanges(queryClient, [change('update', earlierWrite)]);
+
+    expect(queryClient.getQueryData<Example>(exampleKeys.byId(example._id))).toMatchObject({
+      description: 'draft',
+      request: { method: 'GET', url: 'https://typed.example.com' },
+      response: { statusCode: 200, statusMessage: 'OK', body: 'new' },
+    });
+    expect(queryClient.getQueryData(exampleKeys.pendingPatch(example._id))).toEqual(pending);
+  });
+
+  it('drops an open example from the cache when it is removed', () => {
+    const example = fakeDoc('Example', { _id: 'exp_2', parentId: 'req_1' }) as unknown as Example;
+    queryClient.setQueryData(exampleKeys.byId(example._id), example);
+
+    updateAppDataOnDbChanges(queryClient, [change('remove', example)]);
+
+    expect(queryClient.getQueryData(exampleKeys.byId(example._id))).toBeUndefined();
+  });
+
+  it('patches a request that a reader holds outside the workspace cache', () => {
+    const request = { ...fakeDoc('Request', { _id: 'req_9', parentId: 'wrk_1' }), name: 'Renamed' } as unknown as Request;
+    queryClient.setQueryData(requestKeys.byId(request._id), { ...request, name: 'Old' });
+
+    updateAppDataOnDbChanges(queryClient, [change('update', request)]);
+
+    expect(queryClient.getQueryData<Request>(requestKeys.byId(request._id))).toMatchObject({ name: 'Renamed' });
+  });
+
+  it('does not cache a request nobody reads', () => {
+    const request = fakeDoc('Request', { _id: 'req_10', parentId: 'wrk_1' }) as unknown as Request;
+
+    updateAppDataOnDbChanges(queryClient, [change('update', request)]);
+
+    expect(queryClient.getQueryData(requestKeys.byId(request._id))).toBeUndefined();
+  });
+
+  it('drops a held request when it is removed', () => {
+    const request = fakeDoc('Request', { _id: 'req_11', parentId: 'wrk_1' }) as unknown as Request;
+    queryClient.setQueryData(requestKeys.byId(request._id), request);
+
+    updateAppDataOnDbChanges(queryClient, [change('remove', request)]);
+
+    expect(queryClient.getQueryData(requestKeys.byId(request._id))).toBeUndefined();
+  });
+
   it('ignores doc types it does not monitor', () => {
     const settings = fakeDoc('Settings', { _id: 'settings_1' });
     expect(() => updateAppDataOnDbChanges(queryClient, [change('update', settings)])).not.toThrow();
@@ -202,11 +498,11 @@ describe('prefetchUncachedWorkspaceChildren', () => {
 
   it('fetches all workspace ids in a single batched call when none are cached', async () => {
     const childrenA = {
-      data: { requestsAndGroups: [] },
+      data: { requestsAndGroups: [], examples: [] },
       dataMetas: { allRequestMetas: [], requestGroupMetas: [] },
     };
     const childrenB = {
-      data: { requestsAndGroups: [] },
+      data: { requestsAndGroups: [], examples: [] },
       dataMetas: { allRequestMetas: [], requestGroupMetas: [] },
     };
     vi.mocked(services.appData.getWorkspaceChildren).mockResolvedValue(
@@ -226,13 +522,13 @@ describe('prefetchUncachedWorkspaceChildren', () => {
 
   it('only fetches the uncached subset of workspace ids', async () => {
     const cachedChildren = {
-      data: { requestsAndGroups: [] },
+      data: { requestsAndGroups: [], examples: [] },
       dataMetas: { allRequestMetas: [], requestGroupMetas: [] },
     };
     queryClient.setQueryData(workspaceChildrenKeys.byWorkspaceId('wrk_a'), cachedChildren);
 
     const fetchedChildren = {
-      data: { requestsAndGroups: [] },
+      data: { requestsAndGroups: [], examples: [] },
       dataMetas: { allRequestMetas: [], requestGroupMetas: [] },
     };
     vi.mocked(services.appData.getWorkspaceChildren).mockResolvedValue(new Map([['wrk_b', fetchedChildren]]));
@@ -245,7 +541,7 @@ describe('prefetchUncachedWorkspaceChildren', () => {
 
   it('does not call the service when every workspace id is already cached', async () => {
     queryClient.setQueryData(workspaceChildrenKeys.byWorkspaceId('wrk_a'), {
-      data: { requestsAndGroups: [] },
+      data: { requestsAndGroups: [], examples: [] },
       dataMetas: { allRequestMetas: [], requestGroupMetas: [] },
     });
 

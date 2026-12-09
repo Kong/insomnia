@@ -1,7 +1,8 @@
 import { type HttpVersion, HttpVersions, isMac, strings, UpdateChannel } from 'insomnia-data/common';
 import React, { type FC, Fragment } from 'react';
 
-import { useRootLoaderData } from '~/root';
+import { useHideSecretValues } from '~/ui/hooks/use-organization-features';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { clearOAuthWindowSessionId } from '~/ui/spawn-oauth-window';
 
 import {
@@ -15,16 +16,39 @@ import {
 import { docsKeyMaps } from '../../../common/documentation';
 import { Link } from '../base/link';
 import { CheckForUpdatesButton } from '../check-for-updates-button';
+import { showModal } from '../modals';
+import { AlertModal } from '../modals/alert-modal';
 import { BooleanSetting } from './boolean-setting';
 import { EnumSetting } from './enum-setting';
+import { LocalEncryptionKeyPanel } from './local-encryption-key-panel';
 import { NumberSetting } from './number-setting';
 import { TextArraySetting } from './text-array-setting';
 import { TextSetting } from './text-setting';
 import { VaultKeyPanel } from './vault-key-panel';
 
+// Hiding Confidential values again does not undo what was already written to the local
+// timeline/response history while they were visible, so both directions get a heads-up.
+const onHideConfidentialValuesToggled = (isHiding: boolean) => {
+  if (isHiding) {
+    showModal(AlertModal, {
+      title: 'Hiding Confidential Variables',
+      message:
+        'You are now hiding Confidential variables in the Insomnia UI. Consider clearing your Response History to remove any potentially confidential information from your local logs/history. You can do this in a Collection’s Settings, or globally from the Tools menu.',
+    });
+    return;
+  }
+
+  showModal(AlertModal, {
+    title: 'Confidential Variables Are Now Visible',
+    message:
+      'Confidential variables are now visible. FYI, they will persist locally in your local logs/Response History.',
+  });
+};
+
 export const General: FC = () => {
   const { settings, userSession } = useRootLoaderData()!;
   const isLoggedIn = Boolean(userSession.id);
+  const { isEnforcedByOrganization: isHideSecretValuesEnforced } = useHideSecretValues();
 
   return (
     <div className="relative p-4">
@@ -39,7 +63,7 @@ export const General: FC = () => {
             help="If checked, stack request and response panels vertically. Otherwise they will be side-by-side above 880px."
           />
           <BooleanSetting
-            label="Show variable source and value"
+            label="Template tags show variable source and value"
             help="If checked, reveals the environment variable source and value in the template tag. Otherwise, hover over the template tag to see the source and value."
             setting="showVariableSourceAndValue"
           />
@@ -52,6 +76,19 @@ export const General: FC = () => {
             label="Sidebar focus for collections"
             setting="sidebarFocusForCollections"
             help="If checked, clicking a collection or anything inside it narrows the sidebar to that collection's contents. Otherwise the full project tree stays visible."
+          />
+          <BooleanSetting
+            label="Show legacy unit tests"
+            setting="enableLegacyUnitTests"
+            help="If checked, the Tests tab will always be shown in the collection view. Otherwise, it will only be shown if the collection already has legacy tests."
+          />
+          <BooleanSetting
+            label="Hide Confidential values in Preview/Console"
+            setting="hideSecretValuesInPreviewAndConsole"
+            onAfterToggle={onHideConfidentialValuesToggled}
+            {...(isHideSecretValuesEnforced
+              ? { checked: true, disabled: true, help: 'Enforced by your organization' }
+              : {})}
           />
         </div>
       </div>
@@ -222,7 +259,7 @@ export const General: FC = () => {
           help="If checked, clears the OAuth session every time Insomnia is relaunched."
         />
         <button
-          className="pointer h-(--line-height-xs) rounded-md border border-solid border-(--hl-lg) px-(--padding-sm) hover:bg-(--hl-xs)"
+          className="pointer flex h-(--line-height-xs) items-center justify-center rounded-md border border-solid border-(--hl-lg) px-(--padding-sm) hover:bg-(--hl-xs)"
           onClick={clearOAuthWindowSessionId}
         >
           Clear OAuth 2 session
@@ -236,6 +273,7 @@ export const General: FC = () => {
         />
       </div>
       {isLoggedIn && <VaultKeyPanel />}
+      <LocalEncryptionKeyPanel />
 
       <div className="form-row pad-top-sm">
         <TextArraySetting

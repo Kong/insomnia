@@ -1,4 +1,5 @@
 import type {
+  ChangeBufferEvent,
   ResponseTimelineEntry,
   RunnerResultPerRequest,
   RunnerTestResult,
@@ -29,11 +30,15 @@ import * as reactUse from 'react-use';
 import { v4 as uuidv4 } from 'uuid';
 
 import { JSON_ORDER_PREFIX, JSON_ORDER_SEPARATOR } from '~/common/constants';
-import { buildRunnerItemKey, type RunnerItemStatus, type RunnerLiveItem } from '~/common/runner-feedback';
+import { wrapAroundIterationOverIterationData } from '~/common/iteration-data';
+import {
+  buildRunnerItemKey,
+  type RequestRow,
+  type RunnerItemStatus,
+  type RunnerLiveItem,
+} from '~/common/runner-feedback';
 import { invariant } from '~/common/utils/invariant';
 import { defaultSendActionRuntime } from '~/network/network';
-import { useRootLoaderData } from '~/root';
-import { useOrganizationLoaderData } from '~/routes/organization';
 import type { CollectionRunnerContext } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.request.$requestId.send';
 import { sendActionImplementation } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.request.$requestId.send';
 import { AnalyticsEvent } from '~/ui/analytics';
@@ -55,7 +60,9 @@ import { Tooltip } from '~/ui/components/tooltip';
 import { ResponseTimelineViewer } from '~/ui/components/viewers/response-timeline-viewer';
 import { useInsomniaTabContext } from '~/ui/context/app/insomnia-tab-context';
 import { useRunnerContext } from '~/ui/context/app/runner-context';
+import { useCurrentPlan } from '~/ui/hooks/use-account-server-data';
 import { buildRunnerTabId } from '~/ui/hooks/use-insomnia-tab';
+import { usePaneDirection } from '~/ui/hooks/use-pane-direction';
 import { useRunnerRequestList } from '~/ui/hooks/use-runner-request-list';
 import {
   cancelExecution,
@@ -70,6 +77,7 @@ import {
   upsertLiveItem,
 } from '~/ui/runner-execution-store';
 import { moveAfter, moveBefore } from '~/ui/utils';
+import { redirectIfResourceMoved } from '~/ui/utils/resource-location';
 
 import type { Route } from './+types/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.runner';
 
@@ -137,15 +145,6 @@ export const repositionInArray = (allItems: string[], itemsToMove: string[], tar
   return items;
 };
 
-export interface RequestRow {
-  id: string;
-  name: string;
-  ancestors: { id: string; name: string }[];
-  method: string;
-  url: string;
-  parentId: string;
-}
-
 const defaultAdvancedConfig = {
   bail: true,
   keepLog: true,
@@ -155,7 +154,7 @@ export const Runner: FC = () => {
   const [searchParams] = useSearchParams();
   const [errorMsg, setErrorMsg] = useState<null | string>(null);
 
-  const organizationData = useOrganizationLoaderData();
+  const currentPlan = useCurrentPlan();
   const targetFolderId = searchParams.get('folder') || '';
 
   const { organizationId, projectId, workspaceId } = useParams() as {
@@ -170,12 +169,9 @@ export const Runner: FC = () => {
   // For backward compatibility，the runnerId we use for testResult in database is no prefix with 'runner_'
   const runnerId = targetFolderId ? targetFolderId : workspaceId;
 
-  const { settings } = useRootLoaderData()!;
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [showCLIModal, setShowCLIModal] = useState(false);
-  const [direction, setDirection] = useState<'horizontal' | 'vertical'>(
-    settings.forceVerticalLayout ? 'vertical' : 'horizontal',
-  );
+  const direction = usePaneDirection();
 
   const { updateTabById } = useInsomniaTabContext();
   const { runnerStateMap, updateRunnerState } = useRunnerContext();
@@ -201,26 +197,6 @@ export const Runner: FC = () => {
   }, [delay]);
 
   const { reqList, requestRows, entityMap } = useRunnerRequestList(organizationId, targetFolderId, runnerId);
-
-  useEffect(() => {
-    if (settings.forceVerticalLayout) {
-      setDirection('vertical');
-      return () => {};
-    }
-    // Listen on media query changes
-    const mediaQuery = window.matchMedia('(max-width: 880px)');
-    setDirection(mediaQuery.matches ? 'vertical' : 'horizontal');
-
-    const handleChange = (e: MediaQueryListEvent) => {
-      setDirection(e.matches ? 'vertical' : 'horizontal');
-    };
-
-    mediaQuery.addEventListener('change', handleChange);
-
-    return () => {
-      mediaQuery.removeEventListener('change', handleChange);
-    };
-  }, [settings.forceVerticalLayout, direction]);
 
   const isConsistencyChanged = useMemo(() => {
     if (requestRows.length !== reqList.length) {
@@ -290,7 +266,7 @@ export const Runner: FC = () => {
 
     window.main.trackAnalyticsEvent({
       event: AnalyticsEvent.collectionRunExecute,
-      properties: { plan: organizationData?.currentPlan?.type || 'scratchpad', iterations: iterationCount },
+      properties: { plan: currentPlan?.type || 'scratchpad', iterations: iterationCount },
     });
 
     updateTabById?.(buildRunnerTabId(workspaceId, targetFolderId), { temporary: false });
@@ -354,6 +330,21 @@ export const Runner: FC = () => {
       setTestHistory(results.reverse());
     };
     readResults();
+    // Results can also disappear from under us - "Clear All Response History" in the Tools
+    // menu removes them database-wide - so re-read whenever one is removed, and drop the
+    // result currently on screen if it was one of them.
+    return window.main.on('db.changes', (_, changes: ChangeBufferEvent[]) => {
+      const removedIds = changes
+        .filter(([event, doc]) => event === 'remove' && models.runnerTestResult.isRunnerTestResult(doc))
+        .map(([, doc]) => doc._id);
+
+      if (removedIds.length === 0) {
+        return;
+      }
+
+      readResults();
+      setExecutionResult(current => (current && removedIds.includes(current._id) ? null : current));
+    });
   }, [runnerId]);
 
   const [totalTime, setTotalTime] = useState({
@@ -681,7 +672,7 @@ export const Runner: FC = () => {
                     onSelectionChange={keys => {
                       updateRunnerState(organizationId, runnerId, { selectedKeys: keys });
                     }}
-                    aria-label="Request Collection"
+                    aria-label="Request API Collection"
                     dragAndDropHooks={requestsDnD}
                     className="h-full w-full overflow-auto text-base leading-8"
                     disabledKeys={disabledKeys}
@@ -703,7 +694,8 @@ export const Runner: FC = () => {
                       return (
                         <GridListItem
                           textValue={item.name}
-                          className={`runner-request-list-${item.name} border border-solid border-transparent text-(--color-font)`}
+                          data-testid={`runner-request-list-${item.name}`}
+                          className="border border-solid border-transparent text-(--color-font)"
                           style={{ outline: 'none' }}
                         >
                           <Button slot="drag" className="hover:cursor-grab">
@@ -918,18 +910,19 @@ export const Runner: FC = () => {
 
 export default Runner;
 
-const wrapAroundIterationOverIterationData = (
-  list?: UserUploadEnvironment[],
-  currentIteration?: number,
-): UserUploadEnvironment | undefined => {
-  if (currentIteration === undefined || !Array.isArray(list) || list.length === 0) {
-    return undefined;
+// A folder runner's URL captures the folder's collection and project once, so it goes stale when the
+// folder is moved to another collection (or a collection in another project) while the tab is open.
+// Redirect to the same runner at the folder's real location so the page and its breadcrumb follow it.
+export async function clientLoader({ params, request }: Route.ClientLoaderArgs) {
+  const { projectId, workspaceId } = params;
+  const folderId = new URL(request.url).searchParams.get('folder');
+  const folder = folderId ? await services.requestGroup.getById(folderId) : null;
+  if (folder) {
+    await redirectIfResourceMoved(folder, { projectId, workspaceId }, request);
   }
-  if (list.length >= currentIteration + 1) {
-    return list[currentIteration];
-  }
-  return list[(currentIteration + 1) % list.length];
-};
+  return null;
+}
+
 export interface runCollectionActionParams {
   requests: RequestRow[];
   iterationCount: number;
@@ -999,6 +992,7 @@ export async function clientAction({ request, params }: Route.ClientActionArgs) 
 
   const noLogRuntime = {
     appendTimeline: async (_timelinePath: string, _logs: string[]) => {}, // no op
+    appendTimelineOnError: async (_timelinePath: string, _data: string) => {}, // no op
   };
 
   try {

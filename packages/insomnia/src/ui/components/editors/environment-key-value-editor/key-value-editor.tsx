@@ -46,6 +46,7 @@ const createNewPair = (enabled = true): EnvironmentKvPairData => ({
   value: '',
   type: EnvironmentKvPairDataType.STRING,
   enabled,
+  isConfidential: false,
 });
 
 // Add tab index -1 to button so that user can use tab navigation to editors
@@ -82,6 +83,7 @@ export const EnvironmentKVEditor = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(data)]);
   const blankNameEditorRef = useRef<OneLineEditorHandle | null>(null);
+  const [autoFocusBlankRow, setAutoFocusBlankRow] = useState(!disabled);
   // The id for the trailing blank row is derived from the persisted pairs (rather than
   // held in state) so it only changes when the data actually changes. This keeps it in
   // sync with the async data updates - if it flipped eagerly the row the user just typed
@@ -99,18 +101,21 @@ export const EnvironmentKVEditor = ({
     return blankIdRef.current;
   }, [persistedPairs]);
   const blankPair: EnvironmentKvPairData = useMemo(
-    () => ({ id: blankId, name: '', value: '', type: EnvironmentKvPairDataType.STRING, enabled: true }),
+    () => ({
+      id: blankId,
+      name: '',
+      value: '',
+      type: EnvironmentKvPairDataType.STRING,
+      enabled: true,
+      isConfidential: false,
+    }),
     [blankId],
   );
   // The blank row is purely visual - it is not persisted (so it never shows up in
   // diffs) until the user starts typing in it.
   const kvPairs: EnvironmentKvPairData[] = useMemo(() => [...persistedPairs, blankPair], [persistedPairs, blankPair]);
   const codeModalRef = useRef<CodePromptModalHandle>(null);
-  // Refs to each row's Name editor, keyed by pair id. React Aria's ListBox (with drag-and-drop) owns
-  // roving focus and lands it on the row element; we hand that focus into the row's CodeMirror editor
-  // rather than fighting React Aria with an imperative focus loop (which corrupts the modal's
-  // ariaHideOutside/inert management on the sibling environments list).
-  const nameEditorRefs = useRef<Map<string, OneLineEditorHandle>>(new Map());
+
   const [kvPairError, setKvPairError] = useState<{ id: string; error: string }[]>([]);
   const [decryptedValues, setDecryptedValues] = useState<Record<string, string>>({});
   const symmetricKey = useMemo(() => (vaultKey === '' ? {} : base64decode(vaultKey, true)), [vaultKey]);
@@ -230,8 +235,7 @@ export const EnvironmentKVEditor = ({
       onChange([...persistedPairs, newPair]);
       return;
     }
-    // Mutate the persisted working copy in place so sequential calls (e.g. the secret
-    // type switch, which changes value then type) accumulate onto the same item.
+    // Mutate the persisted working copy in place so sequential calls accumulate onto the same item.
     const changedItemIdx = persistedPairs.findIndex(p => p.id === id);
     if (changedItemIdx !== -1) {
       const changedItem = persistedPairs[changedItemIdx];
@@ -249,6 +253,22 @@ export const EnvironmentKVEditor = ({
       if (newValue === EnvironmentKvPairDataType.JSON && changedItem.value.trim() === '') {
         changedItem.value = JSON.stringify({});
       }
+    }
+    onChange(persistedPairs);
+  };
+
+  // Apply several property changes to one item with a single onChange. Type switches must use this:
+  // emitting an intermediate pair (e.g. an encrypted value still typed as JSON) makes
+  // getDataFromKVPair throw when it tries to JSON.parse that value.
+  const handleItemPatch = (id: string, patch: Partial<EnvironmentKvPairData>) => {
+    if (id === blankId) {
+      onChange([...persistedPairs, { ...blankPair, enabled: true, ...patch }]);
+      return;
+    }
+    const changedItem = persistedPairs.find(p => p.id === id);
+    if (changedItem) {
+      // enable item since user modifies the item unless manual disable it
+      Object.assign(changedItem, { enabled: true }, patch);
     }
     onChange(persistedPairs);
   };
@@ -271,24 +291,30 @@ export const EnvironmentKVEditor = ({
           noText: 'Cancel',
           onDone: async (yes: boolean) => {
             if (yes) {
-              handleItemChange(id, 'type', newType);
               // decrypt and save the value
-              handleItemChange(
-                id,
-                'value',
-                await getRuntime().crypto.decryptSecretValue(originValue, symmetricKey as JsonWebKey),
+              const decryptedValue = await getRuntime().crypto.decryptSecretValue(
+                originValue,
+                symmetricKey as JsonWebKey,
               );
+              handleItemPatch(id, {
+                type: newType,
+                isConfidential: true,
+                // empty value is not valid JSON, use empty object instead
+                value:
+                  newType === EnvironmentKvPairDataType.JSON && decryptedValue.trim() === ''
+                    ? JSON.stringify({})
+                    : decryptedValue,
+              });
             }
           },
         });
       } else if (newType === EnvironmentKvPairDataType.SECRET) {
         // encrypt value if set to secret type
-        handleItemChange(
-          id,
-          'value',
-          await getRuntime().crypto.encryptSecretValue(originValue, symmetricKey as JsonWebKey),
-        );
-        handleItemChange(id, 'type', newType);
+        handleItemPatch(id, {
+          type: newType,
+          isConfidential: false,
+          value: await getRuntime().crypto.encryptSecretValue(originValue, symmetricKey as JsonWebKey),
+        });
       } else {
         handleItemChange(id, 'type', newType);
       }
@@ -320,13 +346,17 @@ export const EnvironmentKVEditor = ({
   };
 
   const renderPairItem = (kvPair: EnvironmentKvPairData) => {
-    const { id, name, value, type, enabled = false } = kvPair;
+    const { id, name, value, type, enabled = false, isConfidential = false } = kvPair;
     const isBlank = id === blankId;
     const itemIndex = kvPairs.findIndex(pair => pair.id === id);
     const itemError = kvPairError.find(p => p.id === id);
     const hasItemWithSameNameAfter =
       name !== '' && kvPairs.slice(itemIndex + 1).some(pair => pair.name.trim() === name.trim() && pair.enabled);
-    const isValidJSONString = checkValidJSONString(value);
+    // secret value is encrypted, check its decrypted value instead (undefined until decrypted)
+    const valueForTypeCheck = type === EnvironmentKvPairDataType.SECRET ? decryptedValues[id] : value;
+    const canSwitchToJSON =
+      valueForTypeCheck !== undefined &&
+      (valueForTypeCheck.trim() === '' || checkValidJSONString(valueForTypeCheck));
     return (
       <>
         {!disabled && (
@@ -341,11 +371,6 @@ export const EnvironmentKVEditor = ({
         <div className={`${cellCommonStyle} relative flex h-full w-[30%] grow pl-1`}>
           <OneLineEditor
             ref={el => {
-              if (el) {
-                nameEditorRefs.current.set(id, el);
-              } else {
-                nameEditorRefs.current.delete(id);
-              }
               if (isBlank) {
                 blankNameEditorRef.current = el;
               }
@@ -355,6 +380,8 @@ export const EnvironmentKVEditor = ({
             placeholder={'Input Name'}
             defaultValue={name}
             readOnly={!enabled || disabled}
+            autoFocus={isBlank && autoFocusBlankRow}
+            onAutoFocus={isBlank ? () => setAutoFocusBlankRow(false) : undefined}
             onChange={newName => {
               // check filed names for invalid '$' for '.' sign
               const error = ensureKeyIsValid(newName, true);
@@ -384,16 +411,25 @@ export const EnvironmentKVEditor = ({
           )}
         </div>
         <div className={`${cellCommonStyle} relative w-[50%]`}>
-          {type === EnvironmentKvPairDataType.STRING && (
-            <OneLineEditor
-              id={`environment-kv-editor-value-${id}`}
-              historyKey={`environment-kv-editor-value-${id}`}
-              placeholder={'Input Value'}
-              defaultValue={value.toString()}
-              readOnly={!enabled || disabled}
-              onChange={newValue => handleItemChange(id, 'value', newValue)}
-            />
-          )}
+          {type === EnvironmentKvPairDataType.STRING &&
+            (isConfidential ? (
+              <PasswordInput
+                itemId={id}
+                enabled={enabled && !disabled}
+                placeholder="Input Value"
+                value={value.toString()}
+                onChange={newValue => handleItemChange(id, 'value', newValue)}
+              />
+            ) : (
+              <OneLineEditor
+                id={`environment-kv-editor-value-${id}`}
+                historyKey={`environment-kv-editor-value-${id}`}
+                placeholder={'Input Value'}
+                defaultValue={value.toString()}
+                readOnly={!enabled || disabled}
+                onChange={newValue => handleItemChange(id, 'value', newValue)}
+              />
+            ))}
           {type === EnvironmentKvPairDataType.JSON && (
             <ItemButton
               className="flex w-full flex-1 items-center justify-center gap-2 overflow-hidden rounded-xs px-2 py-1 text-sm text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
@@ -446,6 +482,28 @@ export const EnvironmentKVEditor = ({
             />
           )}
         </div>
+        <div className={`${cellCommonStyle} w-10`}>
+          {type !== EnvironmentKvPairDataType.SECRET && (
+            <Tooltip
+              message={isConfidential ? 'Mark variable as not confidential' : 'Mark variable as confidential'}
+              delay={200}
+            >
+              <ItemButton
+                className="flex aspect-square h-7 items-center justify-center rounded-xs text-sm text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
+                tabIndex={-1}
+                aria-label={isConfidential ? 'Mark variable as not confidential' : 'Mark variable as confidential'}
+                aria-pressed={isConfidential}
+                isDisabled={disabled}
+                onPress={() => handleItemChange(id, 'isConfidential', !isConfidential)}
+              >
+                <Icon
+                  icon={isConfidential ? 'lock' : 'unlock'}
+                  className={isConfidential ? 'text-(--color-warning)' : undefined}
+                />
+              </ItemButton>
+            </Tooltip>
+          )}
+        </div>
         <div className={`${cellCommonStyle} w-32`}>
           <MenuTrigger>
             <ItemButton
@@ -465,7 +523,7 @@ export const EnvironmentKVEditor = ({
                 selectionMode="single"
                 selectedKeys={[type]}
                 // Only valid json string or empty string allowed to convert to JSON type
-                disabledKeys={isValidJSONString || value.trim() === '' ? [] : [EnvironmentKvPairDataType.JSON]}
+                disabledKeys={canSwitchToJSON ? [] : [EnvironmentKvPairDataType.JSON]}
                 items={kvPairItemTypes}
               >
                 {item => (
@@ -560,17 +618,14 @@ export const EnvironmentKVEditor = ({
       <ListBox
         aria-label="Environment Key Value Pair"
         selectionMode="none"
+        disallowTypeAhead
         dragAndDropHooks={dragAndDropHooks}
-        dependencies={[kvPairError, data, symmetricKey, blankId]}
+        dependencies={[kvPairError, data, symmetricKey, blankId, decryptedValues]}
         className="h-full w-full overflow-y-auto p-(--padding-sm)"
         items={kvPairs}
-        // Let React Aria place focus on the trailing blank row so the editor is ready to type into on
-        // open/add — then onFocus below hands that focus into the row's Name editor.
-        autoFocus={!disabled && kvPairs.length > 0 && kvPairs[kvPairs.length - 1].name === '' ? 'last' : undefined}
       >
         {kvPair => {
           const { id, name, enabled } = kvPair;
-          const isTrailingBlankRow = name === '' && kvPair === kvPairs[kvPairs.length - 1];
           return (
             <ListBoxItem
               key={id}
@@ -578,13 +633,6 @@ export const EnvironmentKVEditor = ({
               textValue={`environment-item-${name || id}`}
               style={{ opacity: enabled ? '1' : '0.4' }}
               className={'flex h-(--line-height-sm) w-full focus:outline-hidden'}
-              onFocus={e => {
-                // Forward focus from the row element into its Name editor, but only for the trailing
-                // blank row and only when the row itself (not an inner field) received focus.
-                if (!disabled && isTrailingBlankRow && e.target === e.currentTarget) {
-                  nameEditorRefs.current.get(id)?.focusEnd();
-                }
-              }}
             >
               {renderPairItem(kvPair)}
             </ListBoxItem>

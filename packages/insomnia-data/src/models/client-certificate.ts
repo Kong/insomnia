@@ -1,3 +1,5 @@
+import { setDefaultProtocol, urlMatchesCertHost } from 'insomnia-data/common';
+
 import type { BaseModel } from './base-types';
 
 export const name = 'Client Certificate';
@@ -9,6 +11,9 @@ export const prefix = 'crt';
 export const canDuplicate = true;
 
 export const canSync = false;
+
+// Temporary: replaced by `encrypted()` field marks once this model is migrated to a Zod schema
+export const encryptedFields = ['passphrase', 'cert', 'key', 'pfx'];
 
 interface BaseClientCertificate {
   parentId: string;
@@ -38,3 +43,17 @@ export function init(): BaseClientCertificate {
 }
 
 export const isClientCertificate = (model: Pick<BaseModel, 'type'>): model is ClientCertificate => model.type === type;
+
+export function filterClientCertificates(clientCertificates: ClientCertificate[], requestUrl: string, protocol?: string) {
+  const res = clientCertificates.filter(
+    certificate =>
+      !certificate.disabled && urlMatchesCertHost(setDefaultProtocol(certificate.host, protocol), requestUrl, true),
+  );
+  if (!res.length) {
+    return clientCertificates.filter(
+      certificate =>
+        !certificate.disabled && urlMatchesCertHost(setDefaultProtocol(certificate.host, protocol), requestUrl, false),
+    );
+  }
+  return res;
+}

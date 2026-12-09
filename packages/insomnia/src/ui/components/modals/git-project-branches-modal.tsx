@@ -1,3 +1,4 @@
+import type { MergeConflict } from 'insomnia-vcs';
 import { type FC, useEffect, useState } from 'react';
 import {
   Button,
@@ -18,7 +19,6 @@ import { useGitProjectDeleteBranchActionFetcher } from '~/routes/git.branch.dele
 import { useGitProjectNewBranchActionFetcher } from '~/routes/git.branch.new';
 import { useGitProjectBranchesLoaderFetcher } from '~/routes/git.branches';
 import { useGitProjectChangesFetcher } from '~/routes/git.changes';
-import type { MergeConflict } from '~/sync/types';
 import { SyncMergeModal } from '~/ui/components/modals/sync-merge-modal';
 
 import { PromptButton } from '../base/prompt-button';
@@ -373,7 +373,7 @@ export const GitProjectBranchesModal: FC<Props> = ({ currentBranch, branches, on
                 </TextField>
                 {createNewBranchError && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-solid border-(--hl-md) bg-(--color-warning)/50 p-(--padding-sm) text-(--color-font-warning)">
-                    <p className="text-base">
+                    <p data-testid="git-branch-create-error" className="text-base">
                       <Icon icon="exclamation-triangle" className="mr-2" />
                       {createNewBranchError}
                     </p>

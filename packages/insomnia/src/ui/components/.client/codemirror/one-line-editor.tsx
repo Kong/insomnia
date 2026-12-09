@@ -19,22 +19,47 @@ import * as reactUse from 'react-use';
 import { DEBOUNCE_MILLIS } from '~/common/constants';
 import * as misc from '~/common/misc';
 import { type NunjucksParsedTag, type nunjucksTagContextMenuOptions } from '~/common/templating/types';
-import { extractNunjucksTagFromCoords } from '~/common/templating/utils';
+import {
+  containsExternalVaultTag,
+  extractNunjucksTagFromCoords,
+  replaceVaultTagIdIfNeeded,
+} from '~/common/templating/utils';
 import { isCurlCommand } from '~/common/utils/curl';
-import { useRootLoaderData } from '~/root';
 import { showModal } from '~/ui/components/modals';
 import { NunjucksModal } from '~/ui/components/modals/nunjucks-modal';
 import { UpgradeModal } from '~/ui/components/modals/upgrade-modal';
 import { isKeyCombinationInRegistry } from '~/ui/components/settings/shortcuts';
 import { Tooltip } from '~/ui/components/tooltip';
-import { useNunjucks } from '~/ui/context/nunjucks/use-nunjucks';
+import { useNunjucks, type UseNunjucksOptions } from '~/ui/context/nunjucks/use-nunjucks';
 import { useEditorRefresh } from '~/ui/hooks/use-editor-refresh';
+import { useOpenVariableSource } from '~/ui/hooks/use-open-variable-source';
 import { usePlanData } from '~/ui/hooks/use-plan';
 import { useResizeObserver } from '~/ui/hooks/use-resize-observer';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { plugins } from '~/ui/plugins/renderer-bridge';
 import { getTagDefinitions } from '~/ui/templating/renderer-safe';
 
 import { getCachedEditorState, setCachedEditorState } from './editor-state-cache';
+import { hideVariableSourceTooltip, isVariableSourceTooltipInside } from './extensions/variable-source-tooltip';
+
+// Stable options object so handleRender reference stays constant across re-renders.
+// A new object per render would cause initEditor to re-run on every render.
+const PREVIEW_NUNJUCKS_OPTIONS: UseNunjucksOptions = { renderContext: { purpose: 'preview' } };
+
+// Whether DOM focus already sits in a field the user can type into. `autoFocus` must
+// not pull focus out of such a field: the user may have moved there on purpose, e.g.
+// the sidebar inline rename that opens right after a request is created.
+const isTypingTarget = (element: Element | null): boolean => {
+  if (!(element instanceof HTMLElement)) {
+    return false;
+  }
+  return (
+    element.tagName === 'INPUT' ||
+    element.tagName === 'TEXTAREA' ||
+    element.tagName === 'SELECT' ||
+    element.isContentEditable
+  );
+};
 
 // Replace the editor's entire value while PRESERVING undo/redo history and the
 // cursor. Unlike cm.setValue(), which clears history, replaceRange records the
@@ -65,7 +90,9 @@ export interface OneLineEditorProps {
   // NOTE: stable key for caching/restoring undo history across remounts
   historyKey?: string;
   autoFocus?: boolean;
-  // Called once when the editor focuses itself due to `autoFocus`. Lets callers clear a one-shot flag.
+  // Called once when the `autoFocus` moment passes, whether or not focus lands (it is
+  // skipped when the user is already typing in another field). Lets callers clear a
+  // one-shot flag.
   onAutoFocus?: () => void;
 }
 
@@ -101,6 +128,10 @@ export const OneLineEditor = forwardRef<OneLineEditorHandle, OneLineEditorProps>
     const editorContainerRef = useRef<HTMLDivElement>(null);
     const textAreaRef = useRef<HTMLTextAreaElement>(null);
     const codeMirror = useRef<CodeMirror.EditorFromTextArea | null>(null);
+    // The blur flush re-sends the editor's current value even when nothing changed.
+    // Emitting it would make focus/blur look like an edit to every onChange consumer
+    // (and, for requests, force a redundant write that bumps `modified`).
+    const lastEmittedValue = useRef(defaultValue || '');
     // We need to track editor version in order to re-apply some effects when the editor is re-initialized.
     const [editorVersion, setEditorVersion] = useState(0);
     const [tooltipValue, setTooltipValue] = useState<string>(
@@ -108,12 +139,14 @@ export const OneLineEditor = forwardRef<OneLineEditorHandle, OneLineEditorProps>
     );
     const { settings } = useRootLoaderData()!;
     const { isOwner, isEnterprisePlan } = usePlanData();
-    const { handleRender, handleGetRenderContext } = useNunjucks();
+    const { handleRender, handleGetRenderContext } = useNunjucks(PREVIEW_NUNJUCKS_OPTIONS);
+    const openVariableSource = useOpenVariableSource();
+    const isPasswordEditor = type?.toLowerCase() === 'password';
 
     // Update the tooltip value, including rendering the value of a nunjucks tag if necessary
     const updateTooltipValue = useCallback(
       async (rawValue: string) => {
-        if (type?.toLowerCase() === 'password') {
+        if (isPasswordEditor) {
           return;
         }
         if (!handleRender || !/{{|{%/.test(rawValue)) {
@@ -127,7 +160,7 @@ export const OneLineEditor = forwardRef<OneLineEditorHandle, OneLineEditorProps>
           setTooltipValue(rawValue);
         }
       },
-      [handleRender, type],
+      [handleRender, isPasswordEditor],
     );
 
     const getKeyMap = useCallback(() => {
@@ -199,16 +232,23 @@ export const OneLineEditor = forwardRef<OneLineEditorHandle, OneLineEditorProps>
       };
       codeMirror.current = CodeMirror.fromTextArea(textAreaRef.current, initialOptions);
       codeMirror.current.on('beforeChange', (_: CodeMirror.Editor, change: CodeMirror.EditorChangeCancellable) => {
-        const isPaste = change.text && change.text.length > 1;
-        if (isPaste) {
+        const isMultiLineInsert = change.text && change.text.length > 1;
+        const isSingleLinePaste = change.origin === 'paste' && change.update && change.text.length === 1;
+        if (isMultiLineInsert || isSingleLinePaste) {
           const pastedText = change.text.join('\n');
           const hasContent = pastedText.trim();
+          // Cancel the change if it's a curl command or has no content
           if (isCurlCommand(pastedText) || !hasContent) {
             change.cancel();
             return;
           }
+          // Replace vault tags id if needed
+          let editorPasteText = change.text.join('').replace(/\n/g, ' ');
+          if (containsExternalVaultTag(editorPasteText)) {
+            editorPasteText = replaceVaultTagIdIfNeeded(editorPasteText);
+          }
           // If we're in single-line mode, merge all changed lines into one
-          change.update?.(change.from, change.to, [change.text.join('').replace(/\n/g, ' ')]);
+          change.update?.(change.from, change.to, [editorPasteText]);
         }
       });
       codeMirror.current.on('paste', (_, e: ClipboardEvent) => {
@@ -294,6 +334,7 @@ export const OneLineEditor = forwardRef<OneLineEditorHandle, OneLineEditorProps>
           handleGetRenderContext,
           settings.showVariableSourceAndValue,
           id,
+          openVariableSource,
         );
       }
       setEditorVersion(version => version + 1);
@@ -305,6 +346,7 @@ export const OneLineEditor = forwardRef<OneLineEditorHandle, OneLineEditorProps>
       onBlur,
       onKeyDown,
       onPaste,
+      openVariableSource,
       placeholder,
       readOnly,
       settings.autocompleteDelay,
@@ -325,6 +367,10 @@ export const OneLineEditor = forwardRef<OneLineEditorHandle, OneLineEditorProps>
     }, [historyKey]);
 
     const cleanUpEditor = useCallback(() => {
+      // Hide only a tooltip anchored inside this editor; another editor's tooltip survives.
+      if (isVariableSourceTooltipInside(codeMirror.current?.getWrapperElement() ?? null)) {
+        hideVariableSourceTooltip();
+      }
       codeMirror.current?.toTextArea();
       codeMirror.current?.closeHintDropdown();
       codeMirror.current = null;
@@ -345,7 +391,15 @@ export const OneLineEditor = forwardRef<OneLineEditorHandle, OneLineEditorProps>
     reactUse.useMount(() => {
       initEditor();
       if (autoFocus && !readOnly) {
+        // Read focus before notifying the caller, so an `onAutoFocus` that moves focus itself
+        // cannot change the decision below.
+        const userIsTypingElsewhere = isTypingTarget(document.activeElement);
+        // Consume the caller's one-shot flag either way: the moment to focus has passed, and
+        // leaving it set would let a later remount of this editor steal focus mid-edit.
         onAutoFocus?.();
+        if (userIsTypingElsewhere) {
+          return;
+        }
         // An enclosing React Aria ListBox (params/headers/environment grids) restores DOM focus to
         // the row right after we focus the editor, and a single deferred focus loses that race on
         // slower/headless machines. So we re-assert focus across a short window, re-grabbing only when
@@ -353,9 +407,22 @@ export const OneLineEditor = forwardRef<OneLineEditorHandle, OneLineEditorProps>
         // moved to another control (e.g. Tab from the URL bar to Send) — until the editor holds focus
         // or the window elapses.
         const deadline = Date.now() + 500;
+        // The control that held focus when we mounted (typically the "Add" button that triggered this
+        // editor). It keeps focus until we take it, so it must not be mistaken for the user having
+        // deliberately moved elsewhere. Cleared once the editor holds focus, so a later deliberate
+        // return to that control is respected.
+        let initialActiveElement = document.activeElement;
         const ensureFocus = () => {
           const cm = codeMirror.current;
           if (!cm) {
+            return;
+          }
+          // codeMirror.current is nulled asynchronously — by the useUnmount cleanup
+          // effect on unmount, and by reinitialize()'s cleanUpEditor() — so React
+          // schedules asynchronously and does not guarantee runs before the next rAF tick — so a
+          // stale loop can still see a non-null cm whose wrapper was already removed from the DOM.
+          // Bail here rather than steal focus into a zombie editor that's mid-teardown.
+          if (!document.body.contains(cm.getWrapperElement())) {
             return;
           }
           if (!cm.hasFocus()) {
@@ -366,6 +433,7 @@ export const OneLineEditor = forwardRef<OneLineEditorHandle, OneLineEditorProps>
             const role = active?.getAttribute('role');
             const userMovedToAnotherControl =
               !!active &&
+              active !== initialActiveElement &&
               (active.tagName === 'INPUT' ||
                 active.tagName === 'TEXTAREA' ||
                 active.tagName === 'SELECT' ||
@@ -383,6 +451,8 @@ export const OneLineEditor = forwardRef<OneLineEditorHandle, OneLineEditorProps>
             }
             cm.focus();
             cm.getDoc().setCursor(cm.getDoc().lineCount(), 0);
+          } else {
+            initialActiveElement = null;
           }
           if (Date.now() < deadline) {
             requestAnimationFrame(ensureFocus);
@@ -432,9 +502,33 @@ export const OneLineEditor = forwardRef<OneLineEditorHandle, OneLineEditorProps>
         cm.setCursor(cursor);
         // value baseline changed externally, so the old history no longer applies
         cm.clearHistory();
+        lastEmittedValue.current = defaultValue || '';
         updateTooltipValue(defaultValue || '');
       }
     }, [defaultValue, historyKey, type, updateTooltipValue]);
+
+    const emitChange = useCallback(
+      (value: string) => {
+        if (value === lastEmittedValue.current) {
+          return;
+        }
+        lastEmittedValue.current = value;
+        onChange?.(value);
+      },
+      [onChange],
+    );
+
+    useEffect(() => {
+      // Type password will apply the `-webkit-text-security` CSS on .CodeMirror-line, which changes glyph widths.
+      // CodeMirror isn't aware of it, so the cursor/selection stay positioned using stale widths until a manual re-measure.
+      const cm = codeMirror.current;
+      if (!cm) {
+        return;
+      }
+      const raf = requestAnimationFrame(() => cm.refresh());
+      return () => cancelAnimationFrame(raf);
+      // `type` is intentionally included here to make sure the re-measure triggers when the type changes
+    }, [type]);
 
     useEffect(() => {
       // Prevent these things if we're type === "password"
@@ -453,24 +547,22 @@ export const OneLineEditor = forwardRef<OneLineEditorHandle, OneLineEditorProps>
 
     useEffect(() => {
       const fn = misc.debounce((doc: CodeMirror.Editor) => {
-        if (onChange) {
-          onChange(doc.getValue() || '');
-        }
+        emitChange(doc.getValue() || '');
         updateTooltipValue(doc.getValue() || '');
       }, DEBOUNCE_MILLIS);
       codeMirror.current?.on('changes', fn);
       return () => codeMirror.current?.off('changes', fn);
-    }, [editorVersion, onChange, type, updateTooltipValue]);
+    }, [editorVersion, emitChange, type, updateTooltipValue]);
 
     useEffect(() => {
       const flushOnBlur = (doc: CodeMirror.Editor) => {
-        if (onChange) {
-          onChange(doc.getValue() || '');
+        if (!readOnly) {
+          emitChange(doc.getValue() || '');
         }
       };
       codeMirror.current?.on('blur', flushOnBlur);
       return () => codeMirror.current?.off('blur', flushOnBlur);
-    }, [editorVersion, onChange]);
+    }, [editorVersion, emitChange, readOnly]);
 
     useEffect(() => {
       const unsubscribe = window.main.on(
@@ -561,9 +653,11 @@ export const OneLineEditor = forwardRef<OneLineEditorHandle, OneLineEditorProps>
       <Tooltip
         message={tooltipValue}
         delay={1000}
-        className="h-full w-full"
+        className="block! h-full w-full"
         followCursor
-        shouldShow={() => Boolean(tooltipValue) && !isPointerOverNunjucksTag.current && isContentTruncated()}
+        shouldShow={() =>
+          Boolean(tooltipValue) && !isPasswordEditor && !isPointerOverNunjucksTag.current && isContentTruncated()
+        }
       >
         <div
           className={classnames('editor--single-line', {
@@ -593,7 +687,11 @@ export const OneLineEditor = forwardRef<OneLineEditorHandle, OneLineEditorProps>
             }
           }}
         >
-          <div ref={editorContainerRef} className="editor__container input editor--single-line">
+          <div
+            ref={editorContainerRef}
+            className="editor__container input editor--single-line"
+            data-testid="one-line-editor-container"
+          >
             <textarea
               id={id}
               ref={textAreaRef}

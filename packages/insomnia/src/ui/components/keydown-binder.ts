@@ -1,4 +1,4 @@
-import type { KeyboardShortcut, KeyCombination } from 'insomnia-data/common';
+import type { KeyboardShortcut, KeyCombination, PlatformKeyCombinations } from 'insomnia-data/common';
 import { getPlatformKeyCombinations, keyboardKeys } from 'insomnia-data/common';
 import { useEffect } from 'react';
 import {
@@ -8,7 +8,7 @@ import {
   tinykeys,
 } from 'tinykeys';
 
-import { useRootLoaderData } from '~/root';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 const keyCombinationToTinyKeyString = ({ ctrl, alt, shift, meta, keyCode }: KeyCombination): string =>
   `${meta ? 'Meta+' : ''}${alt ? 'Alt+' : ''}${ctrl ? 'Control+' : ''}${shift ? 'Shift+' : ''}` +
@@ -70,4 +70,26 @@ export function createKeybindingsHandler(
       handler(event.nativeEvent);
     }
   };
+}
+
+/**
+ * Whether a keydown event matches one of a shortcut's key combinations for the current platform.
+ * For handling a shortcut inside a React keydown handler, e.g. to run before a child's own capture-phase handling.
+ */
+export function matchesKeyBindings(
+  event: KeyboardEvent | React.KeyboardEvent<Element>,
+  keyBindings: PlatformKeyCombinations,
+): boolean {
+  let matched = false;
+  createKeybindingsHandler(
+    Object.fromEntries(
+      getPlatformKeyCombinations(keyBindings).map(combo => [
+        keyCombinationToTinyKeyString(combo),
+        () => {
+          matched = true;
+        },
+      ]),
+    ),
+  )(event);
+  return matched;
 }

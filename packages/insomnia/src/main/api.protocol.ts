@@ -5,9 +5,10 @@ import { parse as urlParse } from 'node:url';
 import { Curl, CurlAuth, CurlFeature, CurlSslOpt, type HeaderInfo } from '@getinsomnia/node-libcurl';
 import { app, net, protocol, session } from 'electron';
 import { services } from 'insomnia-data';
+import { ProxyScopes, setDefaultProtocol } from 'insomnia-data/common';
 
-import { getApiBaseURL } from '../common/constants';
-import { parseResolvedProxy, setDefaultProtocol, shouldBypassProxyForHost } from './network/libcurl-promise';
+import { getApiBaseURL, getApiSwimlaneHeaders } from '../common/constants';
+import { parseResolvedProxy, shouldBypassProxyForHost } from './network/libcurl-promise';
 import { resolveDbByKey } from './templating-worker-database';
 
 export interface RegisterProtocolOptions {
@@ -81,6 +82,8 @@ export async function registerInsomniaProtocols() {
             } else {
               curl.setOpt(Curl.option.PROXY, '');
             }
+          } else if (settings.proxyScope !== ProxyScopes.all) {
+            curl.setOpt(Curl.option.PROXY, '');
           } else {
             const { protocol, hostname } = urlParse(urlStr);
             const { httpProxy, httpsProxy, noProxy } = settings;
@@ -103,6 +106,7 @@ export async function registerInsomniaProtocols() {
           curl.setOpt(Curl.option.HTTPHEADER, [
             ...Array.from(originalRequest.headers.entries()).map(([key, value]) => `${key}: ${value}`),
             `X-Session-Id: ${sessionId || ''}`,
+            ...Object.entries(getApiSwimlaneHeaders()).map(([key, value]) => `${key}: ${value}`),
           ]);
 
           curl.on('error', () => {

@@ -1,5 +1,6 @@
 import type { IconName } from '@fortawesome/fontawesome-svg-core';
 import type {
+  ApiSpec,
   GrpcRequest,
   Project,
   Request,
@@ -8,18 +9,20 @@ import type {
   WebSocketRequest,
   Workspace,
 } from 'insomnia-data';
-import { models, services } from 'insomnia-data';
+import { models } from 'insomnia-data';
 import type { PlatformKeyCombinations } from 'insomnia-data/common';
-import React, { Fragment, useCallback, useState } from 'react';
+import React, { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Collection, Header, Menu, MenuItem, MenuSection, MenuTrigger, Popover } from 'react-aria-components';
-import { useParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 
 import type { SerializableActionMeta } from '~/common/plugins/bridge-types';
-import { useRootLoaderData } from '~/root';
+import { findSpecOperationForRequest, type SpecOperationLocation } from '~/common/spec-operation';
 import { useRequestDuplicateActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.request.$requestId.duplicate';
-import { useRequestDeleteActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.request.delete';
 import { AnalyticsEvent } from '~/ui/analytics';
+import { useCreateExample } from '~/ui/hooks/use-example-mutations';
+import { buildResourceUrl } from '~/ui/hooks/use-insomnia-navigation';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { plugins } from '~/ui/plugins/renderer-bridge';
 
 import { toKebabCase } from '../../../common/misc';
@@ -28,7 +31,7 @@ import { DropdownHint } from '../base/dropdown/dropdown-hint';
 import { Icon } from '../icon';
 import { showError, showModal } from '../modals';
 import { AlertModal } from '../modals/alert-modal';
-import { AskModal } from '../modals/ask-modal';
+import { ExportRequestsModal } from '../modals/export-requests-modal';
 import { GenerateCodeModal } from '../modals/generate-code-modal';
 import { PromptModal } from '../modals/prompt-modal';
 import { RequestSettingsModal } from '../modals/request-settings-modal';
@@ -41,10 +44,12 @@ interface Props {
   activeProject: Project;
   activeWorkspace: Workspace;
   requestGroup?: RequestGroup;
+  apiSpec?: ApiSpec;
   isOpen: boolean;
   triggerRef?: React.RefObject<HTMLDivElement>;
   onOpenChange: (isOpen: boolean) => void;
   onRename: () => void;
+  onDelete: () => void;
 }
 
 export const RequestActionsDropdown = ({
@@ -55,7 +60,9 @@ export const RequestActionsDropdown = ({
   activeWorkspace,
   triggerRef,
   onOpenChange,
+  apiSpec,
   onRename,
+  onDelete,
 }: Props) => {
   const workspaceId = activeWorkspace._id;
   const projectId = activeProject._id;
@@ -64,13 +71,14 @@ export const RequestActionsDropdown = ({
   const { hotKeyRegistry } = settings;
   const [actionPlugins, setActionPlugins] = useState<SerializableActionMeta[]>([]);
   const duplicateRequestFetcher = useRequestDuplicateActionFetcher();
-  const deleteRequestFetcher = useRequestDeleteActionFetcher();
-
   const { organizationId } = useParams() as {
     organizationId: string;
   };
+  const createExampleMutation = useCreateExample();
+  const navigate = useNavigate();
 
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const tabNavigate = useTabNavigate();
 
   const openInNewTab = async () => {
@@ -89,10 +97,57 @@ export const RequestActionsDropdown = ({
     );
   };
 
+  const addExample = async () => {
+    try {
+      const example = await createExampleMutation.mutateAsync({ requestId: request._id });
+      navigate(buildResourceUrl({ organizationId, projectId, workspaceId, resource: example }));
+    } catch {
+      // The mutation has already reported the failure.
+    }
+  };
+
+  const specPosition = useMemo<SpecOperationLocation | null>(() => {
+    if (!isOpen || !apiSpec || !isRequest(request)) {
+      return null;
+    }
+    return findSpecOperationForRequest(apiSpec.contents, request);
+  }, [isOpen, request, apiSpec]);
+
+  const viewSpec = () => {
+    if (!specPosition) {
+      return;
+    }
+    tabNavigate(
+      {
+        organization: organizationId,
+        project: activeProject,
+        workspace: activeWorkspace,
+        item: activeWorkspace,
+      },
+      {
+        withTab: false,
+        shouldNavigate: true,
+        searchParams: new URLSearchParams({ specPath: specPosition.path, specMethod: specPosition.method }),
+      },
+    );
+  };
+
   const onOpen = useCallback(async () => {
-    const actionPlugins = await plugins.getRequestActions();
-    setActionPlugins(actionPlugins);
+    try {
+      const actionPlugins = await plugins.getRequestActions();
+      setActionPlugins(actionPlugins);
+    } catch (error) {
+      setActionPlugins([]);
+      console.error('Failed to get request plugin actions', error);
+    }
   }, []);
+
+  useEffect(() => {
+    // Fetch the action plugins when the dropdown is opened
+    if (isOpen) {
+      onOpen();
+    }
+  }, [isOpen, onOpen]);
 
   const handleDuplicateRequest = () => {
     if (!request) {
@@ -149,6 +204,7 @@ export const RequestActionsDropdown = ({
       const har = await window.main.exportHarRequest({
         requestId: request._id,
         environmentOrWorkspaceId: workspaceId,
+        purpose: 'preview',
       });
       if (!har) {
         return;
@@ -173,27 +229,6 @@ export const RequestActionsDropdown = ({
   const togglePin = () => {
     window.main.trackAnalyticsEvent({ event: AnalyticsEvent.requestListMenuPinClicked });
     patchRequestMeta(request._id, { pinned: !isPinned });
-  };
-
-  const deleteRequest = () => {
-    showModal(AskModal, {
-      title: 'Delete Request',
-      message: `Do you really want to delete "${request.name}"?`,
-      yesText: 'Delete',
-      noText: 'Cancel',
-      color: 'danger',
-      onDone: async (isYes: boolean) => {
-        if (isYes) {
-          services.stats.incrementDeletedRequests();
-          deleteRequestFetcher.submit({
-            organizationId,
-            projectId,
-            workspaceId,
-            id: request._id,
-          });
-        }
-      },
-    });
   };
 
   // Can only generate code for regular requests, not gRPC requests
@@ -260,6 +295,16 @@ export const RequestActionsDropdown = ({
           icon: 'external-link-alt',
           hint: hotKeyRegistry.request_openInNewTab,
         },
+        ...(specPosition
+          ? [
+              {
+                id: 'ViewSpec',
+                name: 'View Spec',
+                action: viewSpec,
+                icon: 'file-lines' as IconName,
+              },
+            ]
+          : []),
         {
           id: 'Pin',
           name: isPinned ? 'Unpin' : 'Pin',
@@ -267,12 +312,28 @@ export const RequestActionsDropdown = ({
           icon: 'thumbtack',
           hint: hotKeyRegistry.request_togglePin,
         },
+        ...(isRequest(request) && models.example.canHostExamples(request)
+          ? [
+              {
+                id: 'AddExample',
+                name: 'Add Example',
+                action: addExample,
+                icon: 'code' as IconName,
+              },
+            ]
+          : []),
         {
           id: 'Duplicate',
           name: 'Duplicate',
           action: handleDuplicateRequest,
           icon: 'copy',
           hint: hotKeyRegistry.request_showDuplicate,
+        },
+        {
+          id: 'Export',
+          name: 'Export',
+          action: () => setIsExportModalOpen(true),
+          icon: 'file-export',
         },
         {
           id: 'Rename',
@@ -282,11 +343,12 @@ export const RequestActionsDropdown = ({
             onRename();
           },
           icon: 'edit',
+          hint: hotKeyRegistry.sidebar_rename,
         },
         {
           id: 'Delete',
           name: 'Delete',
-          action: deleteRequest,
+          action: onDelete,
           icon: 'trash',
           hint: hotKeyRegistry.request_showDelete,
         },
@@ -321,13 +383,7 @@ export const RequestActionsDropdown = ({
 
   return (
     <Fragment>
-      <MenuTrigger
-        isOpen={isOpen}
-        onOpenChange={isOpen => {
-          isOpen && onOpen();
-          onOpenChange(isOpen);
-        }}
-      >
+      <MenuTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
         <Button
           data-testid={`Dropdown-${toKebabCase(request.name)}`}
           aria-label="Request Actions"
@@ -373,6 +429,13 @@ export const RequestActionsDropdown = ({
         </Popover>
       </MenuTrigger>
       {isSettingsModalOpen && <RequestSettingsModal request={request} onHide={() => setIsSettingsModalOpen(false)} />}
+      {isExportModalOpen && (
+        <ExportRequestsModal
+          workspaceIdToExport={workspaceId}
+          initialSelectedId={request._id}
+          onClose={() => setIsExportModalOpen(false)}
+        />
+      )}
     </Fragment>
   );
 };

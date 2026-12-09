@@ -1,16 +1,17 @@
-import type { GrpcRequest, GrpcRequestHeader, RequestGroup } from 'insomnia-data';
+import type { GrpcRequest, GrpcRequestHeader, RequestGroup, Workspace } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
+import { setDefaultProtocol, urlMatchesCertHost } from 'insomnia-data/common';
 import React, { type FunctionComponent, useRef, useState } from 'react';
 import { Tab, TabList, TabPanel, Tabs } from 'react-aria-components';
 import { useParams } from 'react-router';
 import * as reactUse from 'react-use';
 
+import { createSensitiveValueCollector } from '~/common/network/sensitive-value-collector';
 import { RenderError } from '~/common/templating/render-error';
-import { setDefaultProtocol } from '~/common/utils/url/protocol';
-import { useRootLoaderData } from '~/root';
 import { AnalyticsEvent } from '~/ui/analytics';
 import { CodeEditor, type CodeEditorHandle } from '~/ui/components/.client/codemirror/code-editor';
 import { OneLineEditor } from '~/ui/components/.client/codemirror/one-line-editor';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { getGrpcConnectionErrorDetails } from '~/ui/utils/grpc';
 import { recordProjectRecentRequest } from '~/ui/utils/recent-project-requests';
 import { tryToInterpolateRequestOrShowRenderErrorModal } from '~/ui/utils/try-interpolate';
@@ -20,10 +21,8 @@ import { database as db } from '../../../common/database';
 import { generateId } from '../../../common/misc';
 import { getRenderedGrpcRequest, getRenderedGrpcRequestMessage } from '../../../common/render';
 import type { GrpcMethodType } from '../../../main/ipc/grpc';
-import { getOrInheritHeaders } from '../../../network/network';
-import { urlMatchesCertHost } from '../../../network/url-matches-cert-host';
+import { getOrInheritHeaders } from '../../../network/inheritance';
 import { useWorkspaceLoaderData } from '../../../routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
-import type { GrpcRequestState } from '../../../routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug';
 import {
   type GrpcRequestLoaderData,
   useRequestLoaderData,
@@ -31,11 +30,13 @@ import {
 import { useInsomniaTabContext } from '../../context/app/insomnia-tab-context';
 import { useRequestPatcher } from '../../hooks/use-request';
 import { useGitVCSVersion } from '../../hooks/use-vcs-version';
+import type { GrpcRequestState } from '../../utils/grpc';
 import { GrpcSendButton } from '../buttons/grpc-send-button';
 import { GrpcMethodDropdown } from '../dropdowns/grpc-method-dropdown/grpc-method-dropdown';
 import { ErrorBoundary } from '../error-boundary';
 import { KeyValueEditor } from '../key-value-editor/key-value-editor';
 import { useDocBodyKeyboardShortcuts } from '../keydown-binder';
+import { KongLogo } from '../kong-logo';
 import { showError, showModal } from '../modals';
 import { AlertModal } from '../modals/alert-modal';
 import { ErrorModal } from '../modals/error-modal';
@@ -44,7 +45,20 @@ import { RequestRenderErrorModal } from '../modals/request-render-error-modal';
 import { Button } from '../themed-button';
 import { Tooltip } from '../tooltip';
 import { Pane, PaneBody, PaneHeader } from './pane';
+import { RequestPluginsTab } from './request-plugins-tab';
 const { isRequestGroup } = models.requestGroup;
+const { isWorkspace } = models.workspace;
+
+const getGrpcRequestAncestors = async (request: GrpcRequest) => {
+  const ancestors = await db.withAncestors<GrpcRequest | RequestGroup | Workspace>(request, [
+    models.requestGroup.type,
+    models.workspace.type,
+  ]);
+  return {
+    requestGroups: ancestors.filter(isRequestGroup),
+    workspace: ancestors.find(isWorkspace),
+  };
+};
 interface Props {
   grpcState: GrpcRequestState;
   setGrpcState: (states: GrpcRequestState) => void;
@@ -61,7 +75,7 @@ export const GrpcMethodTypeName = {
 
 export const GrpcRequestPane: FunctionComponent<Props> = ({ grpcState, setGrpcState, reloadRequests }) => {
   const { activeRequest } = useRequestLoaderData() as GrpcRequestLoaderData;
-  const { activeEnvironment, vcsVersion } = useWorkspaceLoaderData()!;
+  const { activeEnvironment, activeProject, activeWorkspace, vcsVersion } = useWorkspaceLoaderData()!;
   const environmentId = activeEnvironment._id;
   const { settings } = useRootLoaderData()!;
   const [isProtoModalOpen, setIsProtoModalOpen] = useState(false);
@@ -86,16 +100,16 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({ grpcState, setGrpcSt
       console.log(`[gRPC] loading proto file methods pf=${activeRequest.protoFileId}`);
       const methods = await window.main.grpc.loadMethods(activeRequest.protoFileId);
       setGrpcState({ ...grpcState, methods });
-    } else if (activeRequest.url && activeRequest.reflectionApi) {
-      const requestGroups = (
-        await db.withAncestors<GrpcRequest | RequestGroup>(activeRequest, [models.requestGroup.type])
-      ).filter(isRequestGroup);
+    } else if (activeRequest.url && activeRequest.reflectionApi && !activeRequest.reflectionApi.enabled) {
+      // Intentionally skipped when the buf reflection API is enabled: loading would send the API key on pane open.
+      // In that case methods are only loaded when the user clicks the reflection refresh button.
+      const { requestGroups, workspace } = await getGrpcRequestAncestors(activeRequest);
       const rendered = await tryToInterpolateRequestOrShowRenderErrorModal({
         request: activeRequest,
         environmentId,
         payload: {
           url: activeRequest.url,
-          metadata: getOrInheritHeaders({ request: { headers: activeRequest.metadata }, requestGroups }),
+          metadata: getOrInheritHeaders({ request: { headers: activeRequest.metadata }, requestGroups, workspace }),
           reflectionApi: activeRequest.reflectionApi,
         },
       });
@@ -145,14 +159,12 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({ grpcState, setGrpcSt
   const handleRequestSend = async () => {
     if (method && !running) {
       try {
-        const requestGroups = (
-          await db.withAncestors<GrpcRequest | RequestGroup>(activeRequest, [models.requestGroup.type])
-        ).filter(isRequestGroup);
+        const { requestGroups, workspace } = await getGrpcRequestAncestors(activeRequest);
         const request = await getRenderedGrpcRequest({
           // split off the metadata from the request
           request: {
             ...activeRequest,
-            metadata: getOrInheritHeaders({ request: { headers: activeRequest.metadata }, requestGroups }),
+            metadata: getOrInheritHeaders({ request: { headers: activeRequest.metadata }, requestGroups, workspace }),
           },
           environment: environmentId,
           purpose: 'send',
@@ -298,15 +310,17 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({ grpcState, setGrpcSt
                 disabled={!activeRequest.url}
                 onClick={async () => {
                   try {
-                    const requestGroups = (
-                      await db.withAncestors<GrpcRequest | RequestGroup>(activeRequest, [models.requestGroup.type])
-                    ).filter(isRequestGroup);
+                    const { requestGroups, workspace } = await getGrpcRequestAncestors(activeRequest);
                     let rendered = await tryToInterpolateRequestOrShowRenderErrorModal({
                       request: activeRequest,
                       environmentId,
                       payload: {
                         url: activeRequest.url,
-                        metadata: getOrInheritHeaders({ request: { headers: activeRequest.metadata }, requestGroups }),
+                        metadata: getOrInheritHeaders({
+                          request: { headers: activeRequest.metadata },
+                          requestGroups,
+                          workspace,
+                        }),
                         reflectionApi: activeRequest.reflectionApi,
                       },
                     });
@@ -394,6 +408,17 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({ grpcState, setGrpcSt
               >
                 Headers
               </Tab>
+              {activeProject?.konnectControlPlaneId && (
+                <Tab
+                  className="flex h-full shrink-0 cursor-pointer items-center justify-between gap-2 px-3 py-1 text-(--hl) outline-hidden transition-colors duration-300 select-none hover:bg-(--hl-sm) hover:text-(--color-font) focus:bg-(--hl-sm) aria-selected:bg-(--hl-xs) aria-selected:text-(--color-font) aria-selected:hover:bg-(--hl-sm) aria-selected:focus:bg-(--hl-sm)"
+                  id="plugins"
+                >
+                  <span>Plugins</span>
+                  <span className="flex h-6 min-w-6 shrink-0 items-center justify-center">
+                    <KongLogo width={14} height={13} />
+                  </span>
+                </Tab>
+              )}
             </TabList>
             {methodType && (
               <TabPanel className={'h-full w-full overflow-y-auto'} id="method-type">
@@ -403,23 +428,30 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({ grpcState, setGrpcSt
                       <button
                         className="btn btn--compact btn--clicky-small margin-left-sm bg-default"
                         onClick={async () => {
+                          const collector = createSensitiveValueCollector(
+                            await services.organization.resolveHideSecretValues(activeRequest),
+                          );
                           const requestBody = await getRenderedGrpcRequestMessage({
                             request: activeRequest,
                             environment: environmentId,
                             purpose: 'send',
+                            sensitiveValueCollector: collector,
                           });
                           const preparedMessage = {
                             body: requestBody,
                             requestId,
                           };
+                          // Send the real (unredacted) body to the server; only the copy kept for
+                          // display in the Stream tab is redacted (T10 — this tab never writes to disk).
                           window.main.grpc.sendMessage(preparedMessage);
+                          const displayText = preparedMessage.body.text || '';
                           setGrpcState({
                             ...grpcState,
                             requestMessages: [
                               ...requestMessages,
                               {
                                 id: generateId(),
-                                text: preparedMessage.body.text || '',
+                                text: collector ? collector.redact(displayText) : displayText,
                                 created: Date.now(),
                               },
                             ],
@@ -498,6 +530,17 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({ grpcState, setGrpcSt
                 />
               </ErrorBoundary>
             </TabPanel>
+            {activeProject?.konnectControlPlaneId && (
+              <TabPanel className="h-full w-full overflow-y-auto" id="plugins">
+                <ErrorBoundary key={`${activeRequest._id}:plugins`} errorClassName="font-error pad text-center">
+                  <RequestPluginsTab
+                    activeRequest={activeRequest}
+                    activeWorkspace={activeWorkspace}
+                    activeProject={activeProject}
+                  />
+                </ErrorBoundary>
+              </TabPanel>
+            )}
           </Tabs>
         </PaneBody>
       </Pane>

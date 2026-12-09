@@ -44,19 +44,19 @@ import path from 'node:path';
 import type { BaseModel, Workspace, WorkspaceMeta } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 
-import type { WorkspaceFileIssue } from '~/main/git-service';
-
 import { database as db } from '../../common/database';
 import { InsomniaFileTypeValues } from '../../common/import-v5-parser';
 import { getInsomniaV5DataExport, tryImportV5Data } from '../../common/insomnia-v5';
 import { validateSpectralRuleset } from '../../common/spectral-ruleset-validator';
+import { writeFileWithinDir } from '../../main/safe-fs-write';
+import { isSafeRepoFolderPath } from './repo-folder-path';
 import { SyncQueue } from './sync-queue';
 
 const POLL_INTERVAL_MS = 10_000;
 const DEBOUNCE_MS = 300;
 const GIT_DIR = '.git';
 
-export type FileIssueKind = 'conflict' | 'parse-error';
+export type FileIssueKind = 'conflict' | 'parse-error' | 'write-blocked';
 
 export interface FileIssue {
   /** Absolute path to the problematic file. */
@@ -66,6 +66,19 @@ export interface FileIssue {
   /** What went wrong. */
   kind: FileIssueKind;
   /** Human-readable detail (e.g. parser error message). */
+  message: string;
+}
+
+/**
+ * A file issue scoped to its workspace and git repository, as reported over IPC to the
+ * renderer. Lives here (not in `main/git-service`) to avoid a circular dependency:
+ * git-service loads this module for the watcher registry.
+ */
+export interface WorkspaceFileIssue {
+  workspaceId: string;
+  gitRepositoryId: string;
+  relPath: string;
+  kind: FileIssueKind;
   message: string;
 }
 
@@ -273,13 +286,13 @@ class RepoFileWatcher {
 
     await Promise.all(
       workspaces.map(async workspace => {
+        let absPath = path.resolve(this.repoDir, `insomnia.${workspace._id}.yaml`);
         try {
           const meta = await services.workspaceMeta.getByParentId(workspace._id);
           const gitFilePath = meta?.gitFilePath ?? `insomnia.${workspace._id}.yaml`;
-          const absPath = path.resolve(this.repoDir, gitFilePath);
+          absPath = path.resolve(this.repoDir, gitFilePath);
 
-          // Path-traversal guard
-          if (isPathOutsideRepo(this.repoDir, absPath)) return;
+          if (this.isUnsafeWorkspaceFilePath(absPath)) return;
 
           // Get the most recently modified DB document in this workspace\u2019s tree
           const allDocs = await db.getWithDescendants(workspace);
@@ -309,12 +322,13 @@ class RepoFileWatcher {
           if (!yamlContent?.trim()) return;
 
           await fs.promises.mkdir(path.dirname(absPath), { recursive: true });
-          await fs.promises.writeFile(absPath, yamlContent, 'utf8');
+          await writeFileWithinDir(this.repoDir, absPath, yamlContent);
 
           const hash = contentHash(yamlContent);
           const normalised = path.normalize(absPath);
           this.lastWrittenHash.set(normalised, hash);
           this.lastSyncMtime.set(normalised, Date.now() + 1);
+          this.clearProblem(normalised);
 
           console.log(
             '[repo-file-watcher] DB newer than disk for workspace',
@@ -324,6 +338,13 @@ class RepoFileWatcher {
           );
         } catch (err) {
           console.warn('[repo-file-watcher] flushNewerDbWorkspacesToDisk error for workspace', workspace._id, err);
+          const normalised = path.normalize(absPath);
+          this.addProblem(normalised, {
+            filePath: normalised,
+            relPath: this.toPosixRelPath(normalised),
+            kind: 'write-blocked',
+            message: err instanceof Error ? err.message : String(err),
+          });
         }
       }),
     );
@@ -339,7 +360,9 @@ class RepoFileWatcher {
    * Also detects workspace YAML files that were removed from disk (e.g. deleted
    * on the remote) and removes the corresponding workspaces from the DB.
    */
-  async importAllFiles(options: { removeLocalOnlyOrphans?: boolean } = {}): Promise<void> {
+  async importAllFiles(
+    options: { removeLocalOnlyOrphans?: boolean; skipOrphanRemoval?: boolean } = {},
+  ): Promise<void> {
     if (this.stopped) {
       return;
     }
@@ -366,7 +389,11 @@ class RepoFileWatcher {
     }
 
     // Detect deleted files: workspaces in DB whose YAML is no longer on disk.
-    this.queue.enqueue(() => this.removeOrphanedWorkspaces(yamlFiles, options.removeLocalOnlyOrphans));
+    // Skip on blocked writes — disk state may appear deleted but only due to
+    // refused replacement writes.
+    if (!options.skipOrphanRemoval) {
+      this.queue.enqueue(() => this.removeOrphanedWorkspaces(yamlFiles, options.removeLocalOnlyOrphans));
+    }
 
     await this.queue.waitUntilDone();
   }
@@ -470,6 +497,21 @@ class RepoFileWatcher {
    * blocking import problem that the user must resolve first.
    */
   private async flushWorkspacesToDisk(workspaceIds?: Set<string>): Promise<void> {
+    // Mirror importAllFiles' guard: this runs on every DB change (debounced)
+    // AND on every explicit flushNow() (e.g. git-status polling), regardless
+    // of whether the user did anything. Without this check, a repo folder
+    // that was deleted/renamed/moved outside Insomnia (or whose drive was
+    // unmounted) gets silently resurrected as an empty directory — via
+    // mkdir -p below — the next time either trigger fires, with no action
+    // from the user at all.
+    if (!(await this.repoDirIsAvailable())) {
+      console.warn(
+        '[repo-file-watcher] Repo directory unavailable — skipping DB→FS flush to avoid resurrecting it:',
+        this.repoDir,
+      );
+      return;
+    }
+
     const entries = await this.getWorkspacesWithMeta(workspaceIds);
     const currentWorkspaceIds = new Set(entries.map(({ workspace }) => workspace._id));
 
@@ -493,11 +535,11 @@ class RepoFileWatcher {
       const gitFilePath: string = meta?.gitFilePath || `insomnia.${workspace._id}.yaml`;
       const absPath = path.normalize(path.join(this.repoDir, gitFilePath));
 
-      if (isPathOutsideRepo(this.repoDir, absPath)) {
+      if (this.isUnsafeWorkspaceFilePath(absPath)) {
         continue;
       }
 
-      if (this.hasProblem(absPath)) {
+      if (this.hasBlockingProblem(absPath)) {
         continue;
       }
 
@@ -512,14 +554,30 @@ class RepoFileWatcher {
           includePrivateEnvironments: false,
         });
 
+        if (!yamlContent?.trim()) {
+          return;
+        }
+
         const hash = contentHash(yamlContent);
 
+        // The hash cache only tells us the DB side hasn't changed since our
+        // last write — it says nothing about whether that write still exists
+        // on disk. If the repo folder was deleted and came back (e.g. via
+        // relocate/adopt, or a drive remount), the file may be gone even
+        // though its content hash is unchanged; skipping the write here would
+        // leave it missing indefinitely.
         if (this.lastWrittenHash.get(absPath) === hash) {
-          continue;
+          const stillOnDisk = await fs.promises
+            .access(absPath)
+            .then(() => true)
+            .catch(() => false);
+          if (stillOnDisk) {
+            continue;
+          }
         }
 
         await fs.promises.mkdir(path.dirname(absPath), { recursive: true });
-        await fs.promises.writeFile(absPath, yamlContent, 'utf8');
+        await writeFileWithinDir(this.repoDir, absPath, yamlContent);
 
         if (isRename) {
           await this.removeWorkspaceFileFromDisk(workspace._id, previousAbsPath);
@@ -529,8 +587,15 @@ class RepoFileWatcher {
         this.lastKnownGitFilePath.set(workspace._id, absPath);
         // Use Date.now() — always >= the actual mtime of the file just written, saves a stat() syscall
         this.lastSyncMtime.set(absPath, Date.now());
+        this.clearProblem(absPath);
       } catch (err) {
         console.warn('[repo-file-watcher] Could not flush workspace to disk:', workspace._id, err);
+        this.addProblem(absPath, {
+          filePath: absPath,
+          relPath: this.toPosixRelPath(absPath),
+          kind: 'write-blocked',
+          message: err instanceof Error ? err.message : String(err),
+        });
       }
     }
   }
@@ -573,12 +638,19 @@ class RepoFileWatcher {
         return;
       }
 
-      await fs.promises.writeFile(absPath, ruleset.rulesetContent, 'utf8');
+      await writeFileWithinDir(this.repoDir, absPath, ruleset.rulesetContent);
       this.lastWrittenHash.set(absPath, hash);
       const stat = await fs.promises.stat(absPath);
       this.lastSyncMtime.set(absPath, stat.mtimeMs);
+      this.clearProblem(absPath);
     } catch (err) {
       console.warn('[repo-file-watcher] Could not flush project lint ruleset to disk:', err);
+      this.addProblem(absPath, {
+        filePath: absPath,
+        relPath: this.toPosixRelPath(absPath),
+        kind: 'write-blocked',
+        message: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
@@ -849,9 +921,19 @@ class RepoFileWatcher {
     const originDocs = await db.getWithDescendants(existingWorkspace);
     const importedIds = new Set(docs.map(d => d._id));
     const deletedDocs = originDocs.filter(o => !importedIds.has(o._id) && models.canSync(o));
-    for (const doc of deletedDocs) {
-      this.docToWorkspace.delete(doc._id);
-      await db.unsafeRemove(doc);
+    if (deletedDocs.length === 0) {
+      return;
+    }
+    // One change batch: the renderer relies on a cascade (a request deleted with
+    // its examples) arriving together to choose the right tab fallback.
+    const bufferId = await db.bufferChanges();
+    try {
+      for (const doc of deletedDocs) {
+        this.docToWorkspace.delete(doc._id);
+        await db.unsafeRemove(doc);
+      }
+    } finally {
+      await db.flushChanges(bufferId);
     }
   }
 
@@ -998,6 +1080,11 @@ class RepoFileWatcher {
     return workspaces.map(workspace => ({ workspace, meta: metaByParent.get(workspace._id) }));
   }
 
+  /** Workspace files must stay inside the repository and never be written into (or removed from) `.git`. */
+  private isUnsafeWorkspaceFilePath(absPath: string): boolean {
+    return isPathOutsideRepo(this.repoDir, absPath) || !isSafeRepoFolderPath(path.relative(this.repoDir, absPath));
+  }
+
   private isInGitDir(absPath: string): boolean {
     const rel = path.relative(this.repoDir, absPath);
     return rel.startsWith(GIT_DIR + path.sep) || rel === GIT_DIR;
@@ -1095,9 +1182,7 @@ class RepoFileWatcher {
    * local-only workspaces (never synced to git) that are not yet on disk.
    */
   private async flushWorkspaceToDisk(workspace: Workspace, absPath: string): Promise<void> {
-    // Path-traversal guard
-    const rel = path.relative(this.repoDir, absPath);
-    if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    if (this.isUnsafeWorkspaceFilePath(absPath)) {
       return;
     }
 
@@ -1111,13 +1196,14 @@ class RepoFileWatcher {
       }
 
       await fs.promises.mkdir(path.dirname(absPath), { recursive: true });
-      await fs.promises.writeFile(absPath, yamlContent, 'utf8');
+      await writeFileWithinDir(this.repoDir, absPath, yamlContent);
 
       const normalised = path.normalize(absPath);
       this.lastWrittenHash.set(normalised, contentHash(yamlContent));
       const stat = await fs.promises.stat(absPath);
       this.lastSyncMtime.set(normalised, stat.mtimeMs);
       this.lastKnownGitFilePath.set(workspace._id, normalised);
+      this.clearProblem(normalised);
 
       console.log(
         '[repo-file-watcher] Preserved local-only workspace on disk:',
@@ -1126,6 +1212,13 @@ class RepoFileWatcher {
       );
     } catch (err) {
       console.warn('[repo-file-watcher] Could not preserve local-only workspace on disk:', workspace._id, err);
+      const normalised = path.normalize(absPath);
+      this.addProblem(normalised, {
+        filePath: normalised,
+        relPath: this.toPosixRelPath(normalised),
+        kind: 'write-blocked',
+        message: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
@@ -1144,7 +1237,7 @@ class RepoFileWatcher {
     for (const { workspace, meta } of entries) {
       if (meta?.gitFilePath) {
         const absPath = path.normalize(path.join(this.repoDir, meta.gitFilePath));
-        if (isPathOutsideRepo(this.repoDir, absPath)) {
+        if (this.isUnsafeWorkspaceFilePath(absPath)) {
           continue;
         }
         this.lastKnownGitFilePath.set(workspace._id, absPath);
@@ -1178,6 +1271,25 @@ class RepoFileWatcher {
   /** Return true when a normalized file path currently has a blocking import problem. */
   private hasProblem(normalisedPath: string): boolean {
     return this.problemFiles.has(normalisedPath);
+  }
+
+  /**
+   * Like {@link hasProblem}, but excludes `write-blocked` so a blocked write
+   * can keep retrying and self-clear once it succeeds.
+   */
+  private hasBlockingProblem(normalisedPath: string): boolean {
+    const problem = this.problemFiles.get(normalisedPath);
+    return Boolean(problem) && problem?.kind !== 'write-blocked';
+  }
+
+  /** Record a write refused for resolving outside the git working directory. */
+  reportWriteBlocked(absPath: string, relPath: string, message: string): void {
+    this.addProblem(path.normalize(absPath), {
+      filePath: absPath,
+      relPath,
+      kind: 'write-blocked',
+      message,
+    });
   }
 
   /** Return the current problems mapped to workspace-level issues. */
@@ -1308,7 +1420,10 @@ export class RepoFileWatcherRegistry {
    * Call after bulk git operations (clone, pull, merge, checkout) so the DB
    * reflects the new disk state. Content-hash dedup makes repeated calls cheap.
    */
-  importAllFiles(repoId: string, options: { removeLocalOnlyOrphans?: boolean } = {}): Promise<void> {
+  importAllFiles(
+    repoId: string,
+    options: { removeLocalOnlyOrphans?: boolean; skipOrphanRemoval?: boolean } = {},
+  ): Promise<void> {
     const watcher = this.watchers.get(repoId);
     if (!watcher) {
       return Promise.resolve();
@@ -1326,5 +1441,10 @@ export class RepoFileWatcherRegistry {
       return [];
     }
     return watcher.getProblems();
+  }
+
+  /** Record a blocked write for the given repo. No-op if the watcher isn't running. */
+  reportWriteBlocked(repoId: string, absPath: string, relPath: string, message: string): void {
+    this.watchers.get(repoId)?.reportWriteBlocked(absPath, relPath, message);
   }
 }

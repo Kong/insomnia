@@ -4,10 +4,8 @@ import type { CollectionWorkspaceChildren, RequestGroup, Workspace } from 'insom
 import { models, services } from 'insomnia-data';
 import { fuzzyMatchAll } from 'insomnia-data/common';
 import {
-  type Dispatch,
   type ForwardedRef,
   forwardRef,
-  type SetStateAction,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -15,93 +13,70 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Button, GridList, GridListItem, type Selection, Tabs, Tooltip, TooltipTrigger } from 'react-aria-components';
+import { GridList, GridListItem, type Selection, Tooltip, TooltipTrigger } from 'react-aria-components';
 import { href, useNavigate, useParams, useSearchParams } from 'react-router';
 import * as reactUse from 'react-use';
 
 import { Button as BasicButton } from '~/basic-components/button';
+import { workspaceChildrenKeys } from '~/common/app-data';
 import { filterCollection, flattenCollectionChildren } from '~/common/collection';
 import type { SortOrder } from '~/common/constants';
+import { database } from '~/common/database';
 import { scopeToBgColorMap, scopeToIconMap, scopeToTextColorMap } from '~/common/get-workspace-label';
-import { getUnsyncedRemoteWorkspaces, type InsomniaFile } from '~/common/project';
+import { getUnsyncedRemoteWorkspaces } from '~/common/project';
 import { sortMethodMap } from '~/common/sorting';
-import type { SyncResult } from '~/konnect/sync';
-import { useRootLoaderData } from '~/root';
 import { useProjectDeleteActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.delete';
-import { useWorkspaceUpdateActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.update';
 import { AnalyticsEvent } from '~/ui/analytics';
 import type { WorkspaceSortOrder } from '~/ui/components/dropdowns/sidebar-project-dropdown';
 import { SidebarShortcutActionsDropdown } from '~/ui/components/dropdowns/sidebar-shortcut-actions-dropdown';
 import { SidebarWorkspaceDropdown } from '~/ui/components/dropdowns/sidebar-workspace-dropdown';
-import { useKeyboardShortcuts } from '~/ui/components/keydown-binder';
-import { KongLogo } from '~/ui/components/kong-logo';
+import { matchesKeyBindings, useKeyboardShortcuts } from '~/ui/components/keydown-binder';
 import { showModal } from '~/ui/components/modals';
 import { AlertModal } from '~/ui/components/modals/alert-modal';
-import { AskModal } from '~/ui/components/modals/ask-modal';
-import { KonnectSettingsModal } from '~/ui/components/modals/konnect-settings-modal';
-import {
-  NewProjectButton,
-  SidebarSearchField,
-  SideBarTabList,
-} from '~/ui/components/sidebar/project-navigation-sidebar/components';
+import { NewProjectButton, SidebarSearchField } from '~/ui/components/sidebar/project-navigation-sidebar/components';
 import { EmptyNode } from '~/ui/components/sidebar/project-navigation-sidebar/empty-node';
 import { KonnectEnvOnboarding } from '~/ui/components/sidebar/project-navigation-sidebar/konnect-env-onboarding';
 import { KonnectSyncIntro } from '~/ui/components/sidebar/project-navigation-sidebar/konnect-sync-intro/konnect-sync-intro';
 import { SidebarFocusOnboarding } from '~/ui/components/sidebar/project-navigation-sidebar/sidebar-focus-onboarding';
 import { UnsyncedWorkspaceNode } from '~/ui/components/sidebar/project-navigation-sidebar/unsynced-workspace-node';
 import { useProjectNavigationSidebarData } from '~/ui/components/sidebar/project-navigation-sidebar/use-navigation-sidebar-data';
-import uiEventBus, { CLOUD_SYNC_FILE_CHANGE } from '~/ui/event-bus';
+import { useDBQueryClient } from '~/ui/context/app/insomnia-app-data-context';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
-import { useKonnectSync } from '~/ui/hooks/use-konnect-sync';
-import { useOrganizationPermissions } from '~/ui/hooks/use-organization-features';
+import { useRemoteFilesByProjectId } from '~/ui/hooks/use-remote-files';
 import { useSettingsPatcher } from '~/ui/hooks/use-request';
-import insomniaLogo from '~/ui/images/insomnia-logo.svg';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { isPrimaryClickModifier } from '~/ui/utils';
-import { getAllRemoteBackendProjectsOfOrg } from '~/ui/utils/remote-projects';
 
 import { Icon } from '../../icon';
-import { getSidebarGridListItemId } from './project-navigation-sidebar-utils';
+import {
+  KonnectSyncActionsRow,
+  KonnectSyncProgressLine,
+  KonnectSyncResultPanel,
+  useKonnectSyncBar,
+} from './konnect-sync-bar';
+import {
+  getIdsWithExpandedChildren,
+  getSidebarGridListItemId,
+  getSidebarItemParentId,
+  getSidebarPinnedHeaderId,
+} from './project-navigation-sidebar-utils';
 import { ProjectNode } from './project-node';
 import { PinnedHeaderNode, RequestNode } from './request-node';
 import type { FlatItem } from './types';
+import { useDeleteModal } from './use-delete-modal';
 import { useProjectNavigationSidebarNavigation } from './use-project-navigation-sidebar-navigation';
+import { useRenameModal } from './use-rename-modal';
 import { useSidebarDragAndDrop } from './use-sidebar-drag-and-drop';
 import { WorkspaceNode } from './workspace-node';
 
 interface ProjectNavigationSidebarProps {
   storageRules: StorageRules;
   activeNodeId?: string;
-  activeTab: ProjectNavigationSidebarTabId;
-  konnectSyncEnabled: boolean;
   onCreateProject: () => void;
-  setActiveTab: Dispatch<SetStateAction<ProjectNavigationSidebarTabId | undefined>>;
 }
 
 export interface ProjectNavigationSidebarHandle {
   expandProject: (projectId: string) => void;
-}
-
-export type ProjectNavigationSidebarTabId = 'projects' | 'konnect';
-
-function LastSyncedLabel({ lastSyncedAt }: { lastSyncedAt: number | null }) {
-  return lastSyncedAt ? `Last synced: ${getRelativeTimeString(lastSyncedAt, Date.now())}` : 'Not yet synced';
-}
-
-function getRelativeTimeString(timestamp: number, now: number = Date.now()): string {
-  const seconds = Math.floor((now - timestamp) / 1000);
-  if (seconds < 60) {
-    return `${seconds}s ago`;
-  }
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) {
-    return `${minutes}m ${seconds % 60}s ago`;
-  }
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) {
-    return `${hours}h ${minutes % 60}m ago`;
-  }
-  const days = Math.floor(hours / 24);
-  return `${days}d ${hours % 24}h ago`;
 }
 
 const workspaceManualSortMethod = (a: Workspace, b: Workspace, localOrder: string[]) => {
@@ -111,10 +86,11 @@ const workspaceManualSortMethod = (a: Workspace, b: Workspace, localOrder: strin
 };
 
 const ProjectNavigationSidebarInner = (
-  { storageRules, konnectSyncEnabled, onCreateProject, activeTab, setActiveTab }: ProjectNavigationSidebarProps,
+  { storageRules, onCreateProject }: ProjectNavigationSidebarProps,
   ref: ForwardedRef<ProjectNavigationSidebarHandle>,
 ) => {
   const navigate = useNavigate();
+  const queryClient = useDBQueryClient();
   const {
     organizationId,
     projectId: activeProjectId,
@@ -137,13 +113,7 @@ const ProjectNavigationSidebarInner = (
   const [focusedWorkspaceId, setFocusedWorkspaceId] = useState<string | null>(null);
   const [focusTransition, setFocusTransition] = useState<'none' | 'in' | 'out'>('none');
   const [isFocusedWorkspaceMenuOpen, setIsFocusedWorkspaceMenuOpen] = useState(false);
-  const [isRenamingFocusedWorkspace, setIsRenamingFocusedWorkspace] = useState(false);
-  const [renamingWorkspaceValue, setRenamingWorkspaceValue] = useState('');
-  const updateWorkspaceFetcher = useWorkspaceUpdateActionFetcher();
   const [projectWorkspaceSortOrder, setProjectWorkspaceSortOrder] = useState<Record<string, WorkspaceSortOrder>>({});
-  const [unsyncedFilesByProjectId, setUnsyncedFilesByProjectId] = useState<Map<string, InsomniaFile[]>>(new Map());
-  // Optimistic override for request-group collapsed states
-  const [requestGroupCollapseOverrides, setRequestGroupCollapseOverrides] = useState<Map<string, boolean>>(new Map());
   // Customized workspace sort orders by projectId
   const [localWorkspaceOrders, setLocalWorkspaceOrders] = reactUse.useLocalStorage<Record<string, string[]>>(
     `${organizationId}:local-workspace-orders`,
@@ -153,39 +123,25 @@ const ProjectNavigationSidebarInner = (
     `${organizationId}:project-navigation-sidebar-filter`,
     '',
   );
-  const [konnectFilter, setKonnectFilter] = reactUse.useLocalStorage(
-    `${organizationId}:project-navigation-konnect-filter`,
-    '',
-  );
   const [expandedProjectAndWorkspaceIds, setExpandedProjectAndWorkspaceIds] = reactUse.useLocalStorage<string[]>(
     `${organizationId}:nav-expanded-projects-and-workspaces`,
     [],
   );
   const deleteProjectFetcher = useProjectDeleteActionFetcher();
-  const isProjectTabActive = activeTab === 'projects';
-  const { syncing, progress, startSync, cancelSync } = useKonnectSync();
-  const [lastSyncedAt, setLastSyncedAt] = reactUse.useLocalStorage<number | null>(
-    `${organizationId}:konnect-last-synced-at`,
-    null,
-  );
+  const isKonnectOrganization = models.organization.isKonnectOrganizationId(organizationId);
 
   const {
     organizationProjects,
     organizationWorkspaces,
     workspaceMetas,
-    activeProjects,
     collectionByWorkspaceIds,
     pendingCollectionWorkspaceIds,
-    nonKonnectProjects,
-    konnectProjects,
   } = useProjectNavigationSidebarData(organizationId, {
-    isProjectTabActive,
     projectNavigationSidebarFilter,
     expandedProjectAndWorkspaceIds,
   });
 
   const [filterInputValue, setFilterInputValue] = useState(projectNavigationSidebarFilter || '');
-  const [konnectFilterInputValue, setKonnectFilterInputValue] = useState(konnectFilter || '');
 
   useEffect(() => {
     // Keep input state aligned with storage only when organization context switches.
@@ -203,189 +159,23 @@ const ProjectNavigationSidebarInner = (
       }
     };
     setFilterInputValue(readLocalStorageString(`${organizationId}:project-navigation-sidebar-filter`));
-    setKonnectFilterInputValue(readLocalStorageString(`${organizationId}:project-navigation-konnect-filter`));
   }, [organizationId]);
 
   // Debounce update filter
   reactUse.useDebounce(() => setProjectNavigationSidebarFilter(filterInputValue), 300, [filterInputValue]);
-  reactUse.useDebounce(() => setKonnectFilter(konnectFilterInputValue), 300, [konnectFilterInputValue]);
-  const activeFilter = ((isProjectTabActive ? projectNavigationSidebarFilter : konnectFilter) || '').trim();
-  const isFetchingUnsyncedFilesRef = useRef(false);
-
-  const syncKonnectProjectsAndNotifyRef = useRef<(konnectOrganizationId?: string | null) => Promise<void>>(
-    async () => {},
-  );
+  const activeFilter = (projectNavigationSidebarFilter || '').trim();
 
   const isScratchPad = activeProjectId === models.project.SCRATCHPAD_PROJECT_ID;
+  // The active project can't answer this while no project is selected, so gate the create-project
+  // affordance on the organization instead — the Scratch Pad organization never accepts new ones.
+  const isScratchPadOrganization = models.organization.isScratchpadOrganizationId(organizationId);
 
-  const cloudSyncProjects = useMemo(
-    () => activeProjects.filter(p => models.project.isRemoteProject(p)),
-    [activeProjects],
-  ); // Generate a stable string key to trigger getOrFetchUnsyncedFiles when the list of cloud sync projects changes.
-  const cloudSyncProjectIdsKey = useMemo(
-    () =>
-      cloudSyncProjects
-        .map(p => p._id)
-        .sort()
-        .join(','),
-    [cloudSyncProjects],
-  );
-
-  const getAllRemoteFilesByProjectId = useCallback(async () => {
-    if (!cloudSyncProjectIdsKey) return new Map();
-    // Avoid duplicate fetch
-    if (isFetchingUnsyncedFilesRef.current) {
-      return;
-    }
-    const cloudSyncProjectIds = cloudSyncProjectIdsKey.split(',');
-    const result = new Map<string, InsomniaFile[]>();
-    isFetchingUnsyncedFilesRef.current = true;
-
-    // set up a map of remoteId to projectId for all cloud sync projects.
-    const remoteIdToProjectIdMap = new Map<string, string>();
-    for (const projectId of cloudSyncProjectIds) {
-      const project = await services.project.getById(projectId);
-      if (project && 'remoteId' in project && project.remoteId) {
-        remoteIdToProjectIdMap.set(project.remoteId, projectId);
-      }
-    }
-
-    try {
-      const files = await getAllRemoteBackendProjectsOfOrg({ organizationId });
-      const filesByProjectId = new Map<string, InsomniaFile[]>();
-      // group files by projectId
-      for (const file of files) {
-        const projectId = remoteIdToProjectIdMap.get(file.teamProjectId);
-        if (projectId) {
-          const projectFiles = filesByProjectId.get(projectId) ?? [];
-          if (projectFiles.some(f => f.id === file.rootDocumentId)) {
-            continue;
-          }
-          projectFiles.push({
-            id: file.rootDocumentId,
-            name: file.name,
-            scope: 'unsynced',
-            label: 'Unsynced',
-            remoteId: file.id,
-            created: 0,
-            lastModifiedTimestamp: 0,
-          });
-          filesByProjectId.set(projectId, projectFiles);
-        }
-      }
-
-      for (const [projectId, files] of filesByProjectId.entries()) {
-        result.set(projectId, files);
-      }
-    } catch (error) {
-      console.error(`Failed to fetch unsynced files for organization ${organizationId}`, error);
-      for (const projectId of cloudSyncProjectIds) {
-        result.set(projectId, []);
-      }
-    }
-
-    isFetchingUnsyncedFilesRef.current = false;
-    return setUnsyncedFilesByProjectId(result);
-  }, [organizationId, cloudSyncProjectIdsKey]);
-
-  const syncKonnectProjectsAndNotify = async (konnectOrganizationId?: string | null) => {
-    setLastSyncResult(null);
-    const isFirstSync = lastSyncedAt == null;
-    const result = await startSync(
-      organizationId,
-      konnectOrganizationId !== undefined ? konnectOrganizationId : settings.konnectOrganizationId,
-    );
-    setLastSyncResult(result ?? null);
-    setShowSyncDetails(false);
-    setCopiedReason(null);
-    if (result?.success) {
-      setLastSyncedAt(Date.now());
-      // Navigate to and expand the first Konnect project after a successful sync
-      const allProjects = await services.project.listByOrganizationIds(organizationId);
-      const sortedKonnectProjects = models.project.sortProjects(
-        allProjects.filter(p => p.konnectControlPlaneId != null),
-      );
-      const firstKonnectProject = sortedKonnectProjects[0];
-      if (firstKonnectProject) {
-        const workspaces = await services.workspace.listByParentId(firstKonnectProject._id);
-        const envWorkspace = workspaces.find(w => w.scope === 'environment');
-        if (envWorkspace) {
-          // Show environment onboarding after first successful sync
-          if (isFirstSync) {
-            setOnboardingEnvWorkspaceId(envWorkspace._id);
-          }
-          navigate(
-            `/organization/${organizationId}/project/${firstKonnectProject._id}/workspace/${envWorkspace._id}/environment`,
-          );
-        } else {
-          navigate(`/organization/${organizationId}/project/${firstKonnectProject._id}`);
-        }
-        setExpandedProjectAndWorkspaceIds(prev => {
-          const ids = prev || [];
-          return ids.includes(firstKonnectProject._id) ? ids : [...ids, firstKonnectProject._id];
-        });
-      }
-    }
-  };
-  syncKonnectProjectsAndNotifyRef.current = syncKonnectProjectsAndNotify;
-
-  const handleSync = async () => {
-    if (!konnectSyncEnabled) {
-      return;
-    }
-
-    const isResync = konnectProjects.length > 0;
-    if (isResync) {
-      showModal(AskModal, {
-        title: 'Sync updates from Konnect',
-        message: (
-          <div className="flex flex-col gap-4">
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-1">
-                <KongLogo width={20} height={20} />
-                <span className="text-sm font-medium">Konnect</span>
-              </div>
-              <span className="text-(--hl)">→</span>
-              <div className="flex items-center gap-1">
-                <img src={insomniaLogo} alt="Insomnia" className="h-5 w-5" />
-                <span className="text-sm font-medium">Insomnia</span>
-              </div>
-            </div>
-            <p className="text-sm text-(--hl)">
-              Sync the latest changes from your Konnect organization into Insomnia. This will:
-            </p>
-            <ul className="flex flex-col gap-1 text-sm">
-              <li className="flex items-start gap-2">
-                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-(--color-font)" />
-                Keep your local custom changes (never pushed to Konnect)
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-(--color-font)" />
-                Update existing resources to match Konnect
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-(--color-font)" />
-                Remove collections or environments tied to control planes, services, or routes deleted in Konnect
-              </li>
-            </ul>
-          </div>
-        ),
-        yesText: 'Sync Now',
-        noText: 'Cancel',
-        color: 'surprise',
-        onDone: async (confirmed: boolean) => {
-          if (confirmed) {
-            await syncKonnectProjectsAndNotify();
-          }
-        },
-      });
-    } else {
-      await syncKonnectProjectsAndNotify();
-    }
-  };
+  // Unsynced remote files grouped by projectId, sourced from a shared server-data query
+  // (deduped with the project view). Refresh is handled inside the hook via CLOUD_SYNC_FILE_CHANGE.
+  const unsyncedFilesByProjectId = useRemoteFilesByProjectId(organizationId, organizationProjects);
 
   useEffect(() => {
-    if (projectNavigationSidebarFilter || konnectFilter) {
+    if (projectNavigationSidebarFilter) {
       window.main.trackAnalyticsEvent({
         event: AnalyticsEvent.projectListFiltered,
         properties: {
@@ -393,17 +183,7 @@ const ProjectNavigationSidebarInner = (
         },
       });
     }
-  }, [projectNavigationSidebarFilter, konnectFilter, activeProjectId]);
-
-  useEffect(() => {
-    getAllRemoteFilesByProjectId();
-    const updateUnsyncedFiles = () => {
-      getAllRemoteFilesByProjectId();
-    };
-    // Subscribe to changes in unsynced workspace files to keep the sidebar up to date.
-    // The subscribe is triggered in insomnia-event-stream-context when cloud sync files is changed remotely
-    return uiEventBus.on(CLOUD_SYNC_FILE_CHANGE, updateUnsyncedFiles);
-  }, [getAllRemoteFilesByProjectId, organizationId]);
+  }, [projectNavigationSidebarFilter, activeProjectId]);
 
   const flatItems = useMemo<FlatItem[]>(() => {
     const buildWorkspaceAndCollectionData = (): FlatItem[] => {
@@ -413,7 +193,7 @@ const ProjectNavigationSidebarInner = (
 
       const collectionChildrenAndMetaByWorkspaceIds = collectionByWorkspaceIds;
 
-      for (const project of activeProjects) {
+      for (const project of organizationProjects) {
         const projectId = project._id;
         const isProjectCollapsed = !(expandedProjectAndWorkspaceIds ?? []).includes(projectId);
         items.push({
@@ -475,7 +255,7 @@ const ProjectNavigationSidebarInner = (
             });
           } else {
             const { scope, _id: workspaceId } = workspace as Workspace;
-            const isCollection = scope === 'collection';
+            const isCollection = scope === 'collection' || scope === 'design';
             // Only collection workspace has nested children
             const isWorkspaceCollapsed = !(
               isCollection && (expandedProjectAndWorkspaceIds ?? []).includes(workspaceId)
@@ -507,36 +287,17 @@ const ProjectNavigationSidebarInner = (
               hidden: isProjectCollapsed,
             });
 
-            const rawRequestsAndMetaInWorkspace = collectionChildrenAndMetaByWorkspaceIds.get(
+            const requestsAndMetaInWorkspace = collectionChildrenAndMetaByWorkspaceIds.get(
               workspaceId,
             ) as CollectionWorkspaceChildren;
-            // Apply optimistic request-group collapse overrides on top of the fetched data.
-            const allRequestsAndMetaInWorkspace: CollectionWorkspaceChildren =
-              rawRequestsAndMetaInWorkspace && requestGroupCollapseOverrides.size > 0
-                ? {
-                    ...rawRequestsAndMetaInWorkspace,
-                    dataMetas: {
-                      ...rawRequestsAndMetaInWorkspace.dataMetas,
-                      requestGroupMetas: rawRequestsAndMetaInWorkspace.dataMetas.requestGroupMetas.map(
-                        requestGroupMeta =>
-                          requestGroupCollapseOverrides.has(requestGroupMeta.parentId)
-                            ? {
-                                ...requestGroupMeta,
-                                collapsed: requestGroupCollapseOverrides.get(requestGroupMeta.parentId)!,
-                              }
-                            : requestGroupMeta,
-                      ),
-                    },
-                  }
-                : rawRequestsAndMetaInWorkspace;
             // build collection children if it's a collection workspace and parent workspace and project are not collapsed or there is an active filter
             const shouldHideCollectionChildren = isWorkspaceCollapsed || isProjectCollapsed;
             let collectionChildren =
-              (!shouldHideCollectionChildren || !!activeFilter) && allRequestsAndMetaInWorkspace
+              (!shouldHideCollectionChildren || !!activeFilter) && requestsAndMetaInWorkspace
                 ? flattenCollectionChildren(
                     workspaceId,
                     shouldHideCollectionChildren,
-                    allRequestsAndMetaInWorkspace,
+                    requestsAndMetaInWorkspace,
                     collectionSortOrders[workspaceId] || 'type-manual',
                   )
                 : [];
@@ -567,7 +328,8 @@ const ProjectNavigationSidebarInner = (
               items.push({
                 kind: 'pinnedHeader',
                 hidden: false,
-                doc: { _id: `${workspaceId}-pinned-header`, name: 'Pinned' },
+                workspaceId,
+                doc: { _id: getSidebarPinnedHeaderId(workspaceId), name: 'Pinned' },
               });
             }
 
@@ -667,16 +429,15 @@ const ProjectNavigationSidebarInner = (
     return buildWorkspaceAndCollectionData();
   }, [
     activeFilter,
-    activeProjects,
     collectionByWorkspaceIds,
     collectionSortOrders,
     expandedProjectAndWorkspaceIds,
     localWorkspaceOrders,
     organizationId,
+    organizationProjects,
     organizationWorkspaces,
     pendingCollectionWorkspaceIds,
     projectWorkspaceSortOrder,
-    requestGroupCollapseOverrides,
     unsyncedFilesByProjectId,
     workspaceMetas,
   ]);
@@ -789,8 +550,6 @@ const ProjectNavigationSidebarInner = (
   const clearFocusState = useCallback(() => {
     setFocusTransition('out');
     setFocusedWorkspaceId(null);
-    setIsRenamingFocusedWorkspace(false);
-    setRenamingWorkspaceValue('');
     setIsFocusedWorkspaceMenuOpen(false);
   }, []);
 
@@ -835,7 +594,7 @@ const ProjectNavigationSidebarInner = (
       return;
     }
     prevActiveWorkspaceIdRef.current = activeWorkspaceId;
-    if (workspaceItem.doc.scope === 'collection') {
+    if (workspaceItem.doc.scope === 'collection' || workspaceItem.doc.scope === 'design') {
       focusWorkspace(activeWorkspaceId, workspaceItem.project._id);
     } else {
       // Design docs, mock servers, environments etc. show the full tree.
@@ -854,7 +613,7 @@ const ProjectNavigationSidebarInner = (
   );
 
   const toggleRequestGroups = useCallback(
-    async (requestGroupIds: string[], _workspace: Workspace, collapsed?: boolean) => {
+    async (requestGroupIds: string[], workspace: Workspace, collapsed?: boolean) => {
       if (requestGroupIds.length === 0) {
         return;
       }
@@ -863,24 +622,33 @@ const ProjectNavigationSidebarInner = (
         return;
       }
 
-      const requestGroupMetas = await Promise.all(
-        requestGroupIds.map(requestGroupId => services.requestGroupMeta.getByParentId(requestGroupId)),
-      );
+      const requestGroupMetas = await services.requestGroupMeta.list({
+        parentId: { $in: requestGroupIds },
+      });
+
       // Update the collapsed state of the toggled request groups.
-      const nextStates = requestGroupIds.map((requestGroupId, index) => {
-        const requestGroupMeta = requestGroupMetas[index];
+      const nextStates = requestGroupIds.map(requestGroupId => {
+        const requestGroupMeta = requestGroupMetas.find(meta => meta.parentId === requestGroupId);
         return {
           requestGroupId,
-          collapsed: collapsed ?? (requestGroupMeta ? !requestGroupMeta.collapsed : false),
+          collapsed: collapsed ?? (requestGroupMeta ? !requestGroupMeta.collapsed : true),
         };
       });
 
-      // Optimistically reflect the new collapsed state immediately
-      setRequestGroupCollapseOverrides(previous => {
-        const next = new Map(previous);
-        nextStates.forEach(({ requestGroupId, collapsed }) => next.set(requestGroupId, collapsed));
-        return next;
-      });
+      // Optimistically patch the query cache so the UI reflects the new collapsed state immediately.
+      queryClient.setQueryData<CollectionWorkspaceChildren>(
+        workspaceChildrenKeys.byWorkspaceId(workspace._id),
+        previous => {
+          if (!previous) {
+            return previous;
+          }
+          const requestGroupMetas = previous.dataMetas.requestGroupMetas.map(meta => {
+            const nextState = nextStates.find(({ requestGroupId }) => requestGroupId === meta.parentId);
+            return nextState ? { ...meta, collapsed: nextState.collapsed } : meta;
+          });
+          return { ...previous, dataMetas: { ...previous.dataMetas, requestGroupMetas } };
+        },
+      );
 
       // Persist the change to database
       await Promise.all(
@@ -889,37 +657,77 @@ const ProjectNavigationSidebarInner = (
         ),
       );
     },
-    [activeFilter],
+    [activeFilter, queryClient],
   );
 
-  // Update the requestGroupCollapseOverrides when the collectionByWorkspaceId changes to remove any overrides that are no longer needed.
-  useEffect(() => {
-    setRequestGroupCollapseOverrides(previous => {
-      if (previous.size === 0) {
-        return previous;
+  // Ids of expanded items that have at least one expanded immediate child, i.e. the items "Collapse All" has something to do for.
+  // Filtering force-expands every item and toggling is disabled meanwhile, so nothing can be collapsed then.
+  const idsWithExpandedChildren = useMemo(
+    () => (activeFilter ? new Set<string>() : getIdsWithExpandedChildren(flatItems)),
+    [activeFilter, flatItems],
+  );
+
+  // Collapse the immediate children of a project (collections), collection (top-level folders) or folder (sub-folders).
+  const collapseAllChildren = useCallback(
+    async (item: FlatItem) => {
+      if (activeFilter || !idsWithExpandedChildren.has(item.doc._id)) {
+        return;
       }
-      let changed = false;
-      const next = new Map(previous);
-      for (const [requestGroupId, overrideCollapsed] of previous) {
-        for (const data of collectionByWorkspaceIds.values()) {
-          const collectionData = data;
-          const meta = collectionData?.dataMetas?.requestGroupMetas?.find(m => m.parentId === requestGroupId);
-          if (meta && meta.collapsed === overrideCollapsed) {
-            next.delete(requestGroupId);
-            changed = true;
-            break;
-          }
-        }
+      if (item.kind === 'project') {
+        const workspaceIds = new Set(organizationWorkspaces.filter(w => w.parentId === item.doc._id).map(w => w._id));
+        setExpandedProjectAndWorkspaceIds((expandedProjectAndWorkspaceIds || []).filter(id => !workspaceIds.has(id)));
+        return;
       }
-      return changed ? next : previous;
-    });
-  }, [collectionByWorkspaceIds]);
+      if (item.kind !== 'workspace' && item.kind !== 'collectionChild') {
+        return;
+      }
+      const workspace = item.kind === 'workspace' ? item.doc : item.workspace;
+      const expandedChildFolderIds = flatItems
+        .filter(
+          i =>
+            i.kind === 'collectionChild' &&
+            i.doc.parentId === item.doc._id &&
+            models.requestGroup.isRequestGroup(i.doc) &&
+            !i.collapsed,
+        )
+        .map(i => i.doc._id);
+      const bufferId = await database.bufferChangesIndefinitely();
+      try {
+        await toggleRequestGroups(expandedChildFolderIds, workspace, true);
+      } finally {
+        await database.flushChanges(bufferId);
+      }
+    },
+    [
+      activeFilter,
+      expandedProjectAndWorkspaceIds,
+      flatItems,
+      idsWithExpandedChildren,
+      organizationWorkspaces,
+      setExpandedProjectAndWorkspaceIds,
+      toggleRequestGroups,
+    ],
+  );
+
+  // "Collapse All" menu handler for an item, only provided when it has something to collapse
+  const getCollapseAllHandler = (item: FlatItem) =>
+    idsWithExpandedChildren.has(item.doc._id) ? () => collapseAllChildren(item) : undefined;
 
   const parentRef = useRef<HTMLDivElement>(null);
   const shortcutCreateTriggerRef = useRef<HTMLElement | null>(null);
   const [isShortcutCreateOpen, setIsShortcutCreateOpen] = useState(false);
   // The item that the shortcut create dropdown is targeting by keyboard up and down arrow keys
   const [shortcutTargetItemId, setShortcutTargetItemId] = useState<string | null>(null);
+  const showRenameModal = useRenameModal();
+  const { showDeleteModal, deleteModal } = useDeleteModal({
+    onDeleteProject: projectId => deleteProjectFetcher.submit({ organizationId, projectId }),
+    // Leave focus mode when its collection is deleted, otherwise the view is left empty
+    onWorkspaceDeleted: workspaceId => {
+      if (workspaceId === focusedWorkspaceId) {
+        clearFocusState();
+      }
+    },
+  });
   const visibleFlatItems = useMemo(() => {
     const notHidden = flatItems.filter(i => !i.hidden);
     if (!focusedWorkspaceId) {
@@ -931,7 +739,7 @@ const ProjectNavigationSidebarInner = (
     return notHidden.filter(
       item =>
         ('workspace' in item && (item as { workspace?: { _id: string } }).workspace?._id === focusedWorkspaceId) ||
-        (item.kind === 'pinnedHeader' && item.doc._id === `${focusedWorkspaceId}-pinned-header`),
+        (item.kind === 'pinnedHeader' && item.doc._id === getSidebarPinnedHeaderId(focusedWorkspaceId)),
     );
   }, [flatItems, focusedWorkspaceId]);
   const focusedWorkspaceItem = useMemo(
@@ -944,6 +752,7 @@ const ProjectNavigationSidebarInner = (
         : undefined,
     [flatItems, focusedWorkspaceId],
   );
+  const focusedWorkspaceScope = focusedWorkspaceItem?.doc.scope ?? 'collection';
   // In focus mode the project + workspace rows are hidden, so strip those two
   // ancestor indent levels and let the tree indent from its first level.
   const treeDepthOffset = focusedWorkspaceId ? 2 : 0;
@@ -960,9 +769,9 @@ const ProjectNavigationSidebarInner = (
     virtualizer,
     onWorkspaceReorder: handleLocalWorkspaceReorder,
     expandedProjectAndWorkspaceIds,
+    depthOffset: treeDepthOffset,
   });
   const { selectedItemId, routeInfo } = useProjectNavigationSidebarNavigation({
-    setActiveTab,
     toggleRequestGroups,
     expandProjectOrWorkspaces,
     visibleFlatItems,
@@ -989,30 +798,41 @@ const ProjectNavigationSidebarInner = (
     }
   }, [selectedItemId]);
 
+  // Find the row the user currently has focused via arrow up/down in the sidebar.
+  const getFocusedItem = () => {
+    const activeElement = document.activeElement;
+    const focusedRow =
+      activeElement && parentRef.current?.contains(activeElement)
+        ? (activeElement.closest('[data-key]') as HTMLElement | null)
+        : null;
+    const focusedKey = focusedRow?.dataset.key ?? null;
+    const focusedItem = focusedKey
+      ? visibleFlatItems.find(item => getSidebarGridListItemId(item) === focusedKey)
+      : null;
+    const selectedFlatItem = selectedItemId
+      ? visibleFlatItems.find(item => getSidebarGridListItemId(item) === selectedItemId)
+      : null;
+    return {
+      focusedItem,
+      selectedFlatItem,
+    };
+  };
+
   useKeyboardShortcuts(() => parentRef.current!, {
     sidebar_showCreateDropdown: event => {
-      if (!isProjectTabActive) {
+      if (isKonnectOrganization) {
         return;
       }
 
-      // Find the row the user currently has focused via arrow up/down in the sidebar.
-      const activeElement = document.activeElement;
-      const focusedRow =
-        activeElement && parentRef.current?.contains(activeElement)
-          ? (activeElement.closest('[data-key]') as HTMLElement | null)
-          : null;
-      const focusedKey = focusedRow?.dataset.key ?? null;
-      const focusedItem = focusedKey
-        ? visibleFlatItems.find(item => item.doc._id === focusedKey && item.kind !== 'pinnedRequest')
-        : null;
-      const selectedFlatItem = selectedItemId
-        ? visibleFlatItems.find(item => item.doc._id === selectedItemId && item.kind !== 'pinnedRequest')
-        : null;
+      const { focusedItem, selectedFlatItem } = getFocusedItem();
       // If the user has a row focused, use that as the target item; otherwise, use the selected item.
       const targetItem = focusedItem ?? selectedFlatItem;
       if (
         !targetItem ||
-        (targetItem.kind !== 'project' && targetItem.kind !== 'workspace' && targetItem.kind !== 'collectionChild')
+        (targetItem.kind !== 'project' &&
+          targetItem.kind !== 'workspace' &&
+          targetItem.kind !== 'collectionChild' &&
+          targetItem.kind !== 'pinnedRequest')
       ) {
         return;
       }
@@ -1042,20 +862,58 @@ const ProjectNavigationSidebarInner = (
         });
       });
     },
+    sidebar_rename: event => {
+      const { focusedItem, selectedFlatItem } = getFocusedItem();
+      const targetItem = focusedItem ?? selectedFlatItem;
+      if (
+        !targetItem ||
+        (targetItem.kind !== 'workspace' &&
+          targetItem.kind !== 'collectionChild' &&
+          targetItem.kind !== 'pinnedRequest')
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      window.main.trackAnalyticsEvent({
+        event: AnalyticsEvent.keyboardShortcutUsed,
+        properties: {
+          source: 'navigation-sidebar',
+          action: 'rename',
+        },
+      });
+
+      const targetKey = getSidebarGridListItemId(targetItem);
+      // scroll to focused item if it is not currently visible
+      virtualizer.scrollToIndex(visibleFlatItems.indexOf(targetItem), { align: 'auto' });
+
+      // The target row may be virtualized out; wait for it to mount before requesting the rename.
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const mounted = parentRef.current?.querySelector(`[data-key="${targetKey}"]`);
+          if (mounted) {
+            showRenameModal(targetItem);
+          }
+        });
+      });
+    },
   });
 
   const { hasKonnectPat } = settings;
-  const showKonnectSyncIntro = konnectSyncEnabled && !isProjectTabActive && !hasKonnectPat;
-  const [showKonnectConfigModal, setShowKonnectConfigModal] = useState(false);
-  const [lastSyncResult, setLastSyncResult] = useState<SyncResult | null>(null);
-  const [showSyncDetails, setShowSyncDetails] = useState(false);
-  const [copiedReason, setCopiedReason] = useState<string | null>(null);
+  const showKonnectSyncIntro = isKonnectOrganization && !hasKonnectPat;
   const [onboardingEnvWorkspaceId, setOnboardingEnvWorkspaceId] = useState<string | null>(null);
   const [envOnboardingNode, setEnvOnboardingNode] = useState<HTMLDivElement | null>(null);
 
   const dismissEnvOnboarding = useCallback(() => {
     setOnboardingEnvWorkspaceId(null);
   }, []);
+
+  const konnectSyncBar = useKonnectSyncBar({
+    organizationId,
+    hasProjects: organizationProjects.length > 0,
+    onFirstSyncEnvWorkspace: setOnboardingEnvWorkspaceId,
+    setExpandedProjectAndWorkspaceIds,
+  });
 
   // One-time nudge explaining collection focus mode, anchored to the "back to
   // all projects" arrow (only rendered while a collection is actually focused).
@@ -1067,31 +925,10 @@ const ProjectNavigationSidebarInner = (
     patchSettings({ hasSeenSidebarFocusOnboarding: true });
   }, [patchSettings]);
 
-  const skippedRoutesByReason = useMemo(() => {
-    const map = new Map<string, string[]>();
-    for (const { routeName, reason, serviceName } of lastSyncResult?.skippedRoutes ?? []) {
-      const list = map.get(reason) ?? [];
-      list.push(`${routeName} — ${serviceName}`);
-      map.set(reason, list);
-    }
-    return map;
-  }, [lastSyncResult]);
-
   return (
     <div className="flex flex-1 flex-col overflow-hidden" data-testid="global-navigation-sidebar">
-      {/* In focused mode the whole sidebar belongs to the collection, so the project/konnect tabs are hidden too. */}
-      {!focusedWorkspaceId && (
-        <Tabs selectedKey={activeTab} onSelectionChange={key => setActiveTab(key as ProjectNavigationSidebarTabId)}>
-          <SideBarTabList
-            konnectSyncEnabled={konnectSyncEnabled}
-            isScratchPad={isScratchPad}
-            nonKonnectProjectLength={nonKonnectProjects.length}
-            konnectProjectsLength={konnectProjects.length}
-          />
-        </Tabs>
-      )}
       {showKonnectSyncIntro ? (
-        <KonnectSyncIntro onConfigure={() => setShowKonnectConfigModal(true)} />
+        <KonnectSyncIntro onConfigure={() => konnectSyncBar.setShowKonnectConfigModal(true)} />
       ) : (
         <>
           {focusedWorkspaceId ? (
@@ -1120,48 +957,28 @@ const ProjectNavigationSidebarInner = (
                   </Tooltip>
                 </TooltipTrigger>
                 <div
-                  className={`${scopeToBgColorMap.collection} ${scopeToTextColorMap.collection} flex h-5 w-5 shrink-0 items-center justify-center rounded-sm`}
+                  className={`${scopeToBgColorMap[focusedWorkspaceScope]} ${scopeToTextColorMap[focusedWorkspaceScope]} flex h-5 w-5 shrink-0 items-center justify-center rounded-sm`}
                 >
-                  <Icon icon={scopeToIconMap.collection} className="h-3 w-3" />
+                  <Icon icon={scopeToIconMap[focusedWorkspaceScope]} className="h-3 w-3" />
                 </div>
-                {isRenamingFocusedWorkspace ? (
-                  <input
-                    autoFocus
-                    type="text"
-                    value={renamingWorkspaceValue}
-                    onChange={e => setRenamingWorkspaceValue(e.target.value)}
-                    onFocus={e => e.currentTarget.select()}
-                    onBlur={() => {
-                      const trimmed = renamingWorkspaceValue.trim();
-                      if (focusedWorkspaceItem && trimmed && trimmed !== focusedWorkspaceItem.doc.name) {
-                        updateWorkspaceFetcher.submit({
-                          organizationId,
-                          projectId: focusedWorkspaceItem.project._id,
-                          patch: { name: trimmed, workspaceId: focusedWorkspaceItem.doc._id },
-                        });
-                      }
-                      setIsRenamingFocusedWorkspace(false);
-                    }}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter') {
-                        e.currentTarget.blur();
-                      } else if (e.key === 'Escape') {
-                        setIsRenamingFocusedWorkspace(false);
-                      }
-                    }}
-                    className="min-w-0 flex-1 truncate rounded-xs bg-(--hl-sm) p-1 font-semibold text-(--color-font) focus:ring-1 focus:ring-(--color-surprise) focus:outline-none"
-                  />
-                ) : (
-                  <span
-                    onClick={() => {
-                      setRenamingWorkspaceValue(focusedWorkspaceItem?.doc.name || '');
-                      setIsRenamingFocusedWorkspace(true);
-                    }}
-                    className="flex-1 truncate rounded-xs p-1 font-semibold text-(--color-font) transition-colors hover:cursor-text hover:bg-(--hl-xs)"
-                  >
-                    {focusedWorkspaceItem?.doc.name || 'Collection'}
-                  </span>
-                )}
+                <span
+                  onClick={e => {
+                    if (focusedWorkspaceItem) {
+                      tabNavigate(
+                        {
+                          organization: organizationId,
+                          project: focusedWorkspaceItem.project,
+                          workspace: focusedWorkspaceItem.doc,
+                          item: focusedWorkspaceItem.doc,
+                        },
+                        { withTab: isPrimaryClickModifier(e), shouldNavigate: true, searchParams },
+                      );
+                    }
+                  }}
+                  className="flex-1 truncate rounded-xs p-1 font-semibold text-(--color-font) transition-colors hover:cursor-pointer hover:bg-(--hl-xs)"
+                >
+                  {focusedWorkspaceItem?.doc.name || 'API Collection'}
+                </span>
                 <div className="ml-auto shrink-0">
                   {focusedWorkspaceItem && (
                     <SidebarWorkspaceDropdown
@@ -1172,8 +989,12 @@ const ProjectNavigationSidebarInner = (
                       onSortOrderChange={(newOrder: SortOrder) => {
                         setCollectionSortOrders(prev => ({ ...prev, [focusedWorkspaceId]: newOrder }));
                       }}
+                      forceShowTrigger
                       isOpen={isFocusedWorkspaceMenuOpen}
                       onOpenChange={setIsFocusedWorkspaceMenuOpen}
+                      onRename={() => showRenameModal(focusedWorkspaceItem)}
+                      onCollapseAll={getCollapseAllHandler(focusedWorkspaceItem)}
+                      onDelete={() => showDeleteModal(focusedWorkspaceItem)}
                     />
                   )}
                 </div>
@@ -1185,65 +1006,59 @@ const ProjectNavigationSidebarInner = (
           ) : (
             <div className="flex justify-between gap-1 p-(--padding-sm)">
               <SidebarSearchField
-                value={isProjectTabActive ? filterInputValue : konnectFilterInputValue}
+                value={filterInputValue}
                 isDisabled={organizationProjects.length === 0}
-                onChange={isProjectTabActive ? setFilterInputValue : setKonnectFilterInputValue}
+                onChange={setFilterInputValue}
               />
-              {isProjectTabActive ? (
-                !isScratchPad && (
-                  <NewProjectButton onPress={onCreateProject} isDisabled={organizationProjects.length === 0} />
-                )
+              {isKonnectOrganization ? (
+                <KonnectSyncActionsRow {...konnectSyncBar} />
               ) : (
-                <div className="flex items-center gap-1">
-                  {syncing ? (
-                    <Button
-                      aria-label="Cancel sync"
-                      onPress={cancelSync}
-                      className="flex h-full items-center justify-center gap-1 rounded-xs border border-solid border-(--hl-sm) px-2 text-sm text-(--color-font) transition-all hover:bg-(--hl-xs) focus:outline-none"
-                    >
-                      Cancel
-                      <Icon icon="stop-circle" />
-                    </Button>
-                  ) : (
-                    <TooltipTrigger delay={300}>
-                      <Button
-                        aria-label="Sync Konnect"
-                        onPress={handleSync}
-                        className="flex h-full items-center justify-center gap-1 rounded-xs border border-solid border-(--hl-sm) px-2 text-sm text-(--color-font) transition-all hover:bg-(--hl-xs) focus:outline-none"
-                      >
-                        <Icon icon="refresh" />
-                        Sync
-                      </Button>
-                      <Tooltip
-                        placement="bottom"
-                        className="rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) px-3 py-1.5 text-xs text-(--color-font) shadow-lg select-none"
-                      >
-                        <LastSyncedLabel lastSyncedAt={lastSyncedAt ?? null} />
-                      </Tooltip>
-                    </TooltipTrigger>
-                  )}
-                  <Button
-                    aria-label="Konnect settings"
-                    onPress={() => setShowKonnectConfigModal(true)}
-                    className="flex aspect-square h-full items-center justify-center rounded-xs border border-solid border-(--hl-sm) px-2 text-sm text-(--color-font) transition-all hover:bg-(--hl-xs) focus:outline-none"
-                  >
-                    <Icon icon="gear" />
-                  </Button>
-                </div>
+                !isScratchPadOrganization && <NewProjectButton onPress={onCreateProject} />
               )}
             </div>
           )}
 
-          {!isProjectTabActive && syncing && (
-            <p className="truncate px-4 pb-1 text-xs text-(--hl) italic">{progress}</p>
-          )}
+          {isKonnectOrganization && <KonnectSyncProgressLine {...konnectSyncBar} />}
 
           <div
             ref={parentRef}
             className="group/tree flex-1 overflow-y-auto pb-(--padding-sm)"
             data-testid="project-navigation-tree-container"
             onKeyDownCapture={(e: React.KeyboardEvent) => {
-              if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') {
+              // Collapse All is handled here rather than with useKeyboardShortcuts: each row's react-aria keyboard
+              // handling runs in React's capture phase and stops arrow keys (with or without modifiers) before a
+              // native listener on this container would see them. Text fields keep their own Shift+Left selection.
+              const target = e.target as HTMLElement;
+              if (
+                !target.isContentEditable &&
+                !target.closest('input, textarea') &&
+                matchesKeyBindings(e, settings.hotKeyRegistry.sidebar_collapseAll)
+              ) {
+                e.preventDefault();
+                e.stopPropagation();
+                const { focusedItem, selectedFlatItem } = getFocusedItem();
+                const targetItem = focusedItem ?? selectedFlatItem;
+                if (!targetItem || !idsWithExpandedChildren.has(targetItem.doc._id)) {
+                  return;
+                }
+                window.main.trackAnalyticsEvent({
+                  event: AnalyticsEvent.keyboardShortcutUsed,
+                  properties: {
+                    source: 'navigation-sidebar',
+                    action: 'collapseAll',
+                  },
+                });
+                collapseAllChildren(targetItem);
+                return;
+              }
+              if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Delete') {
+                return;
+              }
+              // Arrows with a modifier are not plain expand/collapse (e.g. Cmd+Alt+Left switches tabs)
+              if (
+                (e.key === 'ArrowRight' || e.key === 'ArrowLeft') &&
+                (e.shiftKey || e.metaKey || e.ctrlKey || e.altKey)
+              ) {
                 return;
               }
               const active = document.activeElement;
@@ -1253,6 +1068,29 @@ const ProjectNavigationSidebarInner = (
               // Only act when the row itself is focused, not an inner control (button/input).
               const rowEl = active.closest('[data-key]');
               if (!rowEl || rowEl !== active) {
+                return;
+              }
+              if (e.key === 'Delete') {
+                const { focusedItem } = getFocusedItem();
+                if (
+                  !focusedItem ||
+                  (focusedItem.kind !== 'project' &&
+                    focusedItem.kind !== 'workspace' &&
+                    focusedItem.kind !== 'collectionChild' &&
+                    focusedItem.kind !== 'pinnedRequest')
+                ) {
+                  return;
+                }
+                e.preventDefault();
+                e.stopPropagation();
+                window.main.trackAnalyticsEvent({
+                  event: AnalyticsEvent.keyboardShortcutUsed,
+                  properties: {
+                    source: 'navigation-sidebar',
+                    action: 'deleteItem',
+                  },
+                });
+                showDeleteModal(focusedItem);
                 return;
               }
               const docId = (active.dataset.key || '').replace(/^pinned-request-/, '');
@@ -1313,6 +1151,9 @@ const ProjectNavigationSidebarInner = (
                     <GridListItem
                       key={getSidebarGridListItemId(item)}
                       id={getSidebarGridListItemId(item)}
+                      data-node-type={item.kind}
+                      data-parent-id={getSidebarItemParentId(item)}
+                      data-index={virtualItem.index}
                       textValue={item.doc.name || item.kind}
                       onAuxClick={e => {
                         if (e.button === 1 && item.kind === 'collectionChild') {
@@ -1374,6 +1215,20 @@ const ProjectNavigationSidebarInner = (
                           if (docId === onboardingEnvWorkspaceId) {
                             dismissEnvOnboarding();
                           }
+                        } else if (item.kind === 'emptyCollection') {
+                          const emptyCollectionWorkspace = item.workspace;
+                          if (emptyCollectionWorkspace) {
+                            focusWorkspace(emptyCollectionWorkspace._id, item.project._id);
+                            tabNavigate(
+                              {
+                                organization: organizationId,
+                                project: item.project,
+                                workspace: emptyCollectionWorkspace,
+                                item: emptyCollectionWorkspace,
+                              },
+                              { withTab: isPrimaryClickModifier(e), shouldNavigate: true, searchParams },
+                            );
+                          }
                         } else if (item.kind === 'collectionChild' || item.kind === 'pinnedRequest') {
                           // Clicking anything inside a collection (folder, request, etc.) focuses it.
                           // Guard so re-clicking within an already-focused collection doesn't replay the transition.
@@ -1421,12 +1276,8 @@ const ProjectNavigationSidebarInner = (
                               return newProjectWorkspaceSortOrder;
                             })
                           }
-                          onDeleteProject={projectId =>
-                            deleteProjectFetcher.submit({
-                              organizationId,
-                              projectId,
-                            })
-                          }
+                          onCollapseAll={getCollapseAllHandler(item)}
+                          onDelete={() => showDeleteModal(item)}
                         />
                       )}
 
@@ -1445,17 +1296,24 @@ const ProjectNavigationSidebarInner = (
                           }}
                           highlighted={item.doc._id === onboardingEnvWorkspaceId}
                           nodeRef={item.doc._id === onboardingEnvWorkspaceId ? setEnvOnboardingNode : undefined}
+                          onRename={() => showRenameModal(item)}
+                          onCollapseAll={getCollapseAllHandler(item)}
+                          onDelete={() => showDeleteModal(item)}
                         />
                       )}
 
                       {item.kind === 'pinnedHeader' && <PinnedHeaderNode depthOffset={treeDepthOffset} />}
 
-                      {item.kind === 'collectionChild' && (
-                        <RequestNode item={item} onToggleFolder={toggleRequestGroups} depthOffset={treeDepthOffset} />
-                      )}
-
-                      {item.kind === 'pinnedRequest' && (
-                        <RequestNode item={item} onToggleFolder={toggleRequestGroups} depthOffset={treeDepthOffset} />
+                      {(item.kind === 'collectionChild' || item.kind === 'pinnedRequest') && (
+                        <RequestNode
+                          item={item}
+                          onToggleFolder={toggleRequestGroups}
+                          depthOffset={treeDepthOffset}
+                          onRename={() => showRenameModal(item)}
+                          onCollapseAll={getCollapseAllHandler(item)}
+                          onDelete={() => showDeleteModal(item)}
+                          apiSpec={collectionByWorkspaceIds.get(item.workspace._id)?.data.apiSpec}
+                        />
                       )}
 
                       {item.kind === 'unsyncedWorkspace' && <UnsyncedWorkspaceNode item={item} />}
@@ -1496,142 +1354,14 @@ const ProjectNavigationSidebarInner = (
               }}
             />
           )}
-
-          {!isProjectTabActive && lastSyncResult && (
-            <div
-              className={`m-2 flex items-start justify-between gap-2 rounded-sm p-3 text-xs ${
-                !lastSyncResult.success
-                  ? 'bg-[rgba(58,18,8,1)]'
-                  : lastSyncResult.skippedRoutes.length > 0 || lastSyncResult.skippedRegions.length > 0
-                    ? 'bg-[rgba(250,173,20,0.15)]'
-                    : 'bg-[rgba(82,196,26,0.15)]'
-              }`}
-            >
-              <div className="flex min-w-0 items-start gap-3">
-                <Icon
-                  icon={
-                    lastSyncResult.success &&
-                    lastSyncResult.skippedRoutes.length === 0 &&
-                    lastSyncResult.skippedRegions.length === 0
-                      ? 'circle-check'
-                      : 'exclamation-triangle'
-                  }
-                  className={
-                    lastSyncResult.success &&
-                    lastSyncResult.skippedRoutes.length === 0 &&
-                    lastSyncResult.skippedRegions.length === 0
-                      ? 'mt-1.5'
-                      : 'mt-1'
-                  }
-                />
-                <div className="min-w-0">
-                  <p className="font-semibold text-(--color-font)">
-                    {lastSyncResult.success
-                      ? lastSyncResult.skippedRoutes.length > 0 || lastSyncResult.skippedRegions.length > 0
-                        ? 'Sync complete, with warnings'
-                        : 'Sync complete'
-                      : 'Sync failed'}
-                  </p>
-                  <p className="mt-0.5 text-(--hl)">
-                    {!lastSyncResult.success
-                      ? lastSyncResult.error
-                      : lastSyncResult.routes.created === 0 &&
-                          lastSyncResult.routes.updated === 0 &&
-                          lastSyncResult.routes.deleted === 0 &&
-                          lastSyncResult.routes.skipped === 0 &&
-                          lastSyncResult.skippedRegions.length === 0
-                        ? 'Already up-to-date with Konnect.'
-                        : [
-                            lastSyncResult.routes.created > 0 && `${lastSyncResult.routes.created} request(s) added`,
-                            lastSyncResult.routes.updated > 0 && `${lastSyncResult.routes.updated} request(s) updated`,
-                            lastSyncResult.routes.deleted > 0 && `${lastSyncResult.routes.deleted} request(s) deleted`,
-                            lastSyncResult.routes.skipped > 0 && `${lastSyncResult.routes.skipped} route(s) skipped`,
-                            lastSyncResult.skippedRegions.length > 0 &&
-                              `${lastSyncResult.skippedRegions.length} region(s) skipped`,
-                          ]
-                            .filter(Boolean)
-                            .join(', ') + '.'}
-                  </p>
-                  {lastSyncResult.success &&
-                    (lastSyncResult.skippedRoutes.length > 0 || lastSyncResult.skippedRegions.length > 0) && (
-                      <>
-                        <button
-                          className="mt-1 flex items-center gap-1 text-(--hl) hover:text-(--color-font)"
-                          onClick={() => setShowSyncDetails(prev => !prev)}
-                        >
-                          <Icon icon={showSyncDetails ? 'chevron-down' : 'chevron-right'} className="h-2.5 w-2.5" />
-                          {showSyncDetails ? 'Hide details' : 'Show details'}
-                        </button>
-                        {showSyncDetails && (
-                          <div className="mt-2 max-h-48 space-y-2 overflow-y-auto">
-                            {lastSyncResult.skippedRegions.length > 0 && (
-                              <div>
-                                <p className="text-(--hl)">Failed to fetch control planes for the following regions:</p>
-                                <ul className="mt-1 space-y-0.5 pl-3">
-                                  {lastSyncResult.skippedRegions.map(r => (
-                                    <li key={r} className="list-disc text-(--color-font)">
-                                      {r}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-                            {[...skippedRoutesByReason.entries()].map(([reason, routes]) => {
-                              const MAX_SHOW = 5;
-                              const visible = routes.slice(0, MAX_SHOW);
-                              const extra = routes.length - MAX_SHOW;
-                              return (
-                                <div key={reason}>
-                                  <p className="text-(--hl)">{reason} for the following routes:</p>
-                                  <ul className="mt-1 space-y-0.5 pl-3">
-                                    {visible.map(r => (
-                                      <li key={r} className="list-disc text-(--color-font)">
-                                        {r}
-                                      </li>
-                                    ))}
-                                  </ul>
-                                  {extra > 0 && (
-                                    <div className="mt-1 flex items-center gap-2 pl-3 text-(--hl)">
-                                      <span>+ {extra} more</span>
-                                      <button
-                                        className="underline hover:text-(--color-font)"
-                                        onClick={() => {
-                                          navigator.clipboard.writeText(routes.join('\n'));
-                                          setCopiedReason(reason);
-                                          setTimeout(() => setCopiedReason(null), 2000);
-                                        }}
-                                      >
-                                        {copiedReason === reason ? 'Copied' : 'Copy full list'}
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </>
-                    )}
-                </div>
-              </div>
-              <button
-                className="-mt-2 shrink-0 text-xl text-(--hl) hover:text-(--color-font)"
-                onClick={() => setLastSyncResult(null)}
-              >
-                <Icon icon="close" />
-              </button>
-            </div>
-          )}
         </>
       )}
 
-      {showKonnectConfigModal && (
-        <KonnectSettingsModal
-          onClose={() => setShowKonnectConfigModal(false)}
-          syncKonnectProjectsAndNotifyRef={syncKonnectProjectsAndNotifyRef}
-          onDisconnect={() => setLastSyncedAt(null)}
-        />
-      )}
+      {/* Outside the branch above on purpose: this hosts the Konnect settings modal, and the
+          intro branch's "Configure" button is what opens it. Nesting it in the else branch made
+          that button set state nothing rendered, which is unrecoverable for an organization that
+          has Konnect projects but no PAT. */}
+      {isKonnectOrganization && <KonnectSyncResultPanel {...konnectSyncBar} />}
 
       {onboardingEnvWorkspaceId && envOnboardingNode && (
         <KonnectEnvOnboarding triggerElement={envOnboardingNode} onDismiss={dismissEnvOnboarding} />
@@ -1639,6 +1369,7 @@ const ProjectNavigationSidebarInner = (
       {showSidebarFocusOnboarding && focusedWorkspaceHeaderNode && (
         <SidebarFocusOnboarding triggerElement={focusedWorkspaceHeaderNode} onDismiss={dismissSidebarFocusOnboarding} />
       )}
+      {deleteModal}
     </div>
   );
 };
@@ -1646,26 +1377,3 @@ const ProjectNavigationSidebarInner = (
 export const ProjectNavigationSidebar = forwardRef<ProjectNavigationSidebarHandle, ProjectNavigationSidebarProps>(
   ProjectNavigationSidebarInner,
 );
-
-export const EmptyProjectNavigationSidebar = ({ onCreateProject }: { onCreateProject: () => void }) => {
-  const { organizationId } = useParams() as { organizationId: string };
-  const isScratchPad = models.organization.isScratchpadOrganizationId(organizationId);
-  const { features } = useOrganizationPermissions();
-
-  return (
-    <div className="flex flex-1 flex-col overflow-hidden" data-testid="global-navigation-sidebar">
-      <Tabs>
-        <SideBarTabList
-          konnectSyncEnabled={features.konnectSync.enabled}
-          isScratchPad={isScratchPad}
-          nonKonnectProjectLength={0}
-          konnectProjectsLength={0}
-        />
-      </Tabs>
-      <div className="flex justify-between gap-1 p-(--padding-sm)">
-        <SidebarSearchField value="" isDisabled onChange={() => {}} />
-        {!isScratchPad && <NewProjectButton onPress={onCreateProject} />}
-      </div>
-    </div>
-  );
-};

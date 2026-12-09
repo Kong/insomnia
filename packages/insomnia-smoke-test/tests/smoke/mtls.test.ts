@@ -10,7 +10,7 @@ const RESPONSE_TIMEOUT = 10_000;
 // How long to wait for dialogs to open/close and UI transitions to settle
 const UI_TIMEOUT = 10_000;
 
-test('can use client certificate for mTLS', async ({ app, page, insomnia }) => {
+test('can use client certificate for mTLS', { tag: '@libcurl' }, async ({ app, page, insomnia }) => {
   const statusTag = page.locator('[data-testid="response-status-tag"]:visible');
   const responseBody = page.locator('[data-testid="response-pane"] >> [data-testid="CodeEditor"]:visible', {
     has: page.locator('.CodeMirror-activeline'),
@@ -18,12 +18,10 @@ test('can use client certificate for mTLS', async ({ app, page, insomnia }) => {
   const certsDialog = page.getByRole('dialog');
 
   await page.getByTestId('settings-button').click();
-  await page.getByTestId('dataFolders').fill(getFixturePath(path.join('certificates', 'client')));
+  const certificatesFixturePath = getFixturePath('certificates');
+  await page.getByTestId('dataFolders').fill(certificatesFixturePath);
   await page.getByTestId('dataFolders-btn').click();
-  await expect.soft(page.getByText('client')).toBeVisible({ timeout: UI_TIMEOUT });
-  await page.getByTestId('dataFolders').fill(getFixturePath(path.join('certificates', 'rootCA.pem')));
-  await page.getByTestId('dataFolders-btn').click();
-  await expect.soft(page.getByText('rootCA.pem')).toBeVisible({ timeout: UI_TIMEOUT });
+  await expect.soft(page.getByText(certificatesFixturePath, { exact: true })).toBeVisible({ timeout: UI_TIMEOUT });
   await page.locator('.app').press('Escape');
   // wait for settings dialog to fully close before continuing
   await page.getByTestId('settings-button').waitFor({ state: 'visible', timeout: UI_TIMEOUT });

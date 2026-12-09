@@ -4,40 +4,18 @@ import { models } from 'insomnia-data';
 import React, { useCallback } from 'react';
 import { Button, GridListItem } from 'react-aria-components';
 
-import type { WorkspaceFileIssue } from '~/main/git-service';
+import { scopeToBgColorMap, scopeToIconMap, scopeToTextColorMap } from '~/common/get-workspace-label';
+import type { WorkspaceFileIssue } from '~/sync/git/repo-file-watcher';
+import { KongLogo } from '~/ui/components/kong-logo';
 import { scrollElementIntoView } from '~/ui/utils';
 
-import { useInsomniaTabContext } from '../../context/app/insomnia-tab-context';
+import { type BaseTab, type TabType, useInsomniaTabContext } from '../../context/app/insomnia-tab-context';
 import { Icon } from '../icon';
 import { Tooltip } from '../tooltip';
-import { TAB_CONTEXT_MENU_COMMAND } from './tab-list';
 
-export type TabType =
-  | 'request'
-  | 'folder'
-  | 'environment'
-  | 'mockServer'
-  | 'mockRoute'
-  | 'document'
-  | 'collection'
-  | 'runner'
-  | 'test'
-  | 'testSuite';
-export interface BaseTab {
-  type: TabType;
-  name: string;
-  url: string;
-  organizationId: string;
-  projectId: string;
-  workspaceId: string;
-  projectName: string;
-  workspaceName: string;
-  id: string;
-  // tag is used to display the request method in the tab
-  // method is used to display the tag color
-  tag?: string;
-  method?: string;
-  temporary?: boolean;
+export const enum TAB_CONTEXT_MENU_COMMAND {
+  CLOSE_ALL = 'Close All',
+  CLOSE_OTHERS = 'Close Other Tabs',
 }
 
 const REQUEST_METHOD_STYLE_MAP: Record<string, string> = {
@@ -56,24 +34,24 @@ const REQUEST_METHOD_STYLE_MAP: Record<string, string> = {
 
 const WORKSPACE_TAB_UI_MAP: Partial<Record<TabType, any>> = {
   collection: {
-    icon: 'bars',
-    bgColor: 'bg-(--color-surprise)',
-    textColor: 'text-(--color-font-surprise)',
+    icon: scopeToIconMap.collection,
+    bgColor: scopeToBgColorMap.collection,
+    textColor: scopeToTextColorMap.collection,
   },
   environment: {
-    icon: 'code',
-    bgColor: 'bg-(--color-font)',
-    textColor: 'text-(--color-bg)',
+    icon: scopeToIconMap.environment,
+    bgColor: scopeToBgColorMap.environment,
+    textColor: scopeToTextColorMap.environment,
   },
   mockServer: {
-    icon: 'server',
-    bgColor: 'bg-(--color-warning)',
-    textColor: 'text-(--color-font-warning)',
+    icon: scopeToIconMap['mock-server'],
+    bgColor: scopeToBgColorMap['mock-server'],
+    textColor: scopeToTextColorMap['mock-server'],
   },
   document: {
-    icon: 'file',
-    bgColor: 'bg-(--color-info)',
-    textColor: 'text-(--color-font-info)',
+    icon: scopeToIconMap.design,
+    bgColor: scopeToBgColorMap.design,
+    textColor: scopeToTextColorMap.design,
   },
 };
 
@@ -115,6 +93,10 @@ export const InsomniaTab = ({ tab, fileIssue }: { tab: BaseTab; fileIssue?: Work
     }
     if (type === 'runner') {
       return <Icon icon="play" />;
+    }
+
+    if (type === 'konnectDebugger') {
+      return <KongLogo />;
     }
 
     if (type === 'testSuite') {
@@ -174,7 +156,11 @@ export const InsomniaTab = ({ tab, fileIssue }: { tab: BaseTab; fileIssue?: Work
       ref={scrollIntoView}
     >
       {({ isSelected, isHovered }) => (
-        <Tooltip delay={1000} message={`${tab.projectName} / ${tab.workspaceName}`} className="h-full">
+        <Tooltip
+          delay={1000}
+          message={tab.workspaceName ? `${tab.projectName} / ${tab.workspaceName}` : tab.projectName}
+          className="h-full"
+        >
           <div
             onDoubleClick={handleDoubleClick}
             onAuxClick={e => handleAuxClick(e, tab.id)}
@@ -183,6 +169,7 @@ export const InsomniaTab = ({ tab, fileIssue }: { tab: BaseTab; fileIssue?: Work
           >
             {renderTabIcon(tab.type, tab.id)}
             <span
+              data-testid="tab-title"
               className={classNames('mx-[8px] overflow-hidden text-nowrap text-ellipsis', {
                 italic: tab.temporary,
               })}

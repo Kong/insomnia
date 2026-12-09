@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 import { loadFixture } from '../../playwright/paths';
 import { test } from '../../playwright/test';
@@ -10,6 +10,8 @@ import { test } from '../../playwright/test';
 // - create/rename/settings dialogs focus the Name field
 // - the navigation sidebar expands/collapses folders with Left/Right arrows
 // - Cmd/Ctrl-N adds the new request inside the selected folder
+// - Shift+Left collapses the expanded children of the selected or focused row
+// - Delete on a focused sidebar row asks to delete it; Backspace never does
 //
 // CodeMirror-backed editors (OneLineEditor) expose focus via `data-focused="on"` on their
 // `.editor__container`, which is what these tests assert against.
@@ -49,13 +51,28 @@ test.describe('Focus and keyboard navigation', () => {
     await expect.soft(page.locator(focusedEditorWithChild('key-value-editor__name'))).toHaveCount(1);
   });
 
+  test('clicking Add moves focus off the Add button so typing lands in the new Name cell', async ({ page }) => {
+    await page.getByRole('button', { name: 'Create request collection', exact: true }).click();
+
+    await page.getByRole('tab', { name: 'Params' }).click();
+    const addButton = page.getByTestId('request-pane').getByRole('button', { name: 'Add', exact: true });
+    await addButton.click();
+
+    // The Add button keeps focus until the new editor takes it; the autofocus re-grab must not treat
+    // it as the user having deliberately moved to another control.
+    await expect.soft(page.locator(focusedEditorWithChild('key-value-editor__name'))).toHaveCount(1);
+    await expect.soft(addButton).not.toBeFocused();
+
+    await page.keyboard.type('smoke-key');
+    await expect.soft(page.locator('.editor__container:has([id^="key-value-editor__name"]) .CodeMirror-code').first()).toHaveText('smoke-key');
+  });
+
   test('the KV environment editor focuses the blank row Name', async ({ page }) => {
     await page.getByRole('button', { name: 'Create request collection', exact: true }).click();
 
-    await page.getByRole('button', { name: 'Manage Environments' }).click();
-    await page.getByRole('button', { name: 'Manage collection environments' }).click();
-    await page.getByTestId('CreateEnvironmentDropdown').click();
-    await page.getByRole('menuitemradio', { name: 'Shared Environment' }).press('Enter');
+    await page.getByLabel('Select an API Collection Environment').click();
+    await page.getByRole('button', { name: 'Manage API collection environments' }).click();
+    await page.getByTestId('AddSubEnvironment').click();
 
     // New environments default to KV mode, so selecting the new (empty) environment renders the KV
     // editor whose trailing blank row's Name should be focused.
@@ -151,6 +168,37 @@ test.describe('Focus and keyboard navigation', () => {
       await expect.soft(page.getByLabel('Collapse test folder')).toBeVisible();
     });
 
+    test('Delete on a focused sidebar row opens the delete confirmation, Backspace does not', async ({ page }) => {
+      const folderRow = page.locator('[role="row"]:has([data-testid="request-node-test folder"])');
+      const deleteDialog = page.getByRole('dialog').filter({ hasText: 'Delete Folder' });
+
+      // Backspace must not delete (it's reserved for editing text), even with a row focused.
+      await folderRow.focus();
+      await folderRow.press('Backspace');
+      await expect.soft(deleteDialog).toBeHidden();
+
+      // Delete on the focused row asks for confirmation; cancelling keeps the folder.
+      await folderRow.press('Delete');
+      await expect.soft(deleteDialog).toBeVisible();
+      await deleteDialog.getByRole('button', { name: 'Cancel' }).click();
+      await expect.soft(deleteDialog).toBeHidden();
+      await expect.soft(page.getByTestId('request-node-test folder')).toBeVisible();
+
+      // Confirming removes it.
+      await folderRow.press('Delete');
+      await deleteDialog.getByRole('button', { name: 'Delete' }).click();
+      await expect.soft(page.getByTestId('request-node-test folder')).toBeHidden();
+    });
+
+    test('Delete inside the sidebar filter edits text and does not open the delete confirmation', async ({
+      page,
+      insomnia,
+    }) => {
+      await insomnia.navigationSidebar.fillFilter('test');
+      await insomnia.navigationSidebar.filterInput.press('Delete');
+      await expect.soft(page.getByRole('dialog')).toBeHidden();
+    });
+
     test('Cmd/Ctrl-N adds the request inside the selected folder', async ({ page }) => {
       const folderRow = page.locator('[role="row"]:has([data-testid="request-node-test folder"])');
 
@@ -183,6 +231,53 @@ test.describe('Focus and keyboard navigation', () => {
       });
 
       await expect.soft(page.getByRole('dialog').getByRole('textbox', { name: 'Name' })).toBeFocused();
+    });
+  });
+
+  test.describe('Collapse All shortcut (Shift+Left)', () => {
+    const rowOf = (page: Page, testId: string) => page.locator(`[role="row"]:has([data-testid="${testId}"])`);
+
+    test.beforeEach(async ({ app, page }) => {
+      const text = await loadFixture('environment-cascade-collection.yaml');
+      await app.evaluate(async ({ clipboard }, text) => clipboard.writeText(text), text);
+      await page.getByLabel('Import').click();
+      await page.locator('[data-test-id="import-from-clipboard"]').click();
+      await page.getByRole('button', { name: 'Scan' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
+      await page.getByRole('dialog').waitFor({ state: 'hidden' });
+
+      // ArrowRight only ever expands, so this works whether the imported folders start expanded or collapsed
+      await rowOf(page, 'request-node-cascadeFolder').press('ArrowRight');
+      await page.getByTestId('request-node-cascadeFolder').and(page.locator('[data-expanded="true"]')).waitFor();
+      await rowOf(page, 'request-node-innerFolder').press('ArrowRight');
+      await page.getByTestId('request-node-innerFolder').and(page.locator('[data-expanded="true"]')).waitFor();
+    });
+
+    test('collapses the collections of the focused project', async ({ page }) => {
+      const collectionNode = page.getByTestId('workspace-node-Environment Cascade');
+      await collectionNode.and(page.locator('[data-expanded="true"]')).waitFor();
+      const projectName = await collectionNode.getAttribute('data-project');
+
+      // Keyboard focus, not a click: clicking a project opens the project page, which moves focus to its request input
+      await rowOf(page, `project-node-${projectName}`).focus();
+      await page.keyboard.press('Shift+ArrowLeft');
+
+      await expect.soft(collectionNode).toHaveAttribute('data-expanded', 'false');
+    });
+
+    test('collapses the top-level folders of the selected collection', async ({ page }) => {
+      await page.getByTestId('workspace-node-Environment Cascade').click();
+      await page.keyboard.press('Shift+ArrowLeft');
+
+      await expect.soft(page.getByTestId('request-node-cascadeFolder')).toHaveAttribute('data-expanded', 'false');
+    });
+
+    test('collapses the sub-folders of the focused folder but not the folder itself', async ({ page }) => {
+      await rowOf(page, 'request-node-cascadeFolder').focus();
+      await page.keyboard.press('Shift+ArrowLeft');
+
+      await expect.soft(page.getByTestId('request-node-innerFolder')).toHaveAttribute('data-expanded', 'false');
+      await expect.soft(page.getByTestId('request-node-cascadeFolder')).toHaveAttribute('data-expanded', 'true');
     });
   });
 });

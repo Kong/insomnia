@@ -35,8 +35,9 @@ import { CHAI_FACTORY_SOURCE } from '../templating/sandbox/vendored/chai.generat
  * A script can register work it doesn't await — `insomnia.sendRequest(url, callback)` returns
  * `undefined`, so a script using it reaches the end of its body with the request still in flight.
  * `driveTaskToCompletion` keeps draining `BridgeCalls` after `__task` settles (bounded by the script
- * deadline), so the callback still runs instead of being silently dropped; anything still open when
- * the deadline passes is cancelled and rejected with a real error the script can observe.
+ * deadline), so the callback still runs instead of being silently dropped. Work still open when the
+ * deadline passes fails the run with the script timeout, as the hidden-window path's
+ * `__bridgeSettle__` does; its fetches are aborted at teardown.
  *
  * Not supported (throws inside the script if called): collectionVariables, vault, cookies, client
  * certificates, and mutating the request.
@@ -71,8 +72,6 @@ export const runScriptInQuickJs = async ({
   const variablesData: Record<string, unknown> = { ...context.transientVariables?.data };
 
   const bridgeCalls = createBridgeCalls();
-  // Whether `__task` settled — gates whether teardown may pump the VM. See `abandonAll`.
-  let taskSettled = false;
   let requestTestResults: RequestContext['requestTestResults'];
 
   try {
@@ -97,11 +96,11 @@ export const runScriptInQuickJs = async ({
     evalOrThrow(vm, wrapUserScript(script), '<user-script>');
 
     await driveTaskToCompletion(vm, bridgeCalls, deadline, timeoutMs);
-    taskSettled = true;
     requestTestResults = readTestResults(vm);
   } finally {
-    // Nothing may still own a VM handle when the runtime goes — see `abandonAll`.
-    bridgeCalls.abandonAll(vm, SEND_REQUEST_ABANDONED_MESSAGE, taskSettled);
+    // Ordering matters: nothing may still own a VM handle when the runtime goes, or `JS_FreeRuntime`
+    // aborts — see `abandonAll`.
+    bridgeCalls.abandonAll();
     try {
       vm.dispose();
     } catch (err) {
@@ -366,12 +365,6 @@ const sendRequestViaFetch = async (
   return parsed as Record<string, unknown>;
 };
 
-const SEND_REQUEST_ABANDONED_MESSAGE =
-  'insomnia.sendRequest() did not finish before the script did — the request was cancelled.';
-
-/** Settle/pump rounds allowed at teardown; the last one only settles. See `abandonAll`. */
-const MAX_ABANDON_PASSES = 3;
-
 /** One in-flight `insomnia.sendRequest()`: the VM promise the script is holding, plus its fetch. */
 interface BridgeCall {
   deferred: QuickJSDeferredPromise;
@@ -412,46 +405,21 @@ const createBridgeCalls = () => {
     },
 
     /**
-     * Cancel the host work for every call still open and settle its VM promise, so the run can
-     * dispose the context safely. Rejecting is preferred over disposing the deferred outright: it
-     * is the library's documented path, it frees the resolvers the same way, and a script that
-     * attached a `.catch` (or passed a callback) gets a real error instead of a promise that
-     * silently never settles. `dispose()` still runs afterwards as a backstop — it is idempotent,
-     * and it is the thing that actually has to have happened before the runtime goes.
+     * Cancel the host work for every call still open and free its deferred, so the run can dispose
+     * the context safely. `dispose()` frees the resolve/reject functions without settling the VM
+     * promise, which is all that has to have happened before the runtime goes.
      *
-     * `notifyScript` controls whether the VM job queue is pumped so the script's own `.catch` /
-     * callback actually runs. It is only safe once `__task` has settled: pumping while the task is
-     * still pending lets the rejection resume the script and settle the task, at which point
-     * `vm.resolvePromise`'s reject callback then `dup()`s the error into a host promise that
-     * `driveTaskToCompletion` has already stopped listening to — an undisposed handle, i.e. the same
-     * abort by another route. On the timeout/error path the deferreds are therefore freed silently.
-     *
-     * Passes alternate settle/pump because a script's handler can start another request; the last
-     * pass never pumps, so nothing can be left unsettled behind us.
+     * Calls are only still open here when the run failed or timed out — on success
+     * `driveTaskToCompletion` has already drained them all — so the script is deliberately not
+     * notified. Pumping the VM at this point could resume a still-pending `__task`, and
+     * `vm.resolvePromise`'s reject callback would then `dup()` the error into a host promise nobody
+     * is listening to — an undisposed handle, i.e. the same abort by another route.
      */
-    abandonAll(vm: QuickJSContext, reason: string, notifyScript: boolean): void {
-      if (notifyScript && open.size > 0 && vm.alive) {
-        // Teardown can run because the deadline passed, and an armed interrupt handler aborts the
-        // pump below immediately — so the script would never see the cancellation. Nothing after
-        // this point runs unbounded user code: the passes are capped.
-        vm.runtime.removeInterruptHandler();
-      }
-      for (let pass = 0; pass < MAX_ABANDON_PASSES && open.size > 0; pass++) {
-        const batch = [...open];
-        open.clear();
-        batch.forEach(({ deferred, controller }) => {
-          controller.abort();
-          if (vm.alive && deferred.alive) {
-            const errorHandle = vm.newError(reason);
-            deferred.reject(errorHandle);
-            errorHandle.dispose();
-          }
-          deferred.dispose();
-        });
-        if (notifyScript && vm.alive && pass < MAX_ABANDON_PASSES - 1) {
-          vm.runtime.executePendingJobs().dispose();
-        }
-      }
+    abandonAll(): void {
+      open.forEach(({ deferred, controller }) => {
+        controller.abort();
+        deferred.dispose();
+      });
       open.clear();
     },
   };
@@ -497,7 +465,7 @@ const installSendRequestBridge = (vm: QuickJSContext, calls: BridgeCalls, authTo
 /**
  * Hand a host response back to the script, unless the run already abandoned this call.
  *
- * `abandonAll` settles and drops anything outstanding, so by the time a cancelled fetch rejects
+ * `abandonAll` aborts and frees anything outstanding, so by the time a cancelled fetch rejects
  * here the deferred is dead and there is nothing to do. Touching a disposed context would throw
  * `QuickJSUseAfterFree` synchronously inside this `.then`, i.e. an unhandled rejection in the
  * worker, so both guards matter.
@@ -565,7 +533,17 @@ const evalOrThrow = (vm: QuickJSContext, code: string, filename: string): void =
   }
 };
 
-/** Drives `globalThis.__task` (a VM promise wrapping the user script) to completion. */
+/**
+ * Drives `globalThis.__task` (a VM promise wrapping the user script) to completion, then drains any
+ * bridge work the script left in flight.
+ *
+ * `__task` settling only means the script's top-level body finished. A script that calls an async
+ * function without awaiting it (`testBridge();`), or uses the Postman-style
+ * `insomnia.sendRequest(url, callback)` form (which returns `undefined`), settles `__task` while its
+ * request is still outstanding. Tearing the VM down then would silently kill the continuation — no
+ * code after the `await`, no `catch`, no callback. The hidden-window path avoids this with
+ * `__bridgeSettle__`; the drain below is the equivalent, bounded by the same deadline.
+ */
 const driveTaskToCompletion = async (
   vm: QuickJSContext,
   calls: BridgeCalls,
@@ -603,13 +581,18 @@ const driveTaskToCompletion = async (
     settled.value.dispose();
   }
 
-  // The script can finish with requests still in flight — the Postman-style
-  // `insomnia.sendRequest(url, callback)` form returns undefined, so a script using it reaches the
-  // end of its body immediately. Returning here would tear the VM down before those responses land,
-  // silently dropping every callback. Keep pumping until they arrive or the deadline passes;
-  // whatever is left over is cancelled and rejected by `abandonAll`.
-  while (calls.size > 0 && Date.now() <= deadline) {
+  // Only reached on success: a script error above wins and skips the drain. A continuation that
+  // issues another sendRequest re-populates `calls`, so chains are followed to the end; checking
+  // `hasPendingJob()` too covers continuations that are queued but have not yet reached the bridge.
+  // Anything still open at the deadline fails the run, and `abandonAll` cancels it at teardown.
+  while (calls.size > 0 || vm.runtime.hasPendingJob()) {
     vm.runtime.executePendingJobs().dispose();
+    if (calls.size === 0 && !vm.runtime.hasPendingJob()) {
+      break;
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`Executing script timeout: ${timeoutMs}`);
+    }
     await new Promise(resolve => setTimeout(resolve, 0));
   }
 };

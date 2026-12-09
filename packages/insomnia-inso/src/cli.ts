@@ -29,6 +29,7 @@ import { servicesNodeImpl } from 'insomnia-data/node';
 import { generate } from 'insomnia-testing/src/generate/generate';
 import { runTestsCli } from 'insomnia-testing/src/run/run';
 import orderedJSON from 'json-order';
+import Papa from 'papaparse';
 import { parseArgsStringToArgv } from 'string-argv';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -61,6 +62,7 @@ export interface GlobalOptions {
   printOptions: boolean;
   verbose: boolean;
   workingDir: string;
+  encryptionKey?: string;
 }
 
 if (!isDevelopment()) {
@@ -151,7 +153,7 @@ const getWorkingDir = (options: { workingDir?: string }): string => {
 const resolveSpecInDatabase = async (identifier: string, options: GlobalOptions) => {
   const pathToSearch = getWorkingDir(options);
 
-  const db = await loadDb({ pathToSearch, filterTypes: ['ApiSpec'] });
+  const db = await loadDb({ pathToSearch, filterTypes: ['ApiSpec'], encryptionKey: options.encryptionKey });
   if (!db.ApiSpec.length) {
     throw new InsoError(`Specification content not found using API spec id: "${identifier}" in "${pathToSearch}"`);
   }
@@ -215,7 +217,7 @@ const pathToIterationData = async (pathOrUrl: string, env: string[]): Promise<Us
   const list = getListFromFileOrUrl(content, fileType).map(data => ({ ...data, ...envAsObject }));
   return transformIterationDataToEnvironmentList(list);
 };
-const getListFromFileOrUrl = (content: string, fileType?: string): Record<string, string>[] => {
+export const getListFromFileOrUrl = (content: string, fileType?: string): Record<string, string>[] => {
   if (fileType === 'json') {
     try {
       const jsonDataContent = JSON.parse(content);
@@ -229,12 +231,8 @@ const getListFromFileOrUrl = (content: string, fileType?: string): Record<string
       throw new Error('Upload JSON file can not be parsed');
     }
   } else if (fileType === 'csv') {
-    // Replace CRLF (Windows line break) and CR (Mac link break) with \n, then split into csv arrays
-    const csvRows = content
-      .replace(/\r\n|\r/g, '\n')
-      .split('\n')
-      .map(row => row.split(','));
-    // at least 2 rows required for csv
+    const csvRows = Papa.parse<string[]>(content, { skipEmptyLines: true, delimiter: ',' }).data;
+    // at least 2 rows required for csv, first row as variable names
     if (csvRows.length > 1) {
       const csvHeaders = csvRows[0];
       const csvContentRows = csvRows.slice(1);
@@ -310,7 +308,9 @@ export const go = (args?: string[]) => {
     };
     logger.level = options.verbose ? LogLevels.verbose : LogLevels.info;
     options.ci && logger.setReporters([new BasicReporter()]);
-    options.printOptions && logger.log('Loaded options', options, '\n');
+    // The key is a secret, and the output of a CI run is often kept
+    options.printOptions &&
+      logger.log('Loaded options', { ...options, ...(options.encryptionKey && { encryptionKey: '***' }) }, '\n');
 
     return options;
   };
@@ -345,6 +345,13 @@ export const go = (args?: string[]) => {
 `,
     )
     .option('-w, --workingDir <dir>', 'set working directory/file: .insomnia folder, *.db.json, export.yaml', '')
+    .addOption(
+      new commander.Option(
+        '--encryption-key <key>',
+        'key that decrypts the sensitive fields in the Insomnia data directory: the base64 text from "Copy Key" or the JWK JSON from "Export Key". ' +
+          'A command line argument stays in the shell history, so prefer the INSOMNIA_ENCRYPTION_KEY environment variable',
+      ).env('INSOMNIA_ENCRYPTION_KEY'),
+    )
     .option('--verbose', 'show additional logs while running the command', false)
     .option('--ci', 'run in CI, disables all prompts, defaults to false', false)
     .option('--config <path>', 'path to configuration file containing above options (.insorc)', '')
@@ -405,6 +412,7 @@ export const go = (args?: string[]) => {
         const db = await loadDb({
           pathToSearch,
           filterTypes: [],
+          encryptionKey: options.encryptionKey,
         });
 
         // Find suites
@@ -606,6 +614,7 @@ export const go = (args?: string[]) => {
         const db = await loadDb({
           pathToSearch,
           filterTypes: [],
+          encryptionKey: options.encryptionKey,
         });
 
         const workspace = await getWorkspaceOrFallback(db, identifier, options.ci);

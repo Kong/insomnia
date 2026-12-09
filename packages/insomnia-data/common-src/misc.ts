@@ -35,3 +35,28 @@ export function slugify(input: string, maxLength = 40) {
   }
   return slug.slice(0, maxLength).replace(/-+$/g, '');
 }
+
+const ESCAPE_REGEX_MATCH = /[-[\]/{}()*+?.\\^$|]/g;
+
+/**
+ * Escape a dynamic string for use inside of a regular expression
+ * @param str - string to escape
+ * @returns {string} escaped string
+ */
+export function escapeRegex(str: string) {
+  return str.replace(ESCAPE_REGEX_MATCH, '\\$&');
+}
+
+/**
+ * Spacing used when a reordered item has only one neighbour (top or bottom of a
+ * list), so later insertions still find room between keys.
+ */
+export const META_SORT_KEY_GAP = 100;
+
+/**
+ * `metaSortKey` that sorts after `lower` and, when `next` is given, before it:
+ * the midpoint of the two, or one gap past `lower`.
+ */
+export function getMetaSortKeyAfter(lower: number, next?: number) {
+  return next == null ? lower + META_SORT_KEY_GAP : lower + (next - lower) / 2;
+}

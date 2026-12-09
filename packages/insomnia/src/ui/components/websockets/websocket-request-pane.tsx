@@ -13,12 +13,12 @@ import {
   extractQueryStringFromUrl,
   joinUrlAndQueryString,
 } from '~/common/utils/url/querystring';
-import { useRootLoaderData } from '~/root';
 import { useWorkspaceLoaderData } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
 import { CodeEditor, type CodeEditorHandle } from '~/ui/components/.client/codemirror/code-editor';
 import { OneLineEditor } from '~/ui/components/.client/codemirror/one-line-editor';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { renderRealtimeConnectPayload } from '~/ui/utils/render-realtime-connect';
-import { tryToInterpolateRequestOrShowRenderErrorModal } from '~/ui/utils/try-interpolate';
+import { tryToInterpolateRequestAndCollectSensitiveValues } from '~/ui/utils/try-interpolate';
 
 import { type AuthTypes, CONTENT_TYPE_JSON } from '../../../common/constants';
 import { getAuthObjectOrNull } from '../../../network/authentication';
@@ -35,12 +35,14 @@ import { readOnlyWebsocketPairs, RequestHeadersEditor } from '../editors/request
 import { RequestParametersEditor } from '../editors/request-parameters-editor';
 import { ErrorBoundary } from '../error-boundary';
 import { Icon } from '../icon';
+import { KongLogo } from '../kong-logo';
 import { MarkdownEditor } from '../markdown-editor';
 import { showModal } from '../modals';
 import { AlertModal } from '../modals/alert-modal';
 import { RequestRenderErrorModal } from '../modals/request-render-error-modal';
 import { RequestSettingsModal } from '../modals/request-settings-modal';
 import { Pane } from '../panes/pane';
+import { RequestPluginsTab } from '../panes/request-plugins-tab';
 import { RenderedQueryString } from '../rendered-query-string';
 import { WebSocketActionBar, type WebSocketActionBarHandle } from './action-bar';
 
@@ -87,7 +89,11 @@ const WebSocketRequestForm: FC<FormProps> = ({ request, previewMode, environment
   // NOTE: Liquid template interpolation can throw errors
   const interpolateOpenAndSend = async (payload: string) => {
     try {
-      const renderedMessage = await tryToInterpolateRequestOrShowRenderErrorModal({ request, environmentId, payload });
+      const messageResult = await tryToInterpolateRequestAndCollectSensitiveValues({ request, environmentId, payload });
+      if (!messageResult) {
+        return;
+      }
+      const { rendered: renderedMessage, sensitiveValues: messageSensitiveValues } = messageResult;
       const readyState = await window.main.webSocket.readyState.getCurrent({ requestId: request._id });
       if (!readyState) {
         const rendered = await renderRealtimeConnectPayload({
@@ -107,10 +113,15 @@ const WebSocketRequestForm: FC<FormProps> = ({ request, previewMode, environment
           cookieJar: rendered.workspaceCookieJar,
           initialPayload: renderedMessage,
           suppressUserAgent: rendered.suppressUserAgent,
+          sensitiveValues: [...new Set([...rendered.sensitiveValues, ...messageSensitiveValues])],
         });
         return;
       }
-      window.main.webSocket.event.send({ requestId: request._id, payload: renderedMessage });
+      window.main.webSocket.event.send({
+        requestId: request._id,
+        payload: renderedMessage,
+        sensitiveValues: messageSensitiveValues,
+      });
     } catch (err) {
       if (err instanceof RenderError) {
         showModal(RequestRenderErrorModal, {
@@ -177,7 +188,7 @@ interface Props {
 // TODO: @gatzjames discuss above assertion in light of request and settings drills
 export const WebSocketRequestPane: FC<Props> = ({ environment }) => {
   const { activeRequest, activeRequestMeta } = useRequestLoaderData() as WebSocketRequestLoaderData;
-  const { vcsVersion } = useWorkspaceLoaderData()!;
+  const { activeProject, activeWorkspace, vcsVersion } = useWorkspaceLoaderData()!;
   const { workspaceId, requestId } = useParams() as {
     organizationId: string;
     projectId: string;
@@ -332,6 +343,17 @@ export const WebSocketRequestPane: FC<Props> = ({ environment }) => {
           >
             Docs
           </Tab>
+          {activeProject?.konnectControlPlaneId && (
+            <Tab
+              className="flex h-full shrink-0 cursor-pointer items-center justify-between gap-2 px-3 py-1 text-(--hl) outline-hidden transition-colors duration-300 select-none hover:bg-(--hl-sm) hover:text-(--color-font) focus:bg-(--hl-sm) aria-selected:bg-(--hl-xs) aria-selected:text-(--color-font) aria-selected:hover:bg-(--hl-sm) aria-selected:focus:bg-(--hl-sm)"
+              id="plugins"
+            >
+              <span>Plugins</span>
+              <span className="flex h-6 min-w-6 shrink-0 items-center justify-center">
+                <KongLogo width={14} height={13} />
+              </span>
+            </Tab>
+          )}
         </TabList>
         <TabPanel className="flex h-full w-full flex-1 flex-col overflow-y-auto" id="params">
           {disabled && <PaneReadOnlyBanner />}
@@ -489,6 +511,17 @@ export const WebSocketRequestPane: FC<Props> = ({ environment }) => {
             onChange={(description: string) => patchRequest(requestId, { description })}
           />
         </TabPanel>
+        {activeProject?.konnectControlPlaneId && (
+          <TabPanel className="h-full w-full overflow-y-auto" id="plugins">
+            <ErrorBoundary key={`${activeRequest._id}:plugins`} errorClassName="font-error pad text-center">
+              <RequestPluginsTab
+                activeRequest={activeRequest}
+                activeWorkspace={activeWorkspace}
+                activeProject={activeProject}
+              />
+            </ErrorBoundary>
+          </TabPanel>
+        )}
       </Tabs>
       {isRequestSettingsModalOpen && (
         <RequestSettingsModal request={activeRequest} onHide={() => setIsRequestSettingsModalOpen(false)} />

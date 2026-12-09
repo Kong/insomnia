@@ -12,31 +12,40 @@ import type {
   RequestParameter,
   Response,
   ResponseTimelineEntry,
+  Workspace,
 } from 'insomnia-data';
 import { database as db, models, services } from 'insomnia-data';
+import { escapeRegex, setDefaultProtocol } from 'insomnia-data/common';
 import { v4 as uuidv4 } from 'uuid';
 
+import {
+  createSensitiveValueCollector,
+  getConfidentialBasicAuthHeaderValue,
+  redactResponsePatch,
+  withRedaction,
+} from '~/common/network/sensitive-value-collector';
 import { invariant } from '~/common/utils/invariant';
-import { setDefaultProtocol } from '~/common/utils/url/protocol';
 import { authorizeUserInDefaultBrowser } from '~/main/authorize-user-in-default-browser';
 import { authorizeUserInWindow } from '~/main/authorize-user-in-window';
 import { getElectronStorage as getSharedElectronStorage } from '~/main/electron-storage';
 
 import { getOauthRedirectUrl, getOauthRelayUrl, OAUTH_WINDOW_SESSION_ID_KEY } from '../../../common/constants';
-import { type DefaultBrowserRedirectParam, escapeRegex } from '../../../common/misc';
+import { type DefaultBrowserRedirectParam } from '../../../common/misc';
 import { getAuthObjectOrNull, isAuthEnabled } from '../../../network/authentication';
 import { getBasicAuthHeader } from '../../../network/basic-auth/get-header';
 import {
+  defaultSendActionRuntime,
   fetchMcpRequestData,
   fetchRequestData,
   fetchRequestGroupData,
+  fetchWorkspaceData,
   responseTransform,
   sendCurlAndWriteTimeline,
   tryToInterpolateRequest,
   tryToTransformRequestWithPlugins,
 } from '../../../network/network';
 
-const { isRequestGroup, isRequestGroupId } = models.requestGroup;
+const { isRequestGroup } = models.requestGroup;
 
 export const GRANT_TYPE_AUTHORIZATION_CODE = 'authorization_code';
 export const GRANT_TYPE_IMPLICIT = 'implicit';
@@ -406,22 +415,31 @@ async function getExistingAccessTokenAndRefreshIfExpired(
 
   try {
     if (!models.mcpRequest.isMcpRequestId(requestId)) {
-      const activeRequest = await services.request.getById(requestId);
-      const requestGroups = (
-        await db.withAncestors<Request | RequestGroup>(activeRequest, [models.requestGroup.type])
-      ).filter(isRequestGroup) as RequestGroup[];
+      const activeRequest = (await services.helpers.getRequestById(requestId)) as Request | undefined;
+      const ancestors = await db.withAncestors<Request | RequestGroup | Workspace>(activeRequest, [
+        models.requestGroup.type,
+        models.workspace.type,
+      ]);
+      const requestGroups = ancestors.filter(isRequestGroup) as RequestGroup[];
+      const workspace = ancestors.find(models.workspace.isWorkspace);
       // requestGroups is of order leaf to root
       const closestFolderAuth = requestGroups.find(
         ({ authentication }) => getAuthObjectOrNull(authentication) && isAuthEnabled(authentication),
       );
       const isRequestAuthEnabled =
         getAuthObjectOrNull(activeRequest?.authentication) && isAuthEnabled(activeRequest?.authentication);
-      closestAuthId = isRequestAuthEnabled ? requestId : closestFolderAuth?._id || requestId;
+      const isWorkspaceAuthEnabled =
+        getAuthObjectOrNull(workspace?.authentication) && isAuthEnabled(workspace?.authentication);
+      closestAuthId = isRequestAuthEnabled
+        ? requestId
+        : closestFolderAuth?._id || (isWorkspaceAuthEnabled && workspace?._id) || requestId;
 
       if (isRequestAuthEnabled) {
         refreshTimeline.push(logEntry('Using OAuth2 auth from request'));
       } else if (closestFolderAuth) {
         refreshTimeline.push(logEntry(`Using OAuth2 auth inherited from folder "${closestFolderAuth.name}"`));
+      } else if (isWorkspaceAuthEnabled) {
+        refreshTimeline.push(logEntry('Using OAuth2 auth inherited from collection'));
       }
     }
 
@@ -587,19 +605,30 @@ const transformNewAccessTokenToOauthModel = (
   };
 };
 
+const fetchInitializedData = async (id: string) => {
+  const resolvers = [
+    { matches: models.request.isRequestId, fetch: fetchRequestData },
+    { matches: models.mcpRequest.isMcpRequestId, fetch: fetchMcpRequestData },
+    { matches: models.requestGroup.isRequestGroupId, fetch: fetchRequestGroupData },
+    { matches: models.workspace.isWorkspaceId, fetch: fetchWorkspaceData },
+  ];
+  const resolver = resolvers.find(({ matches }) => matches(id));
+  if (!resolver) {
+    throw new Error(`Unsupported parent type for OAuth2 token request: ${id}`);
+  }
+  return resolver.fetch(id);
+};
+
 const sendAccessTokenRequest = async (
-  requestOrGroupId: string,
+  requestOrGroupOrWorkspaceId: string,
   authentication: AuthTypeOAuth2,
   params: RequestParameter[],
   headers: RequestHeader[],
 ) => {
   invariant(authentication.accessTokenUrl, 'Missing access token URL');
-  console.log(`[network] Sending with settings req=${requestOrGroupId}`);
-  const initializedData = isRequestGroupId(requestOrGroupId)
-    ? await fetchRequestGroupData(requestOrGroupId)
-    : models.mcpRequest.isMcpRequestId(requestOrGroupId)
-      ? await fetchMcpRequestData(requestOrGroupId)
-      : await fetchRequestData(requestOrGroupId);
+  console.log(`[network] Sending with settings req=${requestOrGroupOrWorkspaceId}`);
+
+  const initializedData = await fetchInitializedData(requestOrGroupOrWorkspaceId);
 
   const { environment, settings, clientCertificates, caCert, activeEnvironmentId, timelinePath, responseId } =
     initializedData;
@@ -622,14 +651,35 @@ const sendAccessTokenRequest = async (
       mimeType: 'application/x-www-form-urlencoded',
       params,
     },
-    _id: requestOrGroupId + '.other',
-    parentId: requestOrGroupId,
+    _id: requestOrGroupOrWorkspaceId + '.other',
+    parentId: requestOrGroupOrWorkspaceId,
     type: models.request.type,
     modified: Date.now(),
     created: Date.now(),
   };
 
-  const renderResult = await tryToInterpolateRequest({ request: newRequest, environment: environment._id });
+  const collector = createSensitiveValueCollector(await services.organization.resolveHideSecretValues(newRequest));
+  const renderResult = await tryToInterpolateRequest({
+    request: newRequest,
+    environment: environment._id,
+    // This is a real send. Without an explicit purpose the confidential-value policy is
+    // fail-closed, so a credential coming from a confidential variable or a SECRET vault
+    // entry would be interpolated into the token request as •••••• instead of its value.
+    purpose: 'send',
+    sensitiveValueCollector: collector,
+  });
+  // Unless credentialsInBody is set, the caller sends clientId/clientSecret as a Basic header built
+  // before this render. Its base64 never matches the plaintext secret registered above, so register it
+  // too. A request that didn't send the header never contains the value, so this is harmless then.
+  if (collector) {
+    const basicHeaderValue = getConfidentialBasicAuthHeaderValue(collector.values, {
+      username: authentication.clientId,
+      password: authentication.clientSecret,
+    });
+    if (basicHeaderValue) {
+      collector.register(basicHeaderValue);
+    }
+  }
   const renderedRequest = await tryToTransformRequestWithPlugins(renderResult);
 
   const response = await sendCurlAndWriteTimeline(
@@ -639,10 +689,13 @@ const sendAccessTokenRequest = async (
     { ...settings, validateSSL: settings.validateAuthSSL },
     timelinePath,
     responseId,
+    // Omitting the runtime does not skip the timeline, it falls back to the non-redacting
+    // default -- so the rendered credential would be written to disk in cleartext.
+    withRedaction(defaultSendActionRuntime, collector),
   );
   const responsePatch = await responseTransform(response, activeEnvironmentId, renderedRequest, renderResult.context);
 
-  return await services.response.create(responsePatch);
+  return await services.response.create(redactResponsePatch(responsePatch, collector));
 };
 
 export const encodePKCE = (buffer: Buffer) => {

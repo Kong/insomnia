@@ -3,12 +3,12 @@ import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 
 import { getAppWebsiteBaseURL } from '~/common/constants';
-import { useRootLoaderData } from '~/root';
 import { useTrialCheckLoaderFetcher } from '~/routes/trial.check';
 import { useTrialStartActionFetcher } from '~/routes/trial.start';
 import { Icon } from '~/ui/components/icon';
 import { TrialConfirmationModal } from '~/ui/components/modals/trial-confirmation-modal';
 import { usePlanData } from '~/ui/hooks/use-plan';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 export interface UpgradeModalOptions extends Partial<any> {
   featureName: string;
@@ -125,6 +125,15 @@ export const UpgradePlanModal = () => {
                   <li className="flex flex-col py-2">
                     <div className="flex items-center gap-[8px]">
                       <Icon icon="check-circle" className="h-[16px] text-(--color-surprise)" />
+                      <span className="font-semibold">Native Kong Konnect integrations</span>
+                    </div>
+                    <span className="mt-1 ml-[24px] text-sm">
+                      Use Insomnia alongside your Kong gateways to quickly troubleshoot control plane configurations.
+                    </span>
+                  </li>
+                  <li className="flex flex-col py-2">
+                    <div className="flex items-center gap-[8px]">
+                      <Icon icon="check-circle" className="h-[16px] text-(--color-surprise)" />
                       <span className="font-semibold">User Governance</span>
                     </div>
                     <span className="mt-1 ml-[24px] text-sm">
@@ -138,15 +147,6 @@ export const UpgradePlanModal = () => {
                     </div>
                     <span className="mt-1 ml-[24px] text-sm">
                       Mandate Git, Cloud or Local project storage, plus E2EE
-                    </span>
-                  </li>
-                  <li className="flex flex-1 flex-col py-2">
-                    <div className="flex items-center gap-[8px]">
-                      <Icon icon="check-circle" className="h-[16px] text-(--color-surprise)" />
-                      <span className="font-semibold">World Class Support</span>
-                    </div>
-                    <span className="mt-1 ml-[24px] text-sm">
-                      A dedicated CSM that understands you, support access, and optional pro services to start quickly
                     </span>
                   </li>
                 </ul>

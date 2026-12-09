@@ -1,7 +1,7 @@
 import { CONTENT_TYPE_JSON, CONTENT_TYPE_PLAINTEXT, CONTENT_TYPE_XML } from 'insomnia/src/common/constants';
-import { fakerFunctions } from 'insomnia/src/common/templating/faker-functions';
 import { forceBracketNotation } from 'insomnia/src/common/templating/utils';
 import type { AuthTypeOAuth2 } from 'insomnia-data';
+import { fakerFunctions } from 'insomnia-data/common';
 
 import { translateHandlersInScript } from '~/main/importers/importers/translate-postman-script';
 
@@ -66,6 +66,21 @@ const postmanToNunjucksLookup = fakerTags
   .map(tag => ({ [tag]: `{% faker '${tag}' %}` }))
   .reduce((acc, obj) => ({ ...acc, ...obj }), {});
 
+// Postman allows a description to be either raw text or an object holding the text and its
+// format. Docs only ever hold text, so unwrap the object form.
+const postmanDescriptionToString = (description: unknown): string => {
+  if (typeof description === 'string') {
+    return description;
+  }
+  if (description !== null && typeof description === 'object' && 'content' in description) {
+    const { content } = description;
+    if (typeof content === 'string') {
+      return content;
+    }
+  }
+  return '';
+};
+
 export const transformPostmanToNunjucksString = (inputString?: string | null) => {
   if (!inputString) {
     return '';
@@ -79,21 +94,26 @@ export const transformPostmanToNunjucksString = (inputString?: string | null) =>
   return normaliseJsonPath(replaceFaker);
 };
 
-// old: {{ arr-name-with-dash }}
-// new: {{ _['arr-name-with-dash'] }}
+const VALID_IDENTIFIER = /^[\p{ID_Start}_$][\p{ID_Continue}$\u200C\u200D]*$/u;
+
+// Variable names can contain anything (dashes, spaces, dots, leading digits...), but Nunjucks only reads a
+// valid identifier as a plain lookup, so every other name has to use bracket notation.
+// old: {{ arr-name-with-dash }}, {{ my var }}, {{ 1st.name }}
+// new: {{ _['arr-name-with-dash'] }}, {{ _['my var'] }}, {{ _['1st.name'] }}
 export const normaliseJsonPath = (input?: string) => {
   if (!input) {
     return '';
   }
-  if (!input.includes('-')) {
+  if (!input.includes('{{')) {
     return input;
   }
-  // Use a regular expression to find and replace the pattern
-  return input.replace(/{{\s*([^ }]+)\s*[^}]*\s*}}/g, (_, match) => {
-    // Replace hyphens with underscores within the match
-    const replaced = forceBracketNotation('_', match);
-    // Return the replaced pattern within the curly braces
-    return `{{${replaced}}}`;
+  return input.replace(/{{\s*([^{}]*?)\s*}}/g, (match, name: string) => {
+    // If the name is empty or a valid identifier, leave it as is.
+    if (!name || VALID_IDENTIFIER.test(name)) {
+      return match;
+    }
+    // Otherwise, force bracket notation for the name.
+    return `{{${forceBracketNotation('_', name)}}}`;
   });
 };
 
@@ -141,7 +161,6 @@ export class ImportPostman {
   };
 
   importItems = (items: PostmanCollection['item'], parentId = '__WORKSPACE_ID__'): ImportRequest[] => {
-    // @ts-expect-error this is because there are devergent behaviors for how the function treats this collection.  This is handled appropriately in the function itself in different branches.
     return items.reduce((accumulator: ImportRequest[], item: Item | Folder) => {
       if (Object.prototype.hasOwnProperty.call(item, 'request')) {
         return [...accumulator, this.importRequestItem(item as Item, parentId)];
@@ -240,7 +259,7 @@ export class ImportPostman {
       _id: `__REQ_${requestCount++}__`,
       _type: 'request',
       name,
-      description: (request.description as string) || '',
+      description: postmanDescriptionToString(request.description),
       url: transformPostmanToNunjucksString(this.importUrl(request.url)),
       parameters: parameters,
       pathParameters,
@@ -249,7 +268,7 @@ export class ImportPostman {
         name: transformPostmanToNunjucksString(key),
         value: transformPostmanToNunjucksString(value),
         ...(disabled !== undefined ? { disabled } : {}),
-        ...(description !== undefined ? { description } : {}),
+        ...(description !== undefined ? { description: postmanDescriptionToString(description) } : {}),
       })),
       body,
       authentication,
@@ -294,7 +313,7 @@ export class ImportPostman {
       _id: `__GRP_${requestGroupCount++}__`,
       _type: 'request_group',
       name,
-      description: description || '',
+      description: postmanDescriptionToString(description),
       preRequestScript,
       afterResponseScript,
       authentication,
@@ -315,12 +334,13 @@ export class ImportPostman {
     const preRequestScript = this.importPreRequestScript(event);
     const afterResponseScript = this.importAfterResponseScript(event);
 
-    const collectionFolder: ImportRequest = {
-      parentId: '__WORKSPACE_ID__',
-      _id: `__GRP_${requestGroupCount++}__`,
-      _type: 'request_group',
+    const workspace: ImportRequest = {
+      parentId: null,
+      _id: '__WORKSPACE_ID__',
+      _type: 'workspace',
       name,
-      description: typeof description === 'string' ? description : '',
+      description: postmanDescriptionToString(description),
+      scope: 'collection',
       authentication,
       preRequestScript,
       afterResponseScript,
@@ -335,9 +355,9 @@ export class ImportPostman {
         name: 'Variables',
         data: postmanVariable,
       };
-      return [collectionFolder, ...this.importItems(item, collectionFolder._id), baseEnvironment];
+      return [workspace, ...this.importItems(item), baseEnvironment];
     }
-    return [collectionFolder, ...this.importItems(item, collectionFolder._id)];
+    return [workspace, ...this.importItems(item)];
   };
 
   importUrl = (url?: Url | string) => {
@@ -577,6 +597,14 @@ export class ImportPostman {
       case 'apikey': {
         return {
           authentication: this.importApiKeyAuthentication(authentication),
+          headers,
+        };
+      }
+
+      case 'noauth': {
+        // "No Auth" in Postman stops inheritance; {} would inherit the parent's auth
+        return {
+          authentication: { type: 'none' },
           headers,
         };
       }

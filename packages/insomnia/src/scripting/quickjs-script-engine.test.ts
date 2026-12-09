@@ -598,13 +598,13 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     return fetchMock;
   };
 
-  it('delivers the callback of a sendRequest the script never awaited', async () => {
+  it('waits for a sendRequest the script never awaits, and runs its callback', async () => {
     stubSlowFetch(120);
     const context = baseContext();
 
-    // The Postman-style callback form returns undefined, so this script reaches the end of its body
-    // with the request still in flight. The run drains outstanding bridge calls before tearing down,
-    // so the callback still fires instead of being silently dropped.
+    // Postman-style fire-and-forget: the callback form returns undefined, so the script body returns
+    // while the request is in flight, but the run must still wait for it (matching the hidden-window
+    // path's `__bridgeSettle__`) and deliver the response to the callback.
     const result = await runScriptInQuickJs({
       script: `
         insomnia.sendRequest('https://example.com', (error, response) => {
@@ -617,8 +617,7 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
 
     expect(result.environment.data).toMatchObject({ finished: true, callbackBody: 'late' });
 
-    // A later run still works. Note this is NOT what detects the abort — a fresh context on the same
-    // WASM module succeeds even after one, so only the assertions above are load-bearing here.
+    // A later run still works on the same module.
     const laterResult = await runScriptInQuickJs({
       script: 'insomnia.environment.set("ranCleanly", true);',
       context: baseContext(),
@@ -626,24 +625,114 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     expect((laterResult.environment.data as Record<string, unknown>).ranCleanly).toBe(true);
   });
 
-  it('cancels and reports a sendRequest still outstanding when the drain deadline passes', async () => {
-    stubSlowFetch(5000);
+  // INS-3869: an un-awaited async function that awaits sendRequest used to stall forever — the VM
+  // was torn down at the first `await`, so neither the continuation nor the `catch` ever ran.
+  it('runs the continuation of an un-awaited async function that awaits sendRequest', async () => {
+    stubSlowFetch(60);
     const context = baseContext();
-    context.settings = { timeout: 150 } as any;
 
     const result = await runScriptInQuickJs({
       script: `
-        insomnia.sendRequest('https://example.com', (error) => {
-          console.log('sendRequest failed: ' + error);
-        });
-        insomnia.environment.set('finished', true);
+        async function testBridge() {
+          try {
+            insomnia.environment.set('before', true);
+            const res = await insomnia.sendRequest('https://example.com');
+            insomnia.environment.set('body', res.body);
+            insomnia.environment.set('end', true);
+          } catch (e) {
+            insomnia.environment.set('caught', e.message);
+          }
+        }
+        testBridge();
       `,
       context,
     });
 
-    expect((result.environment.data as Record<string, unknown>).finished).toBe(true);
-    // The script learns the request was cancelled rather than the response vanishing silently.
-    expect(result.logs.some(row => row.includes('did not finish before the script did'))).toBe(true);
+    expect(result.environment.data).toMatchObject({ before: true, body: 'late', end: true });
+  });
+
+  it('runs the catch block of an un-awaited async function when the request fails', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(
+        () =>
+          new Promise((_, reject) => {
+            setTimeout(() => reject(new Error('DNS resolution failed')), 40);
+          }),
+      ),
+    );
+    const context = baseContext();
+
+    const result = await runScriptInQuickJs({
+      script: `
+        (async () => {
+          try {
+            await insomnia.sendRequest('https://unreachable.invalid');
+            insomnia.environment.set('end', true);
+          } catch (e) {
+            insomnia.environment.set('caught', e.message);
+          }
+        })();
+      `,
+      context,
+    });
+
+    expect(result.environment.data).toMatchObject({ caught: 'DNS resolution failed' });
+    expect((result.environment.data as Record<string, unknown>).end).toBeUndefined();
+  });
+
+  it('follows a chain of sendRequests issued from an un-awaited continuation', async () => {
+    stubSlowFetch(30);
+    const context = baseContext();
+
+    const result = await runScriptInQuickJs({
+      script: `
+        (async () => {
+          await insomnia.sendRequest('https://example.com/one');
+          await insomnia.sendRequest('https://example.com/two');
+          insomnia.environment.set('chainDone', true);
+        })();
+      `,
+      context,
+    });
+
+    expect(result.environment.data).toMatchObject({ chainDone: true });
+  });
+
+  it('times out while draining an un-awaited sendRequest that never lands in time', async () => {
+    stubSlowFetch(2000);
+    const context = baseContext();
+    context.settings = { timeout: 100 } as any;
+
+    await expect(
+      runScriptInQuickJs({
+        script: `(async () => { await insomnia.sendRequest('https://example.com'); })();`,
+        context,
+      }),
+    ).rejects.toThrow(/Executing script timeout: 100/);
+
+    const laterResult = await runScriptInQuickJs({
+      script: 'insomnia.environment.set("ranCleanly", true);',
+      context: baseContext(),
+    });
+    expect((laterResult.environment.data as Record<string, unknown>).ranCleanly).toBe(true);
+  });
+
+  it('aborts the fetch of a sendRequest still outstanding when the run times out', async () => {
+    const fetchMock = stubSlowFetch(5000);
+    const context = baseContext();
+    context.settings = { timeout: 100 } as any;
+
+    await expect(
+      runScriptInQuickJs({
+        script: `insomnia.sendRequest('https://example.com', () => {});`,
+        context,
+      }),
+    ).rejects.toThrow(/Executing script timeout: 100/);
+
+    // The run failed, but the host request it left behind must not keep running unattended.
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.signal?.aborted).toBe(true);
   });
 
   it('tears down cleanly when the deadline fires while a sendRequest is in flight', async () => {
@@ -662,14 +751,14 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     expect((laterResult.environment.data as Record<string, unknown>).ranCleanly).toBe(true);
   });
 
-  it('tears down cleanly when only some of several sendRequests have settled', async () => {
+  it('tears down cleanly when the deadline fires with only some of several sendRequests settled', async () => {
     let call = 0;
     vi.stubGlobal(
       'fetch',
       vi.fn().mockImplementation(
         () =>
           new Promise(resolve =>
-            // First call answers immediately, second is still outstanding at teardown.
+            // First call answers immediately, second is still outstanding at the deadline.
             setTimeout(
               () =>
                 resolve({
@@ -686,17 +775,18 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
       ),
     );
     const context = baseContext();
+    context.settings = { timeout: 100 } as any;
 
-    const result = await runScriptInQuickJs({
-      script: `
-        const first = await insomnia.sendRequest('https://example.com/one');
-        insomnia.sendRequest('https://example.com/two', () => {});
-        insomnia.environment.set('firstBody', first.body);
-      `,
-      context,
-    });
-
-    expect((result.environment.data as Record<string, unknown>).firstBody).toBe('x');
+    await expect(
+      runScriptInQuickJs({
+        script: `
+          const first = await insomnia.sendRequest('https://example.com/one');
+          insomnia.sendRequest('https://example.com/two', () => {});
+          insomnia.environment.set('firstBody', first.body);
+        `,
+        context,
+      }),
+    ).rejects.toThrow(/Executing script timeout: 100/);
 
     const laterResult = await runScriptInQuickJs({
       script: 'insomnia.environment.set("ranCleanly", true);',

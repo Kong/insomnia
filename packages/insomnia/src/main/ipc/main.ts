@@ -16,9 +16,17 @@ import {
   utilityProcess,
 } from 'electron';
 import type { UtilityProcess } from 'electron/main';
+import type * as Har from 'har-format';
 import { availableTargets, HTTPSnippet } from 'httpsnippet';
 import iconv from 'iconv-lite';
-import type { AuthTypeOAuth2, OAuth2Token, RequestHeader, ResponseTimelineEntry, Services, TestResults } from 'insomnia-data';
+import type {
+  AuthTypeOAuth2,
+  OAuth2Token,
+  RequestHeader,
+  ResponseTimelineEntry,
+  Services,
+  TestResults,
+} from 'insomnia-data';
 import { services } from 'insomnia-data';
 import { runTests } from 'insomnia-testing/src/run/run';
 
@@ -32,10 +40,11 @@ import type {
   MockRouteData,
   ModelConfig,
 } from '~/common/plugins/types';
-import type { RenderedRequest } from '~/common/templating/types';
+import type { RenderedRequest, RenderPurpose } from '~/common/templating/types';
+import { convertHarRequestKeepingMask } from '~/common/utils/url/confidential-mask';
 import { bundleSpectralRuleset } from '~/main/bundle-spectral-ruleset';
 import { initializeWorkspaceBackendProject, syncNewWorkspaceIfNeeded } from '~/main/cloud-sync/initialization';
-import type { SyncBridgeAPI } from '~/main/cloud-sync/ipc';
+import { toCodeSnippetError } from '~/main/code-snippet';
 import {
   exportHarCurrentRequest,
   exportHarRequest,
@@ -85,11 +94,13 @@ import {
 import type { SocketIOBridgeAPI } from '../network/socket-io';
 import type { WebSocketBridgeAPI } from '../network/websocket';
 import { registerPluginIpcHandlers } from '../plugin-window';
+import { writeFileForRenderer, type WriteFileForRendererOptions } from '../write-file-for-renderer';
 import type { CookiesBridgeAPI } from './cookies';
 import { ipcMainHandle, ipcMainOn, type RendererOnChannels } from './electron';
 import type { electronStorageBridgeAPI } from './electron-storage';
 import extractPostmanDataDumpHandler from './extract-postman-data-dump';
 import type { gRPCBridgeAPI } from './grpc';
+import { resolveUserDataFolder } from './path-guard';
 import type { secretStorageBridgeAPI } from './secret-storage';
 import { registerTemplatingDbAuthIpcHandler } from './templating-db-auth';
 
@@ -234,15 +245,19 @@ export interface RendererToMainBridgeAPI {
   initializeWorkspaceBackendProject: typeof initializeWorkspaceBackendProject;
   parseImport: typeof convert;
   multipartBufferToArray: (options: { bodyBuffer: Uint8Array | null; contentType: string }) => Promise<Part[]>;
-  writeFile: (options: { path: string; content: string | Uint8Array }) => Promise<string>;
+  writeFile: (options: WriteFileForRendererOptions) => Promise<string>;
   deleteCompiledRuleset: (options: { projectId: string }) => Promise<void>;
   refreshCompiledRuleset: (options: { projectId: string; rulesetContent: string }) => Promise<{ compiledPath: string }>;
+  ensureCompiledRuleset: (options: { projectId: string; rulesetContent: string }) => Promise<{ compiledPath: string }>;
   writeResponseBodyToFile: (options: {
     sourcePath: string;
     destinationPath: string;
     bodyCompression?: 'zip' | null;
   }) => Promise<string>;
-  getAuthHeader: (renderedRequest: RenderedRequest, url: string) => Promise<{ header?: RequestHeader; timeline?: ResponseTimelineEntry[] }>;
+  getAuthHeader: (
+    renderedRequest: RenderedRequest,
+    url: string,
+  ) => Promise<{ header?: RequestHeader; timeline?: ResponseTimelineEntry[] }>;
   getOAuth2Token: (
     requestId: string,
     authentication: AuthTypeOAuth2,
@@ -271,7 +286,6 @@ export interface RendererToMainBridgeAPI {
   llm: LLMConfigServiceAPI;
   secretStorage: secretStorageBridgeAPI;
   electronStorage: electronStorageBridgeAPI;
-  sync: SyncBridgeAPI;
   trackAnalyticsEvent: (options: { event: string; properties?: Record<string, unknown> }) => void;
   trackPageView: (options: { name: string }) => void;
   setCurrentOrganizationId: (organizationId: string | undefined) => void;
@@ -313,17 +327,19 @@ export interface RendererToMainBridgeAPI {
     useDynamicMockResponses: boolean,
     mockServerAdditionalFiles: string[],
   ) => Promise<{ error: string; routes: MockRouteData[] }>;
-  generateCodeSnippet: (options: { har: object; target: string; client: string }) => Promise<string>;
+  generateCodeSnippet: (options: { har: Har.Request; target: string; client: string }) => Promise<string>;
   getCodeSnippetTargets: () => Promise<{ key: string; title: string; clients: { key: string; title: string }[] }[]>;
   exportHarWithRequest: (options: {
     requestId: string;
     environmentId?: string;
     addContentLength?: boolean;
-  }) => Promise<any>;
+    purpose?: RenderPurpose;
+  }) => Promise<Har.Request>;
   exportHarRequest: (options: {
     requestId: string;
     environmentOrWorkspaceId: string;
     addContentLength?: boolean;
+    purpose?: RenderPurpose;
   }) => Promise<any>;
   exportHarCurrentRequest: (options: { requestId: string; responseId: string }) => Promise<any>;
   exportRequestsHAR: (options: { requests: any[]; includePrivateDocs?: boolean }) => Promise<string>;
@@ -453,12 +469,9 @@ export function registerMainHandlers() {
       return initializeWorkspaceBackendProject(options);
     },
   );
-  ipcMainHandle('writeFile', async (_, options: { path: string; content: string | Uint8Array }) => {
+  ipcMainHandle('writeFile', async (_, options: WriteFileForRendererOptions) => {
     try {
-      const dir = path.dirname(options.path);
-      await fs.promises.mkdir(dir, { recursive: true });
-      await fs.promises.writeFile(options.path, options.content);
-      return options.path;
+      return await writeFileForRenderer(options);
     } catch (err) {
       throw new Error(err);
     }
@@ -470,14 +483,21 @@ export function registerMainHandlers() {
     invalidateCompiledRulesetCache(options.projectId);
     return writeCompiledRuleset(options.projectId, options.rulesetContent);
   });
+  // Unlike refreshCompiledRuleset, keeps the content-hash cache so an unchanged ruleset isn't recompiled or re-fetched.
+  ipcMainHandle('ensureCompiledRuleset', (_, options: { projectId: string; rulesetContent: string }) =>
+    writeCompiledRuleset(options.projectId, options.rulesetContent),
+  );
   ipcMainHandle('writeResponseBodyToFile', writeResponseBodyToFile);
   ipcMainHandle('getAuthHeader', (_, renderedRequest: RenderedRequest, url: string) => {
     return getAuthHeaderInMain(renderedRequest, url);
   });
-  ipcMainHandle('getOAuth2Token', async (_, requestId: string, authentication: AuthTypeOAuth2, forceRefresh?: boolean) => {
-    const { token } = await getOAuth2TokenInMain(requestId, authentication, forceRefresh);
-    return token;
-  });
+  ipcMainHandle(
+    'getOAuth2Token',
+    async (_, requestId: string, authentication: AuthTypeOAuth2, forceRefresh?: boolean) => {
+      const { token } = await getOAuth2TokenInMain(requestId, authentication, forceRefresh);
+      return token;
+    },
+  );
   ipcMainHandle('bundleSpectralRuleset', async (_, options: { sourcePath: string }) => {
     try {
       const content = await bundleSpectralRuleset(options.sourcePath);
@@ -555,9 +575,15 @@ export function registerMainHandlers() {
     },
   );
 
-  ipcMainHandle('generateCodeSnippet', async (_, options: { har: object; target: string; client: string }) => {
-    const snippet = new HTTPSnippet(options.har as any);
-    return snippet.convert(options.target, options.client) || '';
+  ipcMainHandle('generateCodeSnippet', async (_, options: { har: Har.Request; target: string; client: string }) => {
+    try {
+      return convertHarRequestKeepingMask(
+        options.har,
+        har => new HTTPSnippet(har).convert(options.target, options.client) || '',
+      );
+    } catch (error) {
+      throw toCodeSnippetError(error);
+    }
   });
 
   ipcMainHandle('getCodeSnippetTargets', async () => {
@@ -566,19 +592,19 @@ export function registerMainHandlers() {
 
   ipcMainHandle(
     'exportHarWithRequest',
-    async (_, options: { requestId: string; environmentId?: string; addContentLength?: boolean }) => {
+    async (_, options: { requestId: string; environmentId?: string; addContentLength?: boolean; purpose?: RenderPurpose }) => {
       const request = await services.request.getById(options.requestId);
       if (!request) {
         throw new Error(`Request ${options.requestId} not found`);
       }
-      return exportHarWithRequest(request, options.environmentId, options.addContentLength);
+      return exportHarWithRequest(request, options.environmentId, options.addContentLength, options.purpose);
     },
   );
 
   ipcMainHandle(
     'exportHarRequest',
-    async (_, options: { requestId: string; environmentOrWorkspaceId: string; addContentLength?: boolean }) => {
-      return exportHarRequest(options.requestId, options.environmentOrWorkspaceId, options.addContentLength);
+    async (_, options: { requestId: string; environmentOrWorkspaceId: string; addContentLength?: boolean; purpose?: RenderPurpose }) => {
+      return exportHarRequest(options.requestId, options.environmentOrWorkspaceId, options.addContentLength, options.purpose);
     },
   );
 
@@ -633,7 +659,7 @@ export function registerMainHandlers() {
   ipcMainHandle('readDir', readDir);
 
   ipcMainHandle('readOrCreateDataDir', async (_, options: { folder: string }) => {
-    const folderPath = path.join(app.getPath('userData'), options.folder);
+    const folderPath = resolveUserDataFolder(app.getPath('userData'), options.folder);
     mkdirSync(folderPath, { recursive: true });
     try {
       return await readDir(_, { path: folderPath });

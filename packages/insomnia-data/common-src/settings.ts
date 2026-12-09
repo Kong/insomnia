@@ -40,6 +40,7 @@ export type KeyboardShortcut =
   | 'request_showOptions'
   | 'environment_showEditor'
   | 'environment_showSwitchMenu'
+  | 'environment_showSwitchProjectMenu'
   | 'request_toggleHttpMethodMenu'
   | 'request_toggleHistory'
   | 'request_focusUrl'
@@ -47,6 +48,8 @@ export type KeyboardShortcut =
   | 'sidebar_focusFilter'
   | 'sidebar_showCreateDropdown'
   | 'sidebar_toggle'
+  | 'sidebar_rename'
+  | 'sidebar_collapseAll'
   | 'response_focus'
   | 'showCookiesEditor'
   | 'request_createHTTP'
@@ -119,6 +122,8 @@ export interface Settings {
   autocompleteDelay: number;
   clearOAuth2SessionOnRestart: boolean;
   darkTheme: string;
+  /** If true, Insomnia shows extra diagnostic tools (e.g. the change analysis in the Git commit dialog). Toggled from the Help menu. */
+  debugMode: boolean;
   deviceId: string | null;
   disableHtmlPreviewJs: boolean;
 
@@ -144,6 +149,7 @@ export interface Settings {
   fontVariantLigatures: boolean;
   forceVerticalLayout: boolean;
   hasKonnectPat: boolean;
+  hideSecretValuesInPreviewAndConsole: boolean;
   konnectOrganizationId: string | null;
   hotKeyRegistry: HotKeyRegistry;
   httpProxy: string;
@@ -204,4 +210,6 @@ export interface Settings {
   disabledBlockedRoots: string[];
   /** Custom npm registry URL for plugin installation (e.g., corporate mirror). Empty string uses the default https://registry.npmjs.org/. */
   npmRegistryUrl: string;
+  // Forces the test tab to show. Otherwise, only show it if the collection already has legacy tests.
+  enableLegacyUnitTests: boolean;
 }

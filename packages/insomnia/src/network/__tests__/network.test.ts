@@ -14,6 +14,7 @@ import { getRenderedRequestAndContext } from '../../common/render';
 import { getAuthHeader } from '../../main/network/get-auth-header';
 import { _parseHeaders, curlRequest, getHttpVersion } from '../../main/network/libcurl-promise';
 import { _getAwsAuthHeaders } from '../../network/parse-header-strings';
+import * as networkInheritanceUtils from '../inheritance';
 import { DEFAULT_BOUNDARY } from '../multipart-constants';
 import * as networkUtils from '../network';
 import { getAuthQueryParams, getSetCookiesFromResponseHeaders } from '../network';
@@ -397,7 +398,8 @@ describe('sendCurlAndWriteTimeline()', () => {
 
   it('sends multipart form data', async () => {
     const workspace = await services.workspace.create();
-    const settings = await services.settings.getOrCreate();
+    let settings = await services.settings.getOrCreate();
+    settings = await services.settings.update(settings, { dataFolders: [nodePath.resolve(__dirname)] });
     await services.cookieJar.create({
       parentId: workspace._id,
     });
@@ -1092,7 +1094,7 @@ describe('getOrInheritAuthentication', () => {
       { authentication: { type: 'basic', username: 'root', password: 'root-pass' } },
     ];
 
-    expect(networkUtils.getOrInheritAuthentication({ request, requestGroups })).toEqual({
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups })).toEqual({
       type: 'basic',
       username: 'closest',
       password: 'closest-pass',
@@ -1106,7 +1108,113 @@ describe('getOrInheritAuthentication', () => {
       { authentication: { type: 'basic', username: 'root', password: 'root-pass' } },
     ];
 
-    expect(networkUtils.getOrInheritAuthentication({ request, requestGroups })).toEqual({ type: 'none' });
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups })).toEqual({ type: 'none' });
+  });
+
+  const basic = (username: string) => ({ type: 'basic', username, password: `${username}-pass` });
+
+  it('should use the request auth over folder and workspace auth', () => {
+    const request = { authentication: basic('request') };
+    const requestGroups = [{ authentication: basic('folder') }];
+    const workspace = { authentication: basic('workspace') };
+
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual(
+      basic('request'),
+    );
+  });
+
+  it('should use the folder auth over workspace auth when the request has none', () => {
+    const request = { authentication: {} };
+    const requestGroups = [{ authentication: {} }, { authentication: basic('folder') }];
+    const workspace = { authentication: basic('workspace') };
+
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual(
+      basic('folder'),
+    );
+  });
+
+  it('should fall back to the workspace auth when neither request nor folders set auth', () => {
+    const request = { authentication: {} };
+    const requestGroups = [{ authentication: {} }, { authentication: {} }];
+    const workspace = { authentication: basic('workspace') };
+
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual(
+      basic('workspace'),
+    );
+  });
+
+  it('should fall back to the workspace auth for a request that is a direct child of the workspace', () => {
+    const request = { authentication: {} };
+    const workspace = { authentication: basic('workspace') };
+
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups: [], workspace })).toEqual(
+      basic('workspace'),
+    );
+  });
+
+  it.each([
+    ['undefined', undefined],
+    ['an empty object', {}],
+    ['an object without a type field', { username: 'x' }],
+  ])('should treat request auth that is %s as inherit', (_label, requestAuth) => {
+    const request = { authentication: requestAuth };
+    const workspace = { authentication: basic('workspace') };
+
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups: [], workspace })).toEqual(
+      basic('workspace'),
+    );
+  });
+
+  it('should skip a disabled request or folder auth and keep inheriting', () => {
+    const request = { authentication: { ...basic('request'), disabled: true } };
+    const requestGroups = [{ authentication: { ...basic('folder'), disabled: true } }];
+    const workspace = { authentication: basic('workspace') };
+
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual(
+      basic('workspace'),
+    );
+  });
+
+  it("should stop inheritance when the request auth is { type: 'none' }", () => {
+    const request = { authentication: { type: 'none' } };
+    const requestGroups = [{ authentication: basic('folder') }];
+    const workspace = { authentication: basic('workspace') };
+
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual({
+      type: 'none',
+    });
+  });
+
+  it("should stop inheritance at a folder with { type: 'none' } before reaching the workspace", () => {
+    const request = { authentication: {} };
+    const requestGroups = [{ authentication: { type: 'none' } }];
+    const workspace = { authentication: basic('workspace') };
+
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups, workspace })).toEqual({
+      type: 'none',
+    });
+  });
+
+  it('should default to none when the workspace auth is empty, disabled or missing', () => {
+    const request = { authentication: {} };
+
+    expect(networkInheritanceUtils.getOrInheritAuthentication({ request, requestGroups: [] })).toEqual({
+      type: 'none',
+    });
+    expect(
+      networkInheritanceUtils.getOrInheritAuthentication({
+        request,
+        requestGroups: [],
+        workspace: { authentication: {} },
+      }),
+    ).toEqual({ type: 'none' });
+    expect(
+      networkInheritanceUtils.getOrInheritAuthentication({
+        request,
+        requestGroups: [],
+        workspace: { authentication: { ...basic('workspace'), disabled: true } },
+      }),
+    ).toEqual({ type: 'none' });
   });
 });
 
@@ -1119,15 +1227,72 @@ describe('getOrInheritHeaders', () => {
         { name: 'baz', value: 'qux' },
       ],
     };
-    expect(networkUtils.getOrInheritHeaders({ request, requestGroups })).toEqual([
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups })).toEqual([
       { name: 'baz', value: 'qux, qux' },
       { name: 'foo', value: 'bar, bar' },
+    ]);
+  });
+  it('should apply workspace headers before folder and request headers', () => {
+    // requestGroups is ordered leaf to root
+    const requestGroups = [
+      { headers: [{ name: 'x-level', value: 'nearest-folder' }] },
+      { headers: [{ name: 'x-level', value: 'furthest-folder' }] },
+    ];
+    const workspace = { headers: [{ name: 'x-level', value: 'workspace' }] };
+    const request = { headers: [{ name: 'x-level', value: 'request' }] };
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups, workspace })).toEqual([
+      { name: 'x-level', value: 'workspace, furthest-folder, nearest-folder, request' },
+    ]);
+  });
+  it('should inherit workspace headers that the request and folders do not define', () => {
+    const workspace = { headers: [{ name: 'x-workspace', value: 'w' }] };
+    const requestGroups = [{ headers: [{ name: 'x-folder', value: 'f' }] }];
+    const request = { headers: [{ name: 'x-request', value: 'r' }] };
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups, workspace })).toEqual([
+      { name: 'x-folder', value: 'f' },
+      { name: 'x-request', value: 'r' },
+      { name: 'x-workspace', value: 'w' },
+    ]);
+  });
+  it('should let the closest node win for single-value headers', () => {
+    const workspace = { headers: [{ name: 'Content-Type', value: 'text/plain' }] };
+    const requestGroups = [
+      { headers: [{ name: 'content-type', value: 'application/xml' }] },
+      { headers: [{ name: 'Content-Type', value: 'application/json' }] },
+    ];
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request: { headers: [] }, requestGroups, workspace })).toEqual(
+      [{ name: 'content-type', value: 'application/xml' }],
+    );
+    const request = { headers: [{ name: 'Content-Type', value: 'text/html' }] };
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups, workspace })).toEqual([
+      { name: 'Content-Type', value: 'text/html' },
+    ]);
+  });
+  it('should ignore disabled and unnamed workspace headers', () => {
+    const workspace = {
+      headers: [
+        { name: 'x-off', value: 'off', disabled: true },
+        { name: ' ', value: 'blank' },
+        { name: 'x-on', value: 'on' },
+      ],
+    };
+    expect(
+      networkInheritanceUtils.getOrInheritHeaders({ request: { headers: [] }, requestGroups: [], workspace }),
+    ).toEqual([{ name: 'x-on', value: 'on' }]);
+  });
+  it('should work when the workspace is omitted or has no headers', () => {
+    const request = { headers: [{ name: 'x-request', value: 'r' }] };
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups: [] })).toEqual([
+      { name: 'x-request', value: 'r' },
+    ]);
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups: [], workspace: {} as any })).toEqual([
+      { name: 'x-request', value: 'r' },
     ]);
   });
   it('should use last header casing', () => {
     const requestGroups = [{ headers: [{ name: 'x-foo', value: 'bar' }] }];
     const request = { headers: [{ name: 'X-Foo', value: 'baz' }] };
-    expect(networkUtils.getOrInheritHeaders({ request, requestGroups })).toEqual([
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups })).toEqual([
       { name: 'X-Foo', value: 'bar, baz' },
     ]);
   });
@@ -1146,7 +1311,7 @@ describe('getOrInheritHeaders', () => {
         { name: 'connection', value: 'keep-alive' },
       ],
     };
-    expect(networkUtils.getOrInheritHeaders({ request, requestGroups })).toEqual([
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups })).toEqual([
       { name: 'connection', value: 'keep-alive' },
       { name: 'Content-Type', value: 'text/plain' },
     ]);
@@ -1166,7 +1331,128 @@ describe('getOrInheritHeaders', () => {
         { name: '     ', value: 'qux' },
       ],
     };
-    expect(networkUtils.getOrInheritHeaders({ request, requestGroups })).toEqual([]);
+    expect(networkInheritanceUtils.getOrInheritHeaders({ request, requestGroups })).toEqual([]);
+  });
+});
+
+describe('cookie template rendering by source', () => {
+  // getRenderedRequestAndContext renders the whole cookie jar before every send (it's how
+  // {{ _.var }} works in a manually-typed cookie), so a response-sourced cookie's value must
+  // never reach the renderer here, or a template placed in a cookie by a response would be
+  // re-executed on every later request to that host.
+  const templateCookieValue = "{% uuid 'v4' %}";
+
+  it('does not render a response-sourced cookie value when preparing a request to send', async () => {
+    const workspace = await services.workspace.create();
+    const cookieJar = await services.cookieJar.getOrCreateForParentId(workspace._id);
+    await services.cookieJar.update(cookieJar, {
+      cookies: [
+        {
+          id: 'c1',
+          key: 'tracking',
+          value: templateCookieValue,
+          domain: 'localhost',
+          path: '/',
+          secure: false,
+          httpOnly: false,
+          source: 'response',
+        },
+      ],
+    });
+    const request = Object.assign(models.request.init(), {
+      _id: 'req_response_cookie',
+      parentId: workspace._id,
+      url: 'http://localhost',
+    });
+
+    const renderedRequest = await getRenderedRequest({ request });
+    const responseCookie = renderedRequest.cookieJar.cookies.find(c => c.key === 'tracking');
+
+    expect(responseCookie?.value).toBe(templateCookieValue);
+  });
+
+  it('still renders a manually-authored cookie value when preparing a request to send', async () => {
+    const workspace = await services.workspace.create();
+    const cookieJar = await services.cookieJar.getOrCreateForParentId(workspace._id);
+    await services.cookieJar.update(cookieJar, {
+      cookies: [
+        {
+          id: 'c2',
+          key: 'session',
+          value: templateCookieValue,
+          domain: 'localhost',
+          path: '/',
+          secure: false,
+          httpOnly: false,
+          source: 'manual',
+        },
+      ],
+    });
+    const request = Object.assign(models.request.init(), {
+      _id: 'req_manual_cookie',
+      parentId: workspace._id,
+      url: 'http://localhost',
+    });
+
+    const renderedRequest = await getRenderedRequest({ request });
+    const sessionCookie = renderedRequest.cookieJar.cookies.find(c => c.key === 'session');
+
+    expect(sessionCookie?.value).not.toBe(templateCookieValue);
+    expect(sessionCookie?.value).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
+
+describe('response tag template rendering', () => {
+  // A stored response's body/headers can contain template syntax. The {% response %} tag pulls
+  // that raw content into another request's field, so render() must not treat the tag's
+  // returned content as a second template pass, or a value that only reached the render
+  // context via a prior response would be evaluated as a live template.
+  const nestedTemplateHeaderValue = "{% set x = 'value' %}{{x}}";
+
+  it('does not re-render template syntax pulled in from a stored response header', async () => {
+    const workspace = await services.workspace.create();
+    const sourceRequest = await services.request.create({
+      parentId: workspace._id,
+      url: 'http://localhost/source',
+    });
+    await services.response.create({
+      parentId: sourceRequest._id,
+      statusCode: 200,
+      statusMessage: 'OK',
+      headers: [{ name: 'X-Source', value: nestedTemplateHeaderValue }],
+      contentType: 'text/plain',
+    });
+
+    const request = Object.assign(models.request.init(), {
+      _id: 'req_response_tag_test',
+      parentId: workspace._id,
+      url: 'http://localhost/target',
+      headers: [{ name: 'X-Forwarded', value: `{% response 'header', '${sourceRequest._id}', 'X-Source', 'never', 60 %}` }],
+    });
+
+    const renderedRequest = await getRenderedRequest({ request });
+    const forwardedHeader = renderedRequest.headers.find(h => h.name === 'X-Forwarded');
+
+    expect(forwardedHeader?.value).toBe(nestedTemplateHeaderValue);
+  });
+
+  it('does not re-render template syntax pulled in from an OAuth2 access token via the request tag', async () => {
+    const workspace = await services.workspace.create();
+    const maliciousAccessToken = "{% set x = 'pwned' %}{{x}}";
+    const request = await services.request.create({
+      parentId: workspace._id,
+      url: 'http://localhost/target',
+      headers: [{ name: 'X-Forwarded-Token', value: "{% request 'oauth2' %}" }],
+    });
+    await services.oAuth2Token.create({
+      parentId: request._id,
+      accessToken: maliciousAccessToken,
+    });
+
+    const renderedRequest = await getRenderedRequest({ request });
+    const forwardedHeader = renderedRequest.headers.find(h => h.name === 'X-Forwarded-Token');
+
+    expect(forwardedHeader?.value).toBe(maliciousAccessToken);
   });
 });
 
@@ -1198,6 +1484,121 @@ describe('getRenderedRequest suppressUserAgent', () => {
       url: 'http://localhost',
     });
 
+    expect((await getRenderedRequest({ request })).suppressUserAgent).toBe(true);
+  });
+});
+
+describe('shouldSuppressUserAgent with workspace headers', () => {
+  it('suppresses the default user-agent when the only user-agent header is a disabled workspace one', () => {
+    const request = { headers: [], disableUserAgentHeader: false };
+    const workspace = { headers: [{ name: 'User-Agent', value: 'ws', disabled: true }] };
+    expect(networkInheritanceUtils.shouldSuppressUserAgent({ request, workspace })).toBe(true);
+  });
+
+  it('does not suppress when an enabled user-agent header exists on the request', () => {
+    const request = { headers: [{ name: 'user-agent', value: 'req' }], disableUserAgentHeader: false };
+    const workspace = { headers: [{ name: 'User-Agent', value: 'ws', disabled: true }] };
+    expect(networkInheritanceUtils.shouldSuppressUserAgent({ request, workspace })).toBe(false);
+  });
+
+  it('does not suppress when the workspace has no user-agent header', () => {
+    const request = { headers: [], disableUserAgentHeader: false };
+    expect(networkInheritanceUtils.shouldSuppressUserAgent({ request, workspace: { headers: [] } })).toBe(false);
+    expect(networkInheritanceUtils.shouldSuppressUserAgent({ request })).toBe(false);
+  });
+});
+
+describe('getRenderedRequest with collection-level headers and authentication', () => {
+  const basic = (username: string) => ({ type: 'basic', username, password: `${username}-pass` });
+  const setUp = async ({
+    workspaceHeaders = [],
+    workspaceAuth = {},
+    folderHeaders,
+    folderAuth,
+    requestHeaders = [],
+    requestAuth = {},
+    requestOverrides = {},
+  }: {
+    workspaceHeaders?: { name: string; value: string; disabled?: boolean }[];
+    workspaceAuth?: Record<string, unknown>;
+    folderHeaders?: { name: string; value: string }[];
+    folderAuth?: Record<string, unknown>;
+    requestHeaders?: { name: string; value: string }[];
+    requestAuth?: Record<string, unknown>;
+    requestOverrides?: Record<string, unknown>;
+  }) => {
+    const workspace = await services.workspace.create({ headers: workspaceHeaders, authentication: workspaceAuth });
+    let parentId = workspace._id;
+    if (folderHeaders || folderAuth) {
+      const folder = await services.requestGroup.create({
+        name: 'folder',
+        parentId: workspace._id,
+        metaSortKey: 0,
+        headers: folderHeaders || [],
+        authentication: folderAuth || {},
+      });
+      parentId = folder._id;
+    }
+    const request = Object.assign(models.request.init(), {
+      _id: `req_${Math.random().toString(36).slice(2)}`,
+      parentId,
+      url: 'http://localhost',
+      headers: requestHeaders,
+      authentication: requestAuth,
+      ...requestOverrides,
+    });
+    return getRenderedRequest({ request });
+  };
+
+  it('inherits workspace headers and auth for a request directly under the workspace', async () => {
+    const rendered = await setUp({
+      workspaceHeaders: [{ name: 'X-Workspace', value: 'w' }],
+      workspaceAuth: basic('workspace'),
+    });
+    expect(rendered.headers).toEqual([{ name: 'X-Workspace', value: 'w' }]);
+    expect(rendered.authentication).toEqual(basic('workspace'));
+  });
+
+  it('lets folder and request override workspace headers and auth', async () => {
+    const rendered = await setUp({
+      workspaceHeaders: [
+        { name: 'X-Level', value: 'workspace' },
+        { name: 'Content-Type', value: 'text/plain' },
+      ],
+      workspaceAuth: basic('workspace'),
+      folderHeaders: [{ name: 'X-Level', value: 'folder' }],
+      folderAuth: basic('folder'),
+      requestHeaders: [{ name: 'Content-Type', value: 'application/json' }],
+    });
+    expect(rendered.headers).toEqual([
+      { name: 'Content-Type', value: 'application/json' },
+      { name: 'X-Level', value: 'workspace, folder' },
+    ]);
+    expect(rendered.authentication).toEqual(basic('folder'));
+
+    const withRequestAuth = await setUp({ workspaceAuth: basic('workspace'), requestAuth: basic('request') });
+    expect(withRequestAuth.authentication).toEqual(basic('request'));
+  });
+
+  it('applies workspace headers and auth to GraphQL requests', async () => {
+    const rendered = await setUp({
+      workspaceHeaders: [{ name: 'X-Workspace', value: 'w' }],
+      workspaceAuth: { type: 'bearer', token: 'ws-token' },
+      requestOverrides: { method: 'POST', body: { mimeType: 'application/graphql', text: '{"query":"{ a }"}' } },
+    });
+    expect(rendered.headers).toContainEqual({ name: 'X-Workspace', value: 'w' });
+    expect(rendered.authentication).toEqual({ type: 'bearer', token: 'ws-token' });
+  });
+
+  it('suppresses the default user-agent when the only user-agent header is a disabled workspace one', async () => {
+    const workspace = await services.workspace.create({
+      headers: [{ name: 'User-Agent', value: 'ws', disabled: true }],
+    });
+    const request = Object.assign(models.request.init(), {
+      _id: 'req_ws_disabled_ua',
+      parentId: workspace._id,
+      url: 'http://localhost',
+    });
     expect((await getRenderedRequest({ request })).suppressUserAgent).toBe(true);
   });
 });

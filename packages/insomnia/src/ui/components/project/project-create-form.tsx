@@ -15,10 +15,10 @@ import { GitRepoScanResult } from '~/ui/components/project/git-repo-scan-result'
 import { ProjectTypeSelect } from '~/ui/components/project/project-type-select';
 import { ProjectTypeWarning } from '~/ui/components/project/project-type-warning';
 import {
-  deriveRepoName,
   getLastCloneParentDir,
   type ProjectData,
   type ProjectType,
+  resolveCloneFolderName,
   useActiveView,
 } from '~/ui/components/project/utils';
 import { useIsGitSyncEnabled } from '~/ui/hooks/use-organization-features';
@@ -95,6 +95,7 @@ export const ProjectCreateForm: FC<Props> = ({
     initCloneGitRepositoryFetcher.data && 'files' in initCloneGitRepositoryFetcher.data
       ? initCloneGitRepositoryFetcher.data.files
       : [];
+  const insomniaFilesContainUnknownFields = insomniaFiles?.filter(file => file.hasUnknownFields) || [];
 
   const changedFieldCount = [
     projectData.name !== defaultProjectName,
@@ -141,10 +142,14 @@ export const ProjectCreateForm: FC<Props> = ({
     }
 
     // For a custom clone location, the picked folder is the parent — clone into
-    // `<parent>/<repo-name>`, matching `git clone` behaviour.
+    // `<parent>/<folder-name>`, matching `git clone` behaviour. The folder name
+    // defaults to the repo's own name but can be overridden in the form.
     const directory =
       storageType === 'git' && !isGitOpen && !projectData.connectRepositoryLater && projectData.cloneParentDir
-        ? window.path.join(projectData.cloneParentDir, deriveRepoName(projectData.uri))
+        ? window.path.join(
+            projectData.cloneParentDir,
+            resolveCloneFolderName(projectData.cloneFolderName, projectData.uri),
+          )
         : undefined;
 
     newProjectFetcher.submit({
@@ -361,6 +366,36 @@ export const ProjectCreateForm: FC<Props> = ({
             insomniaFiles={insomniaFiles}
             repoURI={projectData.uri}
           />
+          {initCloneGitRepositoryFetcher.state === 'idle' && insomniaFilesContainUnknownFields.length > 0 && (
+            <div
+              data-testid="project-settings-unknown-fields-warning"
+              className={
+                'mt-4 flex max-h-75 flex-col items-start gap-2 overflow-y-auto rounded-xs border border-solid border-(--color-warning) px-3 py-2 text-left text-sm text-(--color-font)'
+              }
+            >
+              <h3 className="font-semibold">
+                <Icon icon="triangle-exclamation" className="mr-2 shrink-0 text-(--color-warning)" />
+                Unknown Fields Detected
+              </h3>
+              <span>
+                The files listed below contain fields not recognized by this version of Insomnia (i.e. fields added by a
+                newer version of Insomnia, or manual edits).
+              </span>
+              <ul className="flex list-disc flex-col gap-2 pl-5 font-bold">
+                {insomniaFilesContainUnknownFields.map(f => (
+                  <li className="break-all" key={f.path}>
+                    {f.path}
+                  </li>
+                ))}
+              </ul>
+
+              <span>
+                You can safely open and work with these files, but committing changes to these files from this version
+                of Insomnia may break or remove functionality for your collaborators. We recommend upgrading. Best
+                practice is to collaborate from the same major version.
+              </span>
+            </div>
+          )}
         </div>
       </div>
 

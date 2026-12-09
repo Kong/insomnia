@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils as webUtilities } from 'electron';
+import type * as Har from 'har-format';
 import type { AuthTypeOAuth2, OAuth2Token, RequestHeader, ResponseTimelineEntry } from 'insomnia-data';
 
 import type {
@@ -10,15 +11,14 @@ import type {
   RunTemplateTagActionArgs,
 } from '~/common/plugins/bridge-types';
 import type { GenerateMcpSamplingResponseFunction } from '~/common/plugins/types';
-import type { RenderedRequest } from '~/common/templating/types';
+import type { RenderedRequest, RenderPurpose } from '~/common/templating/types';
 import { invariant } from '~/common/utils/invariant';
 import { invokeWithNormalizedError } from '~/main/ipc/invoke';
 import type { LLMBackend, LLMConfig, LLMConfigServiceAPI } from '~/main/llm-config-service';
 import type { PluginInvokeMethod } from '~/plugins/invoke-method';
-import { isUserAbortResolveMergeConflictError, UserAbortResolveMergeConflictError } from '~/sync/vcs/errors';
+import { isUserAbortResolveMergeConflictError, UserAbortResolveMergeConflictError } from '~/sync/vcs/utils';
 import { servicesProxy } from '~/ui/renderer-services-proxy';
 
-import type { SyncBridgeAPI } from './main/cloud-sync/ipc';
 import type { GitServiceAPI } from './main/git-service';
 import type { CookiesBridgeAPI } from './main/ipc/cookies';
 import type { electronStorageBridgeAPI } from './main/ipc/electron-storage';
@@ -150,55 +150,6 @@ const electronStorage: electronStorageBridgeAPI = {
   setItem: (key, value) => invokeWithNormalizedError('electronStorage.setItem', key, value),
 };
 
-const invokeSyncMethod = async <T>(methodName: string, ...args: unknown[]) => {
-  try {
-    return (await invokeWithNormalizedError('sync.invoke', methodName, ...args)) as T;
-  } catch (error) {
-    if (isUserAbortResolveMergeConflictError(error)) {
-      throw new UserAbortResolveMergeConflictError(
-        'message' in error && typeof error.message === 'string' ? error.message : undefined,
-      );
-    }
-
-    throw error;
-  }
-};
-
-const sync: SyncBridgeAPI = {
-  archiveProject: () => invokeSyncMethod('archiveProject'),
-  checkout: (...args) => invokeSyncMethod('checkout', ...args),
-  compareRemoteBranch: () => invokeSyncMethod('compareRemoteBranch'),
-  fork: (...args) => invokeSyncMethod('fork', ...args),
-  getActiveBackendProject: () => invokeSyncMethod('getActiveBackendProject'),
-  getBranchNames: () => invokeSyncMethod('getBranchNames'),
-  getCurrentBranchName: () => invokeSyncMethod('getCurrentBranchName'),
-  getHistory: (...args) => invokeSyncMethod('getHistory', ...args),
-  getHistoryCount: () => invokeSyncMethod('getHistoryCount'),
-  getRemoteBranchNames: () => invokeSyncMethod('getRemoteBranchNames'),
-  getVersion: () => invokeSyncMethod('getVersion'),
-  hasBackendProject: () => invokeSyncMethod('hasBackendProject'),
-  localBackendProjects: () => invokeSyncMethod('localBackendProjects'),
-  merge: (...args) => invokeSyncMethod('merge', ...args),
-  pull: (...args) => invokeSyncMethod('pull', ...args),
-  pullRemoteBackendProject: options => invokeWithNormalizedError('sync.pullRemoteBackendProject', options),
-  push: (...args) => invokeSyncMethod('push', ...args),
-  remoteBackendProjects: (...args) => invokeSyncMethod('remoteBackendProjects', ...args),
-  remoteBackendProjectsOfTeam: (...args) => invokeSyncMethod('remoteBackendProjectsOfTeam', ...args),
-  removeBackendProjectsForRoot: (...args) => invokeSyncMethod('removeBackendProjectsForRoot', ...args),
-  removeBranch: (...args) => invokeSyncMethod('removeBranch', ...args),
-  removeRemoteBranch: (...args) => invokeSyncMethod('removeRemoteBranch', ...args),
-  rollback: (...args) => invokeSyncMethod('rollback', ...args),
-  rollbackToLatest: (...args) => invokeSyncMethod('rollbackToLatest', ...args),
-  resolveConflict: options => ipcRenderer.send('sync.resolveConflict', options),
-  cancelConflict: options => ipcRenderer.send('sync.cancelConflict', options),
-  stage: (...args) => invokeSyncMethod('stage', ...args),
-  status: (...args) => invokeSyncMethod('status', ...args),
-  switchAndCreateBackendProjectIfNotExist: (...args) =>
-    invokeSyncMethod('switchAndCreateBackendProjectIfNotExist', ...args),
-  takeSnapshot: (...args) => invokeSyncMethod('takeSnapshot', ...args),
-  unstage: (...args) => invokeSyncMethod('unstage', ...args),
-};
-
 const git: GitServiceAPI = {
   loadGitRepository: options => invokeWithNormalizedError('git.loadGitRepository', options),
   getGitBranches: options => invokeWithNormalizedError('git.getGitBranches', options),
@@ -215,6 +166,7 @@ const git: GitServiceAPI = {
   cloneGitRepo: options => invokeWithNormalizedError('git.cloneGitRepo', options),
   openGitRepo: options => invokeWithNormalizedError('git.openGitRepo', options),
   checkGitRepoDirectory: options => invokeWithNormalizedError('git.checkGitRepoDirectory', options),
+  resolveGitRepoFolderPath: options => invokeWithNormalizedError('git.resolveGitRepoFolderPath', options),
   cleanupGitRepoStorage: options => invokeWithNormalizedError('git.cleanupGitRepoStorage', options),
   relocateGitRepo: options => invokeWithNormalizedError('git.relocateGitRepo', options),
   initGitRepoClone: options => invokeWithNormalizedError('git.initGitRepoClone', options),
@@ -236,7 +188,10 @@ const git: GitServiceAPI = {
   multipleCommitToGitRepo: options => invokeWithNormalizedError('git.multipleCommitToGitRepo', options),
   stageChanges: options => invokeWithNormalizedError('git.stageChanges', options),
   unstageChanges: options => invokeWithNormalizedError('git.unstageChanges', options),
+  stagePartialContent: options => invokeWithNormalizedError('git.stagePartialContent', options),
+  discardPartialContent: options => invokeWithNormalizedError('git.discardPartialContent', options),
   diffFileLoader: options => invokeWithNormalizedError('git.diffFileLoader', options),
+  fileFormatIssueLoader: options => invokeWithNormalizedError('git.fileFormatIssueLoader', options),
   getRepositoryDirectoryTree: options => invokeWithNormalizedError('git.getRepositoryDirectoryTree', options),
   migrateLegacyInsomniaFolderToFile: options =>
     invokeWithNormalizedError('git.migrateLegacyInsomniaFolderToFile', options),
@@ -298,6 +253,7 @@ const main: Window['main'] = {
   writeFile: options => invokeWithNormalizedError('writeFile', options),
   deleteCompiledRuleset: options => invokeWithNormalizedError('deleteCompiledRuleset', options),
   refreshCompiledRuleset: options => invokeWithNormalizedError('refreshCompiledRuleset', options),
+  ensureCompiledRuleset: options => invokeWithNormalizedError('ensureCompiledRuleset', options),
   writeResponseBodyToFile: options => invokeWithNormalizedError('writeResponseBodyToFile', options),
   getAuthHeader: (
     renderedRequest: RenderedRequest,
@@ -337,7 +293,6 @@ const main: Window['main'] = {
   curl,
   secretStorage,
   electronStorage,
-  sync,
   trackAnalyticsEvent: options => ipcRenderer.send('trackAnalyticsEvent', options),
   trackPageView: options => ipcRenderer.send('trackPageView', options),
   setCurrentOrganizationId: organizationId => ipcRenderer.send('analytics.setOrganizationId', organizationId),
@@ -415,12 +370,12 @@ const main: Window['main'] = {
       useDynamicMockResponses,
       mockServerAdditionalFiles,
     ),
-  generateCodeSnippet: (options: { har: object; target: string; client: string }) =>
+  generateCodeSnippet: (options: { har: Har.Request; target: string; client: string }) =>
     invokeWithNormalizedError('generateCodeSnippet', options),
   getCodeSnippetTargets: () => invokeWithNormalizedError('getCodeSnippetTargets'),
-  exportHarWithRequest: (options: { requestId: string; environmentId?: string; addContentLength?: boolean }) =>
+  exportHarWithRequest: (options: { requestId: string; environmentId?: string; addContentLength?: boolean; purpose?: RenderPurpose }) =>
     invokeWithNormalizedError('exportHarWithRequest', options),
-  exportHarRequest: (options: { requestId: string; environmentOrWorkspaceId: string; addContentLength?: boolean }) =>
+  exportHarRequest: (options: { requestId: string; environmentOrWorkspaceId: string; addContentLength?: boolean; purpose?: RenderPurpose }) =>
     invokeWithNormalizedError('exportHarRequest', options),
   exportHarCurrentRequest: (options: { requestId: string; responseId: string }) =>
     invokeWithNormalizedError('exportHarCurrentRequest', options),
@@ -521,6 +476,8 @@ const env: Window['env'] = {
   INSOMNIA_VAULT_SRP_SECRET: process.env.INSOMNIA_VAULT_SRP_SECRET,
   // App environment: gates dev features and selects analytics keys
   INSOMNIA_ENV: process.env.INSOMNIA_ENV,
+  // Overrides the app data directory (main process falls back to Electron's userData when unset)
+  INSOMNIA_DATA_PATH: process.env.INSOMNIA_DATA_PATH,
   // Injected at build time; shown in the About screen
   BUILD_DATE: process.env.BUILD_DATE,
   // Windows portable binary sentinel: presence disables auto-updates
@@ -532,14 +489,32 @@ const env: Window['env'] = {
   OAUTH_RELAY_URL: process.env.OAUTH_RELAY_URL,
   // Service URL overrides: allow dev/CI to target local or staging backends
   INSOMNIA_API_URL: process.env.INSOMNIA_API_URL,
+  // Dev swimlane name: sent as X-Insomnia-Lane on insomnia-api requests
+  INSOMNIA_API_LANE: process.env.INSOMNIA_API_LANE,
   INSOMNIA_MOCK_API_URL: process.env.INSOMNIA_MOCK_API_URL,
   INSOMNIA_AI_URL: process.env.INSOMNIA_AI_URL,
   KONNECT_API_URL: process.env.KONNECT_API_URL,
   KONNECT_API_REGIONS: process.env.KONNECT_API_REGIONS,
+  KONNECT_CLOUD_ORIGIN: process.env.KONNECT_CLOUD_ORIGIN,
+  KONG_DOCS_ORIGIN: process.env.KONG_DOCS_ORIGIN,
   INSOMNIA_APP_WEBSITE_URL: process.env.INSOMNIA_APP_WEBSITE_URL,
   // GitHub API URL overrides for GitHub Enterprise targets
   INSOMNIA_GITHUB_REST_API_URL: process.env.INSOMNIA_GITHUB_REST_API_URL,
   INSOMNIA_GITHUB_API_URL: process.env.INSOMNIA_GITHUB_API_URL,
+};
+
+const invokeSyncMethod = async (methodName: string, ...args: unknown[]) => {
+  try {
+    return await invokeWithNormalizedError('main.invoke', 'sync', methodName, ...args);
+  } catch (error) {
+    if (isUserAbortResolveMergeConflictError(error)) {
+      throw new UserAbortResolveMergeConflictError(
+        'message' in error && typeof error.message === 'string' ? error.message : undefined,
+      );
+    }
+
+    throw error;
+  }
 };
 
 if (process.contextIsolated) {
@@ -558,6 +533,15 @@ if (process.contextIsolated) {
     (serviceName: string, methodName: string, ...args: unknown[]) =>
       invokeWithNormalizedError('services.invoke', serviceName, methodName, ...args),
   );
+
+  contextBridge.exposeInMainWorld('_mainInvoke', (domain: string, methodName: string, ...args: unknown[]) => {
+    if (domain === 'sync' && methodName !== 'pullRemoteBackendProject') {
+      return invokeSyncMethod(methodName, ...args);
+    }
+
+    return invokeWithNormalizedError('main.invoke', domain, methodName, ...args);
+  });
+
   contextBridge.exposeInMainWorld('env', env);
 } else {
   window.main = main;

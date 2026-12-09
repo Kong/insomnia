@@ -14,6 +14,7 @@ import {
   type KonnectService,
 } from './api';
 import { applyExpressionFields } from './expression-parser';
+import { matchesProjectFilter } from './project-filter';
 import { getKonnectDeploymentType } from './transform';
 import {
   buildRequestName,
@@ -57,6 +58,8 @@ interface SyncParams {
   pat: string;
   organizationId: string;
   signal?: AbortSignal;
+  /** Dev only: sync just the control planes whose name matches (see `matchesProjectFilter`). */
+  projectFilter?: string;
   onProgress?: (message: string) => void;
 }
 
@@ -689,7 +692,13 @@ async function syncControlPlane(
   }
 }
 
-export async function syncKonnect({ pat, organizationId, signal, onProgress }: SyncParams): Promise<SyncResult> {
+export async function syncKonnect({
+  pat,
+  organizationId,
+  signal,
+  projectFilter,
+  onProgress,
+}: SyncParams): Promise<SyncResult> {
   const startTime = Date.now();
   const acc: ControlPlaneSyncAccumulators = {
     controlPlaneCounts: zeroCounts(),
@@ -700,13 +709,13 @@ export async function syncKonnect({ pat, organizationId, signal, onProgress }: S
   };
 
   try {
-    // Load all existing Konnect projects up front to avoid per Control Plane queries
-    const existingProjects = (
-      await insoservices.project.list({
-        parentId: organizationId,
-        konnectControlPlaneId: { $ne: null },
-      })
-    ).filter(p => p.konnectControlPlaneId != null);
+    // Load all existing Konnect projects up front to avoid per Control Plane queries.
+    // `konnectControlPlaneId` is an optional key, so regular projects omit it entirely and NeDB's
+    // `$ne: null` alone would match them.
+    const existingProjects = await insoservices.project.list({
+      parentId: organizationId,
+      konnectControlPlaneId: { $exists: true, $ne: null },
+    });
     const existingProjectsByKonnectId = new Map(existingProjects.map(p => [p.konnectControlPlaneId!, p]));
     const incomingControlPlaneIds = new Set<string>();
     const syncCtx: SyncContext = { pat, organizationId, existingProjectsByKonnectId, signal, onProgress };
@@ -715,6 +724,11 @@ export async function syncKonnect({ pat, organizationId, signal, onProgress }: S
       try {
         for await (const controlPlanePage of fetchAllControlPlanes(pat, region, signal)) {
           for (const controlPlane of controlPlanePage) {
+            // Filtered-out control planes stay out of the incoming set, so their existing local projects
+            // are removed as stale below.
+            if (!matchesProjectFilter(controlPlane.name, projectFilter)) {
+              continue;
+            }
             incomingControlPlaneIds.add(controlPlane.id);
             await syncControlPlane(controlPlane, syncCtx, acc);
           }

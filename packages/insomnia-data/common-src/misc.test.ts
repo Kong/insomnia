@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { slugify } from './misc';
+import { getMetaSortKeyAfter, META_SORT_KEY_GAP, slugify } from './misc';
 
 describe('slugify', () => {
   it('lowercases and joins words with hyphens', () => {
@@ -25,5 +25,15 @@ describe('slugify', () => {
 
     expect(slug.length).toBeLessThanOrEqual(20);
     expect(slug.endsWith('-')).toBe(false);
+  });
+});
+
+describe('getMetaSortKeyAfter', () => {
+  it('returns the midpoint between the key and its next neighbour', () => {
+    expect(getMetaSortKeyAfter(10, 20)).toBe(15);
+  });
+
+  it('leaves one gap past the key when there is no next neighbour', () => {
+    expect(getMetaSortKeyAfter(10)).toBe(10 + META_SORT_KEY_GAP);
   });
 });

@@ -1,5 +1,4 @@
 import type {
-  ApiSpec,
   CaCertificate,
   ClientCertificate,
   CookieJar,
@@ -29,11 +28,14 @@ import { Modal } from '~/basic-components/modal';
 import type { SortOrder } from '~/common/constants';
 import { database } from '~/common/database';
 import { sortMethodMap } from '~/common/sorting';
+import type { FileIssueKind } from '~/sync/git/repo-file-watcher';
 import { pushSnapshotOnInitialize } from '~/sync/vcs/initialize-backend-project';
 import { Icon } from '~/ui/components/icon';
 import { showResourceNotFoundToast } from '~/ui/components/toast-notification';
 import { useGitFileIssues } from '~/ui/hooks/use-git-file-issues';
-import { createFetcherLoadHook } from '~/ui/utils/router';
+import { sync } from '~/ui/ipc';
+import { syncVCSLikeForWorkspace } from '~/ui/sync-utils';
+import { redirectIfResourceMoved } from '~/ui/utils/resource-location';
 
 import type { Route } from './+types/organization.$organizationId.project.$projectId.workspace.$workspaceId';
 
@@ -54,7 +56,6 @@ export interface WorkspaceLoaderData {
   subEnvironments: Environment[];
   globalBaseEnvironments: (Environment & { workspaceName: string })[];
   globalSubEnvironments: Environment[];
-  activeApiSpec: ApiSpec | null;
   activeMockServer?: MockServer | null;
   clientCertificates: ClientCertificate[];
   caCertificate: CaCertificate | null;
@@ -73,7 +74,9 @@ export interface Child {
   ancestors?: string[];
 }
 
-const workspaceFileIssueModalText = {
+// `write-blocked` intentionally has no entry — it's reported as a toast, not
+// this page-blocking modal, since the workspace's own file may still be valid.
+const workspaceFileIssueModalText: Partial<Record<FileIssueKind, { modalTitle: string; summary: string }>> = {
   'conflict': {
     modalTitle: 'Cannot read file: Merge in progress',
     summary: 'Complete the merge in your CLI tool to unlock this page.',
@@ -83,7 +86,7 @@ const workspaceFileIssueModalText = {
     summary:
       'Recent changes introduced schema errors in the Insomnia file for this page. Resolve the file using the CLI to unlock this page.',
   },
-} as const;
+};
 
 export async function clientLoader({ params, request }: Route.ClientLoaderArgs) {
   const { organizationId, projectId, workspaceId } = params;
@@ -99,6 +102,9 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
     showResourceNotFoundToast(`Workspace not found: ${workspaceId}`);
     throw redirect(href('/organization/:organizationId/project/:projectId', { organizationId, projectId }));
   }
+  // The collection was moved to another project and the URL (a stale tab, history entry or restored
+  // location) still names the old one: continue at the real project before anything project-scoped loads.
+  await redirectIfResourceMoved(activeWorkspace, { projectId, workspaceId }, request);
 
   const activeWorkspaceMeta = await services.workspaceMeta.getOrCreateByParentId(workspaceId);
 
@@ -147,7 +153,6 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
 
   const activeCookieJar = await services.cookieJar.getOrCreateForParentId(workspaceId);
 
-  const activeApiSpec = await services.apiSpec.getByParentId(workspaceId);
   const clientCertificates = await services.clientCertificate.findByParentId(workspaceId);
   const activeMockServer = await services.mockServer.getByParentId(workspaceId);
 
@@ -281,11 +286,15 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
   let vcsVersion = null;
   if (isLoggedInIsCloudProjectAndIsNotGitRepo) {
     try {
-      await window.main.sync.switchAndCreateBackendProjectIfNotExist(workspaceId, activeWorkspace.name);
+      await sync.switchAndCreateBackendProjectIfNotExist(workspaceId, workspaceId, activeWorkspace.name);
       if (activeWorkspaceMeta.pushSnapshotOnInitialize) {
-        await pushSnapshotOnInitialize({ vcs: window.main.sync, workspace: activeWorkspace, project: activeProject });
+        await pushSnapshotOnInitialize({
+          vcs: syncVCSLikeForWorkspace(workspaceId),
+          workspace: activeWorkspace,
+          project: activeProject,
+        });
       }
-      vcsVersion = await window.main.sync.getVersion();
+      vcsVersion = await sync.getVersion(workspaceId);
     } catch (err) {
       console.warn('Failed to initialize VCS', err);
     }
@@ -323,7 +332,6 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
     baseEnvironment,
     globalSubEnvironments,
     globalBaseEnvironments: globalBaseEnvironmentsWithWorkspaceName,
-    activeApiSpec,
     activeMockServer,
     clientCertificates,
     caCertificate: await services.caCertificate.getByParentId(workspaceId),
@@ -341,28 +349,6 @@ export function useWorkspaceLoaderData() {
     'routes/organization.$organizationId.project.$projectId.workspace.$workspaceId',
   );
 }
-
-export const useWorkspaceLoaderFetcher = createFetcherLoadHook(
-  load =>
-    ({
-      organizationId,
-      projectId,
-      workspaceId,
-    }: {
-      organizationId: string;
-      projectId: string;
-      workspaceId: string;
-    }) => {
-      return load(
-        href(`/organization/:organizationId/project/:projectId/workspace/:workspaceId`, {
-          organizationId,
-          projectId,
-          workspaceId,
-        }),
-      );
-    },
-  clientLoader,
-);
 
 export const revalidateWorkspaceActiveRequest = async (requestId: string, workspaceId: string) => {
   const workspaceMeta = await services.workspaceMeta.getByParentId(workspaceId);
