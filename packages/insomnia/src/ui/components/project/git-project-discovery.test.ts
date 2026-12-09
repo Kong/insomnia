@@ -75,13 +75,20 @@ describe('getUnclonedDiscoverableGitProjects', () => {
 
 describe('pickCredentialForRepo', () => {
   const credential = (_id: string, provider: string) => ({ _id, provider }) as GitCredentials;
-  const credentials = [credential('native', 'native'), credential('custom', 'custom'), credential('gh', 'github')];
+  const credentials = [credential('gh', 'github'), credential('custom', 'custom'), credential('native', 'native')];
 
   it('prefers the provider of the repository host', () => {
     expect(pickCredentialForRepo(credentials, 'github.com/kong/insomnia')?._id).toBe('gh');
   });
 
-  it('falls back to the first remote credential', () => {
-    expect(pickCredentialForRepo(credentials, 'git.example.com/team/repo')?._id).toBe('custom');
+  it.each(['dev.azure.com/org/project/_git/repo', 'git.example.com/team/repo', 'gitlab.com/group/repo'])(
+    'uses the system credential for %s, which has no matching OAuth credential',
+    repo => {
+      expect(pickCredentialForRepo(credentials, repo)?._id).toBe('native');
+    },
+  );
+
+  it('falls back to the first credential when there is no system credential', () => {
+    expect(pickCredentialForRepo(credentials.slice(0, 2), 'dev.azure.com/org/project/_git/repo')?._id).toBe('gh');
   });
 });

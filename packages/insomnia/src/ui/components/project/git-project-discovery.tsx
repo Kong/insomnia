@@ -46,13 +46,18 @@ export const getUnclonedDiscoverableGitProjects = (
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 };
 
-// Prefer a credential for the repository's own provider, then any remote credential.
+/**
+ * The default credential for cloning a shared project, whose repository is fixed. A GitHub or GitLab
+ * credential only works on its own host, so it is picked only for that host; every other repository
+ * (Azure DevOps, self-hosted, or no matching OAuth credential) uses the system credential, which
+ * always exists. `credentials[0]`, the default elsewhere, is only a fallback in case it does not.
+ */
 export const pickCredentialForRepo = (credentials: GitCredentials[], repo: string): GitCredentials | undefined => {
   const host = repo.split('/')[0];
   const providerForHost = host === 'github.com' ? 'github' : host === 'gitlab.com' ? 'gitlab' : undefined;
   return (
-    credentials.find(c => providerForHost && c.provider === providerForHost) ||
-    credentials.find(c => c.provider !== 'native') ||
+    (providerForHost && credentials.find(c => c.provider === providerForHost)) ||
+    credentials.find(c => c.provider === 'native') ||
     credentials[0]
   );
 };
