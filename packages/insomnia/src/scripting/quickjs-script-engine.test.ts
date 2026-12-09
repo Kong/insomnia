@@ -175,7 +175,6 @@ describe('runScriptInQuickJs', () => {
       '__task',
       'insomnia',
       '$',
-      'chai',
       '__testResults',
       '__testPromises',
     ]);
@@ -556,6 +555,61 @@ describe('runScriptInQuickJs insomnia.test()/pm.test()', () => {
       }),
     ).rejects.toThrow('top-level failure');
   });
+
+  it('drops expect()\'s custom-message argument, matching the hidden-window insomnia.expect wrapper', async () => {
+    const result = await runScriptInQuickJs({
+      script: `await insomnia.test('t', () => { insomnia.expect(1, 'custom msg').to.equal(2); });`,
+      context: baseContext(),
+    });
+
+    expect(result.requestTestResults).toEqual([
+      expect.objectContaining({
+        status: 'failed',
+        errorMessage: 'error: AssertionError: expected 1 to equal 2 | ACTUAL: 1 | EXPECTED: 2',
+      }),
+    ]);
+  });
+
+  it('records a test that throws null or undefined as failed instead of failing the run', async () => {
+    const result = await runScriptInQuickJs({
+      script: `
+        insomnia.test('throws null', () => { throw null; });
+        insomnia.test('throws undefined', () => { throw undefined; });
+      `,
+      context: baseContext(),
+    });
+
+    expect(result.requestTestResults).toEqual([
+      expect.objectContaining({
+        testCase: 'throws null',
+        status: 'failed',
+        errorMessage: 'error: null | ACTUAL: undefined | EXPECTED: undefined',
+      }),
+      expect.objectContaining({
+        testCase: 'throws undefined',
+        status: 'failed',
+        errorMessage: 'error: undefined | ACTUAL: undefined | EXPECTED: undefined',
+      }),
+    ]);
+  });
+
+  it('returns a promise from insomnia.test.skip(), like the hidden-window path', async () => {
+    const result = await runScriptInQuickJs({
+      script: `insomnia.environment.set('skipReturnsPromise', insomnia.test.skip('s') instanceof Promise);`,
+      context: baseContext(),
+    });
+
+    expect((result.environment.data as Record<string, unknown>).skipReturnsPromise).toBe(true);
+  });
+
+  it.each([
+    ['a non-array', `globalThis.__testResults = 'oops';`],
+    ['an array of non-objects', `globalThis.__testResults = [1, 'two'];`],
+  ])('fails the run with a clear error when the script overwrites the test results with %s', async (_, script) => {
+    await expect(runScriptInQuickJs({ script, context: baseContext() })).rejects.toThrow(
+      'The script overwrote the insomnia.test() results, so they cannot be reported.',
+    );
+  });
 });
 
 /**
@@ -570,10 +624,21 @@ describe('runScriptInQuickJs insomnia.test()/pm.test()', () => {
  * same microtask checkpoint as the call, so the deferred is always settled before teardown. These
  * tests deliberately settle the fetch on a *later macrotask* — the only thing real Electron `fetch()`
  * timing adds — and each one aborts the module without the teardown fix in `runScriptInQuickJs`.
+ *
+ * `runScriptInQuickJs` contains that abort — it catches the faulted `vm.dispose()`, still returns
+ * (or rethrows the script's own error), and reports the fault through `onEngineFault` — and a fresh
+ * context on the same module keeps working afterwards. So neither the run's outcome nor a later
+ * run can detect a leaked handle; every run here goes through `run`, which records faults, and
+ * `afterEach` fails the test if any were reported.
  */
 describe('runScriptInQuickJs sendRequest bridge teardown', () => {
+  const faults: Error[] = [];
+  const run = (args: Parameters<typeof runScriptInQuickJs>[0]) =>
+    runScriptInQuickJs({ ...args, onEngineFault: err => faults.push(err) });
+
   afterEach(() => {
     vi.unstubAllGlobals();
+    expect(faults.splice(0)).toEqual([]);
   });
 
   const stubSlowFetch = (delayMs: number) => {
@@ -605,7 +670,7 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     // Postman-style fire-and-forget: the callback form returns undefined, so the script body returns
     // while the request is in flight, but the run must still wait for it (matching the hidden-window
     // path's `__bridgeSettle__`) and deliver the response to the callback.
-    const result = await runScriptInQuickJs({
+    const result = await run({
       script: `
         insomnia.sendRequest('https://example.com', (error, response) => {
           insomnia.environment.set('callbackBody', response.body);
@@ -618,11 +683,33 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     expect(result.environment.data).toMatchObject({ finished: true, callbackBody: 'late' });
 
     // A later run still works on the same module.
-    const laterResult = await runScriptInQuickJs({
+    const laterResult = await run({
       script: 'insomnia.environment.set("ranCleanly", true);',
       context: baseContext(),
     });
     expect((laterResult.environment.data as Record<string, unknown>).ranCleanly).toBe(true);
+  });
+
+  it('records a test registered from a sendRequest callback, after the script body finished', async () => {
+    stubSlowFetch(60);
+
+    // The test is registered only once the response lands, long after the `Promise.all` over
+    // `__testPromises` at the end of the script body has resolved, and its body suspends at an
+    // `await`. The drain loop is still running because the request was open, and the job pump that
+    // follows each bridge settle runs the callback and the test body to completion.
+    const result = await run({
+      script: `
+        insomnia.sendRequest('https://example.com', (error, response) => {
+          insomnia.test('late', async () => {
+            await Promise.resolve();
+            insomnia.expect(response.body).to.equal('late');
+          });
+        });
+      `,
+      context: baseContext(),
+    });
+
+    expect(result.requestTestResults).toEqual([expect.objectContaining({ testCase: 'late', status: 'passed' })]);
   });
 
   // INS-3869: an un-awaited async function that awaits sendRequest used to stall forever — the VM
@@ -631,7 +718,7 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     stubSlowFetch(60);
     const context = baseContext();
 
-    const result = await runScriptInQuickJs({
+    const result = await run({
       script: `
         async function testBridge() {
           try {
@@ -663,7 +750,7 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     );
     const context = baseContext();
 
-    const result = await runScriptInQuickJs({
+    const result = await run({
       script: `
         (async () => {
           try {
@@ -685,7 +772,7 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     stubSlowFetch(30);
     const context = baseContext();
 
-    const result = await runScriptInQuickJs({
+    const result = await run({
       script: `
         (async () => {
           await insomnia.sendRequest('https://example.com/one');
@@ -705,13 +792,13 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     context.settings = { timeout: 100 } as any;
 
     await expect(
-      runScriptInQuickJs({
+      run({
         script: `(async () => { await insomnia.sendRequest('https://example.com'); })();`,
         context,
       }),
     ).rejects.toThrow(/Executing script timeout: 100/);
 
-    const laterResult = await runScriptInQuickJs({
+    const laterResult = await run({
       script: 'insomnia.environment.set("ranCleanly", true);',
       context: baseContext(),
     });
@@ -724,7 +811,7 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     context.settings = { timeout: 100 } as any;
 
     await expect(
-      runScriptInQuickJs({
+      run({
         script: `insomnia.sendRequest('https://example.com', () => {});`,
         context,
       }),
@@ -741,10 +828,10 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     context.settings = { timeout: 100 } as any;
 
     await expect(
-      runScriptInQuickJs({ script: `await insomnia.sendRequest('https://example.com');`, context }),
+      run({ script: `await insomnia.sendRequest('https://example.com');`, context }),
     ).rejects.toThrow(/Executing script timeout: 100/);
 
-    const laterResult = await runScriptInQuickJs({
+    const laterResult = await run({
       script: 'insomnia.environment.set("ranCleanly", true);',
       context: baseContext(),
     });
@@ -778,7 +865,7 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     context.settings = { timeout: 100 } as any;
 
     await expect(
-      runScriptInQuickJs({
+      run({
         script: `
           const first = await insomnia.sendRequest('https://example.com/one');
           insomnia.sendRequest('https://example.com/two', () => {});
@@ -788,7 +875,7 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
       }),
     ).rejects.toThrow(/Executing script timeout: 100/);
 
-    const laterResult = await runScriptInQuickJs({
+    const laterResult = await run({
       script: 'insomnia.environment.set("ranCleanly", true);',
       context: baseContext(),
     });

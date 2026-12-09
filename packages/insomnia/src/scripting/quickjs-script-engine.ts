@@ -64,7 +64,6 @@ export const runScriptInQuickJs = async ({
   const vm = QuickJS.newContext();
   const scriptConsole = new Console();
   const timeoutMs = context.settings.timeout && context.settings.timeout > 0 ? context.settings.timeout : 30_000;
-  const deadline = Date.now() + timeoutMs;
 
   // Copied in up front and mutated in place by the environment/variables bridges below; whatever
   // is left in these objects when the script finishes becomes the updated context.
@@ -75,8 +74,6 @@ export const runScriptInQuickJs = async ({
   let requestTestResults: RequestContext['requestTestResults'];
 
   try {
-    // Polled during synchronous execution so a tight sync loop in the script can't bypass the timeout.
-    vm.runtime.setInterruptHandler(() => Date.now() > deadline);
     vm.runtime.setMemoryLimit(32 * 1024 * 1024);
     // Without an explicit cap, unbounded guest recursion overflows the *host* WASM call stack
     // before QuickJS's own bytecode-level depth check can catch it — that surfaces as an uncatchable
@@ -93,6 +90,12 @@ export const runScriptInQuickJs = async ({
     setGlobalString(vm, '__requestJSON', JSON.stringify(context.request ?? {}));
 
     evalOrThrow(vm, BOOTSTRAP, '<quickjs-script-bootstrap>');
+
+    // The script's timeout covers the script, not the trusted bootstrap above, which evaluates the
+    // vendored chai bundle (tens of milliseconds on a cold module), so the clock starts here.
+    const deadline = Date.now() + timeoutMs;
+    // Polled during synchronous execution so a tight sync loop in the script can't bypass the timeout.
+    vm.runtime.setInterruptHandler(() => Date.now() > deadline);
     evalOrThrow(vm, wrapUserScript(script), '<user-script>');
 
     await driveTaskToCompletion(vm, bridgeCalls, deadline, timeoutMs);
@@ -149,7 +152,6 @@ const ENGINE_FAULT_MESSAGE =
 // for the template-tag sandbox's vendored libs. Trusted: it comes from a checked-in, generated file,
 // never from user/script input.
 const BOOTSTRAP = `
-globalThis.chai = (${CHAI_FACTORY_SOURCE})();
 globalThis.insomnia = {
   environment: {
     get: (key) => JSON.parse(__envGet(key)),
@@ -214,10 +216,13 @@ globalThis.insomnia = {
     }
     return promise;
   },
-  expect: globalThis.chai.expect,
+  // The chai instance lives only in this closure, not on globalThis — the hidden-window sandbox has
+  // no \`chai\` global either. Only the first argument is forwarded, matching the hidden-window
+  // InsomniaObject.expect wrapper, which drops chai's optional custom-message argument.
+  expect: ((chai) => (value) => chai.expect(value))((${CHAI_FACTORY_SOURCE})()),
 };
 globalThis.__testResults = [];
-// Every promise started by insomnia.test()/insomnia.test.skip() — awaited after the user script body
+// Every promise started by insomnia.test() — awaited after the user script body
 // finishes, mirroring insomnia-scripting-environment/src/objects/test.ts's waitForAllTestsDone(), so
 // a script that calls insomnia.test() without awaiting it still has the result recorded before the
 // run ends. There is no globalThis.pm alias here, matching the hidden-window sandbox — only
@@ -234,12 +239,14 @@ globalThis.insomnia.test = (msg, fn) => {
         testCase: msg,
         status: 'failed',
         executionTime: Date.now() - started,
-        // Matches insomnia-scripting-environment/src/objects/test.ts's template exactly, including
-        // reading .actual/.expected off e unguarded: e is a primitive (thrown by insomnia.expect()
-        // failures it's always a chai AssertionError, but a script can throw anything) only when a
-        // script throws a bare value, and property access on a primitive is legal JS returning
-        // undefined, not a crash — the same as the hidden-window path.
-        errorMessage: 'error: ' + e + ' | ACTUAL: ' + e.actual + ' | EXPECTED: ' + e.expected,
+        // Matches insomnia-scripting-environment/src/objects/test.ts's template. Unlike that template,
+        // reading .actual/.expected is guarded: a script can throw anything, and while property access
+        // on a string or number just yields undefined, on null/undefined it throws inside this catch,
+        // which would reject the test's promise and fail the whole run at the Promise.all below.
+        errorMessage:
+          'error: ' + e +
+          ' | ACTUAL: ' + (e == null ? undefined : e.actual) +
+          ' | EXPECTED: ' + (e == null ? undefined : e.expected),
         category: 'unknown',
       });
     }
@@ -247,7 +254,9 @@ globalThis.insomnia.test = (msg, fn) => {
   globalThis.__testPromises.push(testPromise);
   return testPromise;
 };
-globalThis.insomnia.test.skip = (msg) => {
+// Async so it returns a promise, like the hidden-window insomnia.test.skip(); the result is still
+// recorded synchronously, and there is nothing to wait for, so it is not added to __testPromises.
+globalThis.insomnia.test.skip = async (msg) => {
   globalThis.__testResults.push({ testCase: msg, status: 'skipped', executionTime: 0, category: 'unknown' });
 };
 globalThis.$ = globalThis.insomnia;
@@ -263,9 +272,17 @@ globalThis.__task = (async () => {
 /** Reads back `requestTestResults` built up by insomnia.test() during the run. */
 const readTestResults = (vm: QuickJSContext): RequestContext['requestTestResults'] => {
   const handle = vm.getProp(vm.global, '__testResults');
-  const results = vm.dump(handle) as RequestContext['requestTestResults'];
+  const results: unknown = vm.dump(handle);
   handle.dispose();
-  return results;
+  // `__testResults` is an ordinary VM global, so a script can overwrite it. Check the shape here, on
+  // the host side, before it reaches network.ts (which maps over it) and the Test Results pane.
+  const isListOfObjects =
+    Array.isArray(results) &&
+    results.every(result => result !== null && typeof result === 'object' && !Array.isArray(result));
+  if (!isListOfObjects) {
+    throw new Error('The script overwrote the insomnia.test() results, so they cannot be reported.');
+  }
+  return results as RequestContext['requestTestResults'];
 };
 
 const installConsole = (vm: QuickJSContext, scriptConsole: Console): void => {
@@ -405,9 +422,11 @@ const createBridgeCalls = () => {
     },
 
     /**
-     * Cancel the host work for every call still open and free its deferred, so the run can dispose
-     * the context safely. `dispose()` frees the resolve/reject functions without settling the VM
-     * promise, which is all that has to have happened before the runtime goes.
+     * Abort the bridge fetch for every call still open and free its deferred, so the run can dispose
+     * the context safely. Aborting only stops this worker waiting on the fetch: the protocol handler
+     * does not watch the request's signal, so a curl request already started in the main process
+     * still runs to completion. `dispose()` frees the resolve/reject functions without settling the
+     * VM promise, which is all that has to have happened before the runtime goes.
      *
      * Calls are only still open here when the run failed or timed out — on success
      * `driveTaskToCompletion` has already drained them all — so the script is deliberately not
@@ -582,9 +601,10 @@ const driveTaskToCompletion = async (
   }
 
   // Only reached on success: a script error above wins and skips the drain. A continuation that
-  // issues another sendRequest re-populates `calls`, so chains are followed to the end; checking
-  // `hasPendingJob()` too covers continuations that are queued but have not yet reached the bridge.
-  // Anything still open at the deadline fails the run, and `abandonAll` cancels it at teardown.
+  // issues another sendRequest re-populates `calls`, so chains are followed to the end. Every bridge
+  // settle is followed by a full job pump (see installSendRequestBridge), so the job queue is
+  // normally empty by the time this loop checks it; `hasPendingJob()` is a backstop, not the main
+  // signal. Anything still open at the deadline fails the run, and `abandonAll` aborts it at teardown.
   while (calls.size > 0 || vm.runtime.hasPendingJob()) {
     vm.runtime.executePendingJobs().dispose();
     if (calls.size === 0 && !vm.runtime.hasPendingJob()) {
