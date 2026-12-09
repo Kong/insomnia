@@ -2,8 +2,11 @@ import type { UseMutationResult } from '@tanstack/react-query';
 import type { Example, ExamplePatch, ExampleRequest, ExampleResponse, Request } from 'insomnia-data';
 import { services } from 'insomnia-data';
 import { RESPONSE_CODE_REASONS } from 'insomnia-data/common';
+import { useCallback } from 'react';
 
+import { exampleKeys } from '~/common/app-data';
 import { showError } from '~/ui/components/modals';
+import { useDBQueryClient } from '~/ui/context/app/insomnia-app-data-context';
 
 import { useDBMutation } from './use-mutations';
 
@@ -55,6 +58,32 @@ export const useUpdateExample = (): UseMutationResult<Example, Error, UpdateExam
     mutationFn: ({ exampleId, patch }: UpdateExampleVariables) => services.example.update(exampleId, patch),
     onError: error => showError({ error }),
   });
+
+/**
+ * Writes the example's debounced pending patch now. Returns false when the
+ * write failed, so the patch stays pending for the next flush.
+ */
+export const useFlushExamplePatch = (exampleId: string) => {
+  const queryClient = useDBQueryClient();
+  const { mutateAsync: updateExample } = useUpdateExample();
+  return useCallback(async () => {
+    const pendingKey = exampleKeys.pendingPatch(exampleId);
+    const patch = queryClient.getQueryData<ExamplePatch>(pendingKey);
+    if (!patch || !queryClient.getQueryData(exampleKeys.byId(exampleId))) {
+      return true;
+    }
+    try {
+      await updateExample({ exampleId, patch });
+    } catch {
+      // Stays pending for the next flush; the mutation already reported the error.
+      return false;
+    }
+    if (queryClient.getQueryData(pendingKey) === patch) {
+      queryClient.removeQueries({ queryKey: pendingKey, exact: true });
+    }
+    return true;
+  }, [exampleId, queryClient, updateExample]);
+};
 
 export const useDeleteExample = (): UseMutationResult<string, Error, DeleteExampleVariables> =>
   useDBMutation({

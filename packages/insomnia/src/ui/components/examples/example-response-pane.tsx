@@ -234,6 +234,11 @@ export const ExampleResponsePane = ({ tryItResult, isSending }: ExampleResponseP
           />
         )}
       </PaneBody>
+      {/* A re-send keeps the previous response visible, so the timer is an
+          overlay here just like the request pane's. */}
+      {isSending && (
+        <ResponseTimer handleCancel={() => cancelRequestById(exampleId)} activeRequestId={exampleId} steps={steps} />
+      )}
     </Pane>
   );
 };
@@ -291,6 +296,9 @@ const ActualResponseTabs = ({
           </Dropdown>
         </div>
         <ResponseViewer
+          // The viewer keeps its body in state from the first mount, so a new
+          // result has to remount it; the request pane keys it the same way.
+          key={response._id}
           bytes={response.bytesContent ?? response.bytesRead}
           contentType={response.contentType || ''}
           disableHtmlPreviewJs={settings.disableHtmlPreviewJs}

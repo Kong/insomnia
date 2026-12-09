@@ -1,12 +1,20 @@
-import { useMutation } from '@tanstack/react-query';
+import type { QueryClient, QueryKey } from '@tanstack/react-query';
+import { skipToken } from '@tanstack/react-query';
 import type { Response } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
+import { useEffect } from 'react';
 
+import { exampleTryKeys } from '~/common/app-data';
 import { LARGE_RESPONSE_MB } from '~/common/constants';
+import { isRequestCancelled } from '~/network/cancellation.renderer';
 import { executeHttpRequest } from '~/network/execute-http-request';
 import { fetchRequestData } from '~/network/network';
 import { showError } from '~/ui/components/modals';
+import { useDBQueryClient } from '~/ui/context/app/insomnia-app-data-context';
 import { buildExampleRequest } from '~/ui/utils/example-request';
+
+import { useFlushExamplePatch } from './use-example-mutations';
+import { useDBQuery } from './use-query';
 
 /**
  * Result of sending an example's snapshot. The Response is assembled in memory
@@ -89,9 +97,116 @@ export async function runExampleTryIt({
   return { response, timeline };
 }
 
-export const useTryExample = () => {
-  return useMutation({
-    mutationFn: runExampleTryIt,
-    onError: err => showError(err instanceof Error ? err : new Error(String(err))),
+interface TryExampleState {
+  result?: ExampleTryResult;
+  isPending: boolean;
+}
+
+/**
+ * How long a try survives after its editor closes. The result's body and
+ * timeline files are deleted when the cache entry is collected, so while the
+ * app runs this also bounds how long they stay on disk.
+ */
+const EXAMPLE_TRY_GC_TIME = 30 * 60 * 1000;
+
+// One send per example across every mount: component-local state would let a
+// second mount start a second request for the same example.
+const inFlight = new Set<string>();
+const watchedQueryClients = new WeakSet<QueryClient>();
+
+const isExampleTryQueryKey = (queryKey: QueryKey) => queryKey[0] === exampleTryKeys.all[0];
+
+const removeResultFiles = (result: ExampleTryResult) => {
+  void services.helpers.removeResponseFiles(result.response).catch(err => {
+    showError({ title: 'Failed to remove the try response files', error: err as Error });
   });
+};
+
+// The cache outlives the editor, so eviction is the only owner left to delete a
+// result's files.
+const watchRemovals = (queryClient: QueryClient) => {
+  if (watchedQueryClients.has(queryClient)) {
+    return;
+  }
+  watchedQueryClients.add(queryClient);
+  queryClient.getQueryCache().subscribe(event => {
+    if (event.type !== 'removed' || !isExampleTryQueryKey(event.query.queryKey)) {
+      return;
+    }
+    const state = event.query.state.data as TryExampleState | undefined;
+    if (state?.result) {
+      removeResultFiles(state.result);
+    }
+  });
+};
+
+/**
+ * Try-it state lives in the query cache, keyed by example id, so it survives
+ * route changes the way a request's send does. The query never fetches: `run`
+ * writes the entry and `skipToken` keeps it store-only.
+ */
+export const useTryExample = ({
+  requestId,
+  exampleId,
+}: {
+  requestId: string;
+  exampleId: string;
+}) => {
+  const queryClient = useDBQueryClient();
+  const flush = useFlushExamplePatch(exampleId);
+  const queryKey = exampleTryKeys.byExample(exampleId);
+  const { data: state } = useDBQuery<TryExampleState>({
+    queryKey,
+    queryFn: skipToken,
+    gcTime: EXAMPLE_TRY_GC_TIME,
+  });
+
+  useEffect(() => {
+    watchRemovals(queryClient);
+  }, [queryClient]);
+
+  const run = async (): Promise<ExampleTryResult | undefined> => {
+    if (inFlight.has(exampleId)) return;
+    // The cache entry is the send's only owner. If it is already gone (the
+    // example was deleted), do not write it back: re-creating it takes the
+    // client's default gcTime of Infinity and orphans the result's files.
+    const hasEntry = () => queryClient.getQueryCache().find({ queryKey, exact: true }) !== undefined;
+    if (!hasEntry()) return;
+    inFlight.add(exampleId);
+    try {
+      // The request sends the stored snapshot, so flush first. `inFlight` already
+      // blocks a second click, so pending only starts when the request can run:
+      // the response pane must not offer a Cancel that has nothing to abort yet.
+      if (!(await flush())) return;
+      queryClient.setQueryData<TryExampleState>(queryKey, previous => ({ ...previous, isPending: true }));
+      services.stats.incrementExecutedRequests();
+      const result = await runExampleTryIt({ requestId, exampleId });
+      if (!hasEntry()) {
+        // Removed while the send was in flight: no pane will ever show it.
+        removeResultFiles(result);
+        return result;
+      }
+      const previous = queryClient.getQueryData<TryExampleState>(queryKey)?.result;
+      if (previous) {
+        removeResultFiles(previous);
+      }
+      queryClient.setQueryData<TryExampleState>(queryKey, { result, isPending: true });
+      return result;
+    } catch (err) {
+      // Cancelling from the response pane is a normal outcome, not a failure.
+      if (!isRequestCancelled(err)) {
+        showError(err instanceof Error ? err : new Error(String(err)));
+      }
+      return undefined;
+    } finally {
+      inFlight.delete(exampleId);
+      if (hasEntry()) {
+        queryClient.setQueryData<TryExampleState>(queryKey, previous =>
+          previous ? { ...previous, isPending: false } : { isPending: false },
+        );
+      }
+    }
+  };
+
+  return { state, run };
 };
