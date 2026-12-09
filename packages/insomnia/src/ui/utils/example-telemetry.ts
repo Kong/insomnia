@@ -91,7 +91,6 @@ export const trackExampleTryExecuted = (
     elapsed_ms: response.elapsedTime,
     response_bytes: Math.max(response.bytesRead, response.bytesContent),
     count_response_headers: response.headers.length,
-    count_cookies: response.headers.filter(header => header.name.toLowerCase() === 'set-cookie').length,
     count_query_parameters: request.parameters?.length ?? 0,
     count_path_parameters: request.pathParameters?.length ?? 0,
     has_request_body: hasRequestBody(request),
