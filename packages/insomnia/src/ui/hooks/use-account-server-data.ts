@@ -15,6 +15,8 @@ import { useKonnectOrganization } from '~/ui/organization-utils';
 // Account-scoped server data (organizations / user / current plan).
 const accountServerDataKey = (accountId: string) => ['account-server-data', accountId] as const;
 
+const ACCOUNT_DATA_STALE_TIME_MS = 5 * 60 * 1000;
+
 const loggedOutData: OrganizationData = { organizations: [], user: undefined, currentPlan: undefined };
 
 // Stable selector references so TanStack doesn't re-run them every render.
@@ -25,8 +27,9 @@ const selectCurrentPlan = (data: OrganizationData) => data.currentPlan;
 /**
  * The single source of truth (for React consumers) of the current account's organizations,
  * user and current plan.
- * Freshness: the server-data client's default `staleTime` refetches on mount, so the value is
- * authoritative regardless of what localStorage held. The queryFn writes the result through to
+ * Freshness: the localStorage seed is marked stale (`initialDataUpdatedAt: 0`), so the first mount
+ * re-fetch and the value is authoritative regardless of what localStorage held; after that,
+ * `staleTime` stops every later observer mount from refetching. The queryFn writes the result through to
  * localStorage — a bridge that keeps the remaining non-React readers (`getInitialEntry`, various
  * loaders, event-stream handlers) working while their migration is done in a later phase.
  *
@@ -53,6 +56,9 @@ function useAccountServerData<TData>(select: (data: OrganizationData) => TData):
     // localStorage synchronously). When logged out we intentionally keep `user`/`currentPlan`
     // undefined so consumers can distinguish "no user".
     initialData: () => (isLoggedIn ? readOrganizationDataFromLocalStorage(accountId) : loggedOutData),
+    // The localStorage seed is treated as stale so the first mount still re-fetch.
+    initialDataUpdatedAt: 0,
+    staleTime: ACCOUNT_DATA_STALE_TIME_MS,
     enabled: isLoggedIn,
     select,
   });
