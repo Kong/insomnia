@@ -14,6 +14,6 @@ RUN tar -C /usr/bin -xvf /tmp/inso.tar.xz
 FROM docker.io/ubuntu:24.04
 COPY --from=fetch /usr/bin/inso /usr/bin/inso
 RUN chmod +x /usr/bin/inso
-RUN apt-get update && apt-get install -y --only-upgrade libssl3t64 && apt-get install -y libstdc++6 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y libssl3t64 libstdc++6 && rm -rf /var/lib/apt/lists/*
 
 ENTRYPOINT ["/usr/bin/inso"]
