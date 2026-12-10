@@ -138,7 +138,6 @@ export async function fetchWithRetry(
   let attempt = 0;
   let retriedAfter401 = false;
   while (true) {
-    // const credential = await getCredential();
     const credential =
       // A fixed token is treated as a PAT
       typeof tokenSource === 'string' ? { token: tokenSource, source: 'pat', expiresAt: null } : await tokenSource();

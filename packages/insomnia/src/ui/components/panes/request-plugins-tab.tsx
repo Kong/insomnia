@@ -35,11 +35,11 @@ interface Props {
 type DeckModalState = { mode: 'edit'; plugin: KonnectPlugin } | { mode: 'add'; pluginName: string };
 
 const SCOPE_LABELS: Record<PluginScope, string> = {
-  route: 'Route',
-  service: 'Service',
-  consumer: 'Consumer',
+  'route': 'Route',
+  'service': 'Service',
+  'consumer': 'Consumer',
   'consumer-group': 'Consumer Group',
-  global: 'Global',
+  'global': 'Global',
 };
 
 const ACTION_CLASS = 'rounded-xs px-2 py-1 text-xs text-(--hl) hover:bg-(--hl-xs) hover:text-(--color-font)';
@@ -229,7 +229,7 @@ export const RequestPluginsTab = ({ activeRequest, activeWorkspace, activeProjec
         }
         detail={
           missingAuth
-            ? 'Configure a personal access token in Kong Konnect settings, then retry.'
+            ? 'Sign in Kong API Gateway or configure a personal access token in Kong Konnect settings, then retry.'
             : (error ?? 'Konnect did not return an error message.')
         }
         onRetry={refresh}
