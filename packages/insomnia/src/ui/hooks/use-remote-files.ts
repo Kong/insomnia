@@ -17,8 +17,8 @@ const remoteBackendProjectsKey = (organizationId: string) => ['remote-backend-pr
  * project route, parent of both the sidebar and the project view) — never per consumer.
  *
  * Centralizing it there (instead of inside useRemoteBackendProjects) buys a single subscription
- * regardless of how many components read the data. The default staleTime already refetches on
- * mount, but a consumer that stays mounted won't refetch on its own when the data changes remotely
+ * regardless of how many components read the data. The default staleTime refetches on mount once
+ * the data is older than it, but a consumer that stays mounted won't refetch on its own when the data changes remotely
  * (SSE) or after a local pull; this invalidation is what forces those live consumers to refresh.
  */
 export function useRemoteBackendProjectsInvalidation(organizationId: string): void {

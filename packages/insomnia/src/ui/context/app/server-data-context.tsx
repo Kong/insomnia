@@ -6,11 +6,19 @@ import React, { createContext, type PropsWithChildren, useContext, useState } fr
 // refetch when their key changes (e.g. switching organization) rather than
 // being pushed updates from `db.changes`. Network-appropriate defaults live
 // here so future server queries inherit them.
+//
+// A short default `staleTime` dedupes bursts of observer mounts on the same key (e.g. a hook read by
+// every editor), which would otherwise each trigger a refetch. It does not delay refreshes driven by
+// a key change (a new key has no data) or by `invalidateQueries`. A query that must refetch on every
+// mount opts in with `staleTime: 0`.
+const SERVER_DATA_DEFAULT_STALE_TIME_MS = 60 * 1000;
+
 const createServerDataQueryClient = () =>
   new QueryClient({
     defaultOptions: {
       queries: {
         retry: 2,
+        staleTime: SERVER_DATA_DEFAULT_STALE_TIME_MS,
         refetchOnWindowFocus: false,
       },
     },
