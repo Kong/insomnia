@@ -113,8 +113,7 @@ export interface KonnectFetchOptions {
   maxRateLimitRetries?: number;
 }
 
-// The single entrance for Konnect API calls: resolves the token on every attempt, replaces it once on a 401
-// and backs off on a 429.
+// The single entrance for Konnect API calls: resolves the token on every attempt, replaces it once on a 401 for oauth token and backs off on a 429.
 export async function fetchWithRetry(
   url: string,
   tokenSource: TokenSource,
