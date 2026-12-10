@@ -49,7 +49,7 @@ export const KonnectSettingsModal = ({
   const konnectOrganizationId = getKonnectOrganizationIdForAccount(userSession.accountId);
 
   const [method, setMethod] = useState<'oauth' | 'pat'>(settings.hasKonnectPat ? 'pat' : 'oauth');
-  // Konnect OAuth token status: 'none' | 'valid' | 'invalid'
+  // Konnect OAuth token status: 'none' | 'valid' | 'expired'
   const [oauthState, setOauthState] = useState<OAuthTokenState>('none');
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [oauthError, setOauthError] = useState<string | null>(null);
@@ -190,7 +190,6 @@ export const KonnectSettingsModal = ({
     }
   };
 
-  // Remove the credential for the active tab. Synced projects are deleted only when it was the last one.
   const handleDisconnect = async () => {
     setIsDisconnecting(true);
     try {
