@@ -43,7 +43,9 @@ export function useKonnectDebuggerSession({
       const konnectCredential = await getKonnectCredential(accountId);
       setHasCredential(!!konnectCredential);
     } catch {
-      setHasCredential(false);
+      // A failed check  doesn't prove there is no credential.
+      // Leave the queries enabled so they surface the real error and can be retried.
+      setHasCredential(true);
     } finally {
       setIsCheckingAccessToken(false);
     }
