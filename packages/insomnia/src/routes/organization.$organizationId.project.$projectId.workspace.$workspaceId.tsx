@@ -10,7 +10,6 @@ import type {
   Project,
   Request,
   RequestGroup,
-  RequestGroupMeta,
   RequestMeta,
   SocketIORequest,
   SocketIORequestMeta,
@@ -41,7 +40,12 @@ import type { Route } from './+types/organization.$organizationId.project.$proje
 
 const { isRequestGroup } = models.requestGroup;
 
-export type Collection = Child[];
+// The loader's tree only carries what its readers use (`doc` and `ancestors`); the
+// sidebar derives `collapsed`/`hidden` itself via `flattenCollectionChildren`.
+export interface CollectionItem extends Omit<Child, 'collapsed' | 'hidden' | 'children'> {
+  children: CollectionItem[];
+}
+export type Collection = CollectionItem[];
 
 export interface WorkspaceLoaderData {
   workspaces: Workspace[];
@@ -60,7 +64,6 @@ export interface WorkspaceLoaderData {
   clientCertificates: ClientCertificate[];
   caCertificate: CaCertificate | null;
   projects: Project[];
-  requestTree: Child[];
   grpcRequests: GrpcRequest[];
   collection: Collection;
 }
@@ -206,48 +209,32 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
     | WebSocketRequestMeta
     | SocketIORequestMeta
   )[];
-  const requestGroupMetas = (await database.find(models.requestGroupMeta.type, {
-    parentId: { $in: listOfParentIds },
-  })) as RequestGroupMeta[];
   // second recursion to build the tree
   const getCollectionTree = async ({
     parentId,
     level,
-    parentIsCollapsed,
     ancestors,
   }: {
     parentId: string;
     level: number;
-    parentIsCollapsed: boolean;
     ancestors: string[];
-  }): Promise<Child[]> => {
+  }): Promise<CollectionItem[]> => {
     const levelReqs = allRequests.filter(r => r.parentId === parentId);
 
-    // parentIsCollapsed is always false if filter is set.
-    // so child.collapsed is always false and child.hidden is definitely determined by filter
-    const childrenWithChildren: Child[] = await Promise.all(
-      levelReqs.sort(sortFunction).map(async (doc): Promise<Child> => {
-        const hidden = parentIsCollapsed;
-
+    const childrenWithChildren: CollectionItem[] = await Promise.all(
+      levelReqs.sort(sortFunction).map(async (doc): Promise<CollectionItem> => {
         const pinned = (!isRequestGroup(doc) && allRequestMetas.find(m => m.parentId === doc._id)?.pinned) || false;
-        const collapsed =
-          parentIsCollapsed ||
-          (isRequestGroup(doc) && requestGroupMetas.find(m => m.parentId === doc._id)?.collapsed) ||
-          false;
 
         const docAncestors = [...ancestors, parentId];
 
         return {
           doc,
           pinned,
-          collapsed,
-          hidden,
           level,
           ancestors: docAncestors,
           children: await getCollectionTree({
             parentId: doc._id,
             level: level + 1,
-            parentIsCollapsed: collapsed,
             ancestors: docAncestors,
           }),
         };
@@ -260,7 +247,6 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
   const requestTree = await getCollectionTree({
     parentId: activeWorkspace._id,
     level: 0,
-    parentIsCollapsed: false,
     ancestors: [],
   });
 
@@ -268,7 +254,7 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
     const collection: Collection = [];
     const tree = requestTree;
 
-    const build = (node: Child) => {
+    const build = (node: CollectionItem) => {
       if (isRequestGroup(node.doc)) {
         collection.push(node);
         node.children.forEach(child => build(child));
@@ -304,21 +290,6 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
 
   const collection = flattenTree();
 
-  // If there is a filter then we need to show all the parents of the requests that are not hidden.
-  collection.forEach(node => {
-    const ancestors = node.ancestors || [];
-
-    if (!node.hidden) {
-      ancestors.forEach(ancestorId => {
-        const ancestor = collection.find(n => n.doc._id === ancestorId);
-
-        if (ancestor) {
-          ancestor.hidden = false;
-        }
-      });
-    }
-  });
-
   return {
     workspaces,
     activeWorkspace,
@@ -336,7 +307,6 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
     clientCertificates,
     caCertificate: await services.caCertificate.getByParentId(workspaceId),
     projects,
-    requestTree,
     // TODO: remove this state hack when the grpc responses go somewhere else
     grpcRequests: grpcReqs,
     collection,
