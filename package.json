@@ -79,6 +79,7 @@
     "vitest": "^3.2.4"
   },
   "overrides": {
+    "@kong/icons": "https://registry.npmjs.org/@kong/icons/-/icons-1.65.0.tgz",
     "ajv-draft-04": {
       "ajv": "$ajv"
     },
