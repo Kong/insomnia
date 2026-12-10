@@ -432,36 +432,144 @@ describe('runScriptInQuickJs sendRequest bridge', () => {
 });
 
 describe('runScriptInQuickJs insomnia.test()/pm.test()', () => {
-  it('records pass, fail-with-message, and throw in one requestTestResults array, in order', async () => {
+  // Both forms are common in real scripts: awaiting each test, or registering them and letting the
+  // run wait for them at the end. Results are recorded as tests complete, so without awaits the two
+  // failing tests come first: a test body that throws synchronously is caught straight away, while a
+  // passing one is recorded a microtask later. The hidden window's test.ts produces the same order.
+  it.each([
+    ['awaited', 'await ', ['passes', 'fails with a message', 'throws']],
+    ['not awaited', '', ['fails with a message', 'throws', 'passes']],
+  ])('records pass, fail-with-message, and throw in one requestTestResults array (%s)', async (_, maybeAwait, order) => {
     const context = baseContext();
 
     const result = await runScriptInQuickJs({
       script: `
-        await insomnia.test('passes', () => {
+        ${maybeAwait}insomnia.test('passes', () => {
           insomnia.expect(200).to.eql(200);
         });
-        await insomnia.test('fails with a message', () => {
+        ${maybeAwait}insomnia.test('fails with a message', () => {
           insomnia.expect(199).to.eql(200);
         });
-        await insomnia.test('throws', () => {
+        ${maybeAwait}insomnia.test('throws', () => {
           throw new Error('boom');
         });
       `,
       context,
     });
 
-    expect(result.requestTestResults).toHaveLength(3);
-    expect(result.requestTestResults?.[0]).toMatchObject({ testCase: 'passes', status: 'passed' });
-    expect(result.requestTestResults?.[1]).toMatchObject({
-      testCase: 'fails with a message',
+    expect(result.requestTestResults?.map(r => r.testCase)).toEqual(order);
+    const byName = Object.fromEntries((result.requestTestResults ?? []).map(r => [r.testCase, r]));
+    expect(byName.passes).toMatchObject({ status: 'passed' });
+    expect(byName['fails with a message']).toMatchObject({
       status: 'failed',
       errorMessage: expect.stringContaining('expected 199 to deeply equal 200'),
     });
-    expect(result.requestTestResults?.[2]).toMatchObject({
-      testCase: 'throws',
+    expect(byName.throws).toMatchObject({
       status: 'failed',
       errorMessage: expect.stringContaining('boom'),
     });
+  });
+
+  it('records results in completion order, like the hidden-window test.ts', async () => {
+    const result = await runScriptInQuickJs({
+      script: `
+        insomnia.test('registered first, finishes last', async () => {
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        insomnia.test('registered second, finishes first', () => {});
+      `,
+      context: baseContext(),
+    });
+
+    expect(result.requestTestResults?.map(r => r.testCase)).toEqual([
+      'registered second, finishes first',
+      'registered first, finishes last',
+    ]);
+  });
+
+  it('records an async test that fails after an await', async () => {
+    const result = await runScriptInQuickJs({
+      script: `
+        insomnia.test('fails after an await', async () => {
+          await Promise.resolve();
+          insomnia.expect(1).to.equal(2);
+        });
+      `,
+      context: baseContext(),
+    });
+
+    expect(result.requestTestResults).toEqual([
+      expect.objectContaining({
+        testCase: 'fails after an await',
+        status: 'failed',
+        errorMessage: expect.stringContaining('expected 1 to equal 2'),
+      }),
+    ]);
+  });
+
+  it('records tests from every level of a script joined from collection, folder and request scripts', async () => {
+    // The shape network.ts builds: each ancestor's script wrapped in its own async function, awaited
+    // in order, from the collection down to the request.
+    const levelScripts = [
+      `insomnia.test('collection', () => {});`,
+      `insomnia.test('folder', () => {});`,
+      `await insomnia.test('request', () => {});`,
+    ];
+    const script = levelScripts
+      .map(
+        (levelScript, i) => `const fn${i} = async ()=>{
+        ${levelScript}
+      }
+      await fn${i}();
+  `,
+      )
+      .join('\n');
+
+    const result = await runScriptInQuickJs({ script, context: baseContext() });
+
+    expect(result.requestTestResults?.map(r => r.testCase)).toEqual(['collection', 'folder', 'request']);
+  });
+
+  it('records a test registered from inside another test', async () => {
+    const result = await runScriptInQuickJs({
+      script: `
+        insomnia.test('outer', () => {
+          insomnia.test('inner', () => {});
+        });
+      `,
+      context: baseContext(),
+    });
+
+    expect(result.requestTestResults?.map(r => r.testCase).sort()).toEqual(['inner', 'outer']);
+    expect(result.requestTestResults?.every(r => r.status === 'passed')).toBe(true);
+  });
+
+  it('records a test whose second argument is not a function as failed', async () => {
+    const result = await runScriptInQuickJs({
+      script: `insomnia.test('no body', 'not a function');`,
+      context: baseContext(),
+    });
+
+    // The TypeError text comes from the engine, so it differs from V8's in the hidden window; only
+    // the error type is asserted.
+    expect(result.requestTestResults).toEqual([
+      expect.objectContaining({ testCase: 'no body', status: 'failed', errorMessage: expect.stringMatching(/TypeError/) }),
+    ]);
+  });
+
+  it('fails the run without reporting results when the script throws after registering tests', async () => {
+    // The hidden window does the same: a script error fails the run, and its test results are not
+    // reported.
+    await expect(
+      runScriptInQuickJs({
+        script: `
+          await insomnia.test('registered before the error', () => {});
+          throw new Error('after the test');
+        `,
+        context: baseContext(),
+      }),
+    ).rejects.toThrow('after the test');
   });
 
   it('$ is a Postman-compat alias, and pm-style chai chains work: type/length/include/oneOf/below/keys/property', async () => {
@@ -707,6 +815,24 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
       context: baseContext(),
     });
     expect((laterResult.environment.data as Record<string, unknown>).ranCleanly).toBe(true);
+  });
+
+  it('waits for a test that awaits a sendRequest in its body', async () => {
+    stubSlowFetch(50);
+
+    const result = await run({
+      script: `
+        insomnia.test('awaits a request', async () => {
+          const response = await insomnia.sendRequest('https://example.com');
+          insomnia.expect(response.body).to.equal('late');
+        });
+      `,
+      context: baseContext(),
+    });
+
+    expect(result.requestTestResults).toEqual([
+      expect.objectContaining({ testCase: 'awaits a request', status: 'passed' }),
+    ]);
   });
 
   it('records a test registered from a sendRequest callback, after the script body finished', async () => {
@@ -1035,4 +1161,35 @@ describe('runScriptInQuickJs deep-recursion handling (runtime stack-size limit)'
     });
     expect((result.environment.data as Record<string, unknown>).ok).toBe(2);
   });
+});
+
+describe('runScriptInQuickJs repeated runs', () => {
+  // The collection runner executes the script once per iteration, each in a fresh VM on the same WASM
+  // module, so state must not leak or accumulate from one run to the next.
+  it('stays correct and fault-free across 100 consecutive runs', async () => {
+    const faults: Error[] = [];
+
+    for (let i = 0; i < 100; i++) {
+      const result = await runScriptInQuickJs({
+        script: `
+          insomnia.test('passes', () => { insomnia.expect(${i}).to.equal(${i}); });
+          insomnia.test('fails', () => { insomnia.expect(${i}).to.equal(-1); });
+          await insomnia.test('async', async () => { await Promise.resolve(); });
+          insomnia.environment.set('iteration', ${i});
+        `,
+        context: baseContext(),
+        onEngineFault: err => faults.push(err),
+      });
+
+      // Completion order, as in the hidden window: the synchronous failure is recorded first.
+      expect(result.requestTestResults?.map(r => `${r.testCase}:${r.status}`)).toEqual([
+        'fails:failed',
+        'passes:passed',
+        'async:passed',
+      ]);
+      expect((result.environment.data as Record<string, unknown>).iteration).toBe(i);
+    }
+
+    expect(faults).toEqual([]);
+  }, 60_000);
 });
