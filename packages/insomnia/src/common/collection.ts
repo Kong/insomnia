@@ -48,9 +48,11 @@ export function flattenCollectionChildren(
     const { doc, level, parentIsCollapsed, ancestors } = stack.pop()!;
     const hidden = parentIsCollapsed;
     const pinned = (!isRequestGroup(doc) && allRequestMetas.find(m => m.parentId === doc._id)?.pinned) || false;
+    // A folder without a meta has never been toggled locally (e.g. it came from an import, git clone/pull or sync),
+    // so it starts collapsed to avoid opening a large tree. Folders created in the app write an expanded meta.
     const collapsed =
       parentIsCollapsed ||
-      (isRequestGroup(doc) && (requestGroupMetas.find(m => m.parentId === doc._id)?.collapsed ?? false)) ||
+      (isRequestGroup(doc) && (requestGroupMetas.find(m => m.parentId === doc._id)?.collapsed ?? true)) ||
       false;
 
     collection.push({ doc, pinned, collapsed, hidden, level, ancestors, children: [] });
