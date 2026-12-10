@@ -602,6 +602,25 @@ describe('runScriptInQuickJs insomnia.test()/pm.test()', () => {
     expect((result.environment.data as Record<string, unknown>).skipReturnsPromise).toBe(true);
   });
 
+  it("times a test with the host's performance.now(), like the hidden-window test.ts", async () => {
+    // Each host call advances the clock by a fraction of a millisecond. Date.now() could only ever
+    // report whole milliseconds, so an exact fractional result shows the bridged clock is used.
+    let clock = 1000;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 0.25));
+    try {
+      const result = await runScriptInQuickJs({
+        script: `await insomnia.test('timed', () => {});`,
+        context: baseContext(),
+      });
+
+      expect(result.requestTestResults).toEqual([
+        expect.objectContaining({ testCase: 'timed', status: 'passed', executionTime: 0.25 }),
+      ]);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
   it.each([
     ['a non-array', `globalThis.__testResults = 'oops';`],
     ['an array of non-objects', `globalThis.__testResults = [1, 'two'];`],

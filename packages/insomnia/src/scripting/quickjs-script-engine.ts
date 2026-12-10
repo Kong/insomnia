@@ -31,6 +31,8 @@ import { CHAI_FACTORY_SOURCE } from '../templating/sandbox/vendored/chai.generat
  * path byte-for-byte instead of a hand-rolled reimplementation), and `requestTestResults` is built up
  * in a VM-side array in the same `{testCase, status, executionTime, errorMessage, category}` shape
  * `insomnia-scripting-environment/src/objects/test.ts` produces, read back out after the task settles.
+ * `executionTime` is measured with the host's `performance.now()`, as that file does (see
+ * `installClock`).
  *
  * A script can register work it doesn't await — `insomnia.sendRequest(url, callback)` returns
  * `undefined`, so a script using it reaches the end of its body with the request still in flight.
@@ -87,6 +89,7 @@ export const runScriptInQuickJs = async ({
     installKeyValueBridge(vm, '__envGet', '__envSet', environmentData);
     installKeyValueBridge(vm, '__varGet', '__varSet', variablesData);
     installSendRequestBridge(vm, bridgeCalls, authToken);
+    installClock(vm);
     setGlobalString(vm, '__requestJSON', JSON.stringify(context.request ?? {}));
 
     evalOrThrow(vm, BOOTSTRAP, '<quickjs-script-bootstrap>');
@@ -228,17 +231,23 @@ globalThis.__testResults = [];
 // run ends. There is no globalThis.pm alias here, matching the hidden-window sandbox — only
 // insomnia and $ Postman-compat alias exist there too (see run-script.ts).
 globalThis.__testPromises = [];
+// Captured in a closure and then removed from globalThis, so the user script cannot reach it under
+// that name. A top-level const would not do: it stays visible to the user script, which runs later
+// in the same realm.
+(() => {
+const now = globalThis.__perfNow;
+delete globalThis.__perfNow;
 globalThis.insomnia.test = (msg, fn) => {
   const testPromise = (async () => {
-    const started = Date.now();
+    const started = now();
     try {
       await fn();
-      globalThis.__testResults.push({ testCase: msg, status: 'passed', executionTime: Date.now() - started, category: 'unknown' });
+      globalThis.__testResults.push({ testCase: msg, status: 'passed', executionTime: now() - started, category: 'unknown' });
     } catch (e) {
       globalThis.__testResults.push({
         testCase: msg,
         status: 'failed',
-        executionTime: Date.now() - started,
+        executionTime: now() - started,
         // Matches insomnia-scripting-environment/src/objects/test.ts's template. Unlike that template,
         // reading .actual/.expected is guarded: a script can throw anything, and while property access
         // on a string or number just yields undefined, on null/undefined it throws inside this catch,
@@ -254,6 +263,7 @@ globalThis.insomnia.test = (msg, fn) => {
   globalThis.__testPromises.push(testPromise);
   return testPromise;
 };
+})();
 // Async so it returns a promise, like the hidden-window insomnia.test.skip(); the result is still
 // recorded synchronously, and there is nothing to wait for, so it is not added to __testPromises.
 globalThis.insomnia.test.skip = async (msg) => {
@@ -526,6 +536,19 @@ const installKeyValueBridge = (
     }
   });
   setGlobal(vm, setName, setFn);
+};
+
+/**
+ * Registers `__perfNow()`, the host's `performance.now()`, which BOOTSTRAP captures for timing
+ * `insomnia.test()` and then removes from globalThis.
+ *
+ * The VM has no `performance` global. Its `Date.now()` only resolves whole milliseconds, so most
+ * tests would report an `executionTime` of 0, which the Test Results pane renders as "< 0.1". The
+ * hidden window's `test.ts` uses `performance.now()`, so this keeps the two engines' values
+ * comparable. A call crosses the bridge in about 2 µs, well below the pane's 0.1 ms resolution.
+ */
+const installClock = (vm: QuickJSContext): void => {
+  setGlobal(vm, '__perfNow', vm.newFunction('__perfNow', () => vm.newNumber(performance.now())));
 };
 
 const setGlobal = (vm: QuickJSContext, name: string, handle: QuickJSHandle): void => {
