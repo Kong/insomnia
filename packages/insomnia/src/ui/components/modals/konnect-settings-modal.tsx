@@ -68,7 +68,6 @@ export const KonnectSettingsModal = ({
   const hasStoredPat = settings.hasKonnectPat && patStatus !== 'invalid';
   const isPatShadowedByOAuth = hasStoredPat && oauthState === 'valid';
   const isPatUnchanged = hasStoredPat && pat.trim() === connectedPat.trim();
-  const otherMethodRemains = method === 'oauth' ? settings.hasKonnectPat : oauthState === 'valid';
   // Dev only, and irrelevant when the modal just refreshes the PAT (no sync runs).
   const showProjectFilter = isDevelopment() && !onlyUpdateKonnectAuth;
 
@@ -97,7 +96,7 @@ export const KonnectSettingsModal = ({
       return { valid: false, error: result.error };
     }
     await persist?.();
-    await services.settings.patch({ ...extraSettings, konnectOrganizationId: orgId ?? null });
+    patchSettings({ ...extraSettings, konnectOrganizationId: orgId ?? null });
     uiEventBus.emit(KONNECT_AUTH_CHANGE, accessToken);
     if (!onlyUpdateKonnectAuth) {
       uiEventBus.emit(KONNECT_SYNC_TRIGGER, orgId ?? null);
@@ -106,7 +105,7 @@ export const KonnectSettingsModal = ({
     return { valid: true };
   };
 
-  // On mount: if a PAT is already stored, load it into the input field.
+  // If a PAT is already stored, load it into the input field.
   useEffect(() => {
     if (settings.hasKonnectPat) {
       window.main.secretStorage.getSecret('konnectPat').then(secret => {
@@ -116,7 +115,10 @@ export const KonnectSettingsModal = ({
         }
       });
     }
-    // OAuth is preferred over PAT when both are set up, so open on its tab when it is usable.
+  }, [settings.hasKonnectPat]);
+
+  // OAuth is preferred over PAT when both are set up, so open on its tab when it is usable.
+  useEffect(() => {
     window.main.konnectOAuth
       .getTokenStatus(konnectOrganizationId)
       .then(({ state }) => {
@@ -126,7 +128,7 @@ export const KonnectSettingsModal = ({
         }
       })
       .catch(() => {});
-  }, [konnectOrganizationId, settings.hasKonnectPat]);
+  }, [konnectOrganizationId]);
 
   // Sign in through the default browser, verify the token works, and trigger an initial sync.
   const handleOAuthSignIn = async () => {
@@ -221,6 +223,7 @@ export const KonnectSettingsModal = ({
     event.preventDefault();
     await window.main.secretStorage.deleteSecret('konnectPat');
     patchSettings({ hasKonnectPat: false });
+    uiEventBus.emit(KONNECT_AUTH_CHANGE, '');
     setPat('');
     setConnectedPat('');
     setPatStatus('idle');
@@ -287,13 +290,7 @@ export const KonnectSettingsModal = ({
                       isDisabled={isDisconnecting}
                       onPress={handleDisconnect}
                     >
-                      {isDisconnecting ? (
-                        <Icon icon="spinner" className="animate-spin" />
-                      ) : otherMethodRemains ? (
-                        'Disconnect'
-                      ) : (
-                        'Disconnect & delete data'
-                      )}
+                      {isDisconnecting ? <Icon icon="spinner" className="animate-spin" /> : 'Disconnect & delete data'}
                     </Button>
                   </div>
                 </>
@@ -360,7 +357,7 @@ export const KonnectSettingsModal = ({
                             'Sign in & Sync'
                           )}
                         </Button>
-                        {oauthState !== 'none' && (
+                        {oauthState !== 'none' && !onlyUpdateKonnectAuth && (
                           <Button
                             className="rounded-xs px-3 py-1.5 text-sm text-(--color-font) hover:bg-(--hl-xs)"
                             onPress={() => setShowDisconnectConfirm(true)}
@@ -459,7 +456,7 @@ export const KonnectSettingsModal = ({
                             'Connect & Sync'
                           )}
                         </Button>
-                        {hasStoredPat && (
+                        {hasStoredPat && !onlyUpdateKonnectAuth && (
                           <Button
                             className="rounded-xs px-3 py-1.5 text-sm text-(--color-font) hover:bg-(--hl-xs)"
                             onPress={() => setShowDisconnectConfirm(true)}
