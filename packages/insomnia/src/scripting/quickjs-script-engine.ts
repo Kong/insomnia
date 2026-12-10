@@ -23,9 +23,9 @@ import { CHAI_FACTORY_SOURCE } from '../templating/sandbox/vendored/chai.generat
  * only `code`/`status`/`headers`/`body`/`responseTime`/`json()`/`text()` (no `originalRequest`). Full
  * parity with the hidden-window `Response` class is deferred.
  *
- * insomnia.test() (aka `pm.test()`, the Postman-compat name it's commonly called by — there is no
- * `pm` global here, matching the hidden-window sandbox, which has none either) runs entirely inside
- * the VM: `insomnia.expect` is the real `chai` library
+ * insomnia.test() (there is no `pm` global and so no `pm.test()` here, matching the hidden-window
+ * sandbox, which has none either) runs entirely inside the VM: `insomnia.expect` is the real `chai`
+ * library
  * (vendored the same way as the template-tag sandbox's M3 npm libs — see
  * `../templating/sandbox/vendored/chai.generated.ts` — so assertion messages match the hidden-window
  * path byte-for-byte instead of a hand-rolled reimplementation), and `requestTestResults` is built up
@@ -251,7 +251,7 @@ globalThis.insomnia.test = (msg, fn) => {
         // Matches insomnia-scripting-environment/src/objects/test.ts's template. Unlike that template,
         // reading .actual/.expected is guarded: a script can throw anything, and while property access
         // on a string or number just yields undefined, on null/undefined it throws inside this catch,
-        // which would reject the test's promise and fail the whole run at the Promise.all below.
+        // which would reject the test's promise, and its result would be lost.
         errorMessage:
           'error: ' + e +
           ' | ACTUAL: ' + (e == null ? undefined : e.actual) +
@@ -275,7 +275,9 @@ globalThis.$ = globalThis.insomnia;
 const wrapUserScript = (script: string): string => `
 globalThis.__task = (async () => {
   ${script}
-  await Promise.all(globalThis.__testPromises);
+  // allSettled, as in test.ts's waitForAllTestsDone(). A test's promise does not reject today, since
+  // insomnia.test() records every failure, so this matches Promise.all in behavior.
+  await Promise.allSettled(globalThis.__testPromises);
 })();
 `;
 
@@ -286,10 +288,21 @@ const readTestResults = (vm: QuickJSContext): RequestContext['requestTestResults
   handle.dispose();
   // `__testResults` is an ordinary VM global, so a script can overwrite it. Check the shape here, on
   // the host side, before it reaches network.ts (which maps over it) and the Test Results pane.
-  const isListOfObjects =
-    Array.isArray(results) &&
-    results.every(result => result !== null && typeof result === 'object' && !Array.isArray(result));
-  if (!isListOfObjects) {
+  // `testCase` is not type-checked: insomnia.test() records the name it is given unchanged, as the
+  // hidden-window test.ts does.
+  const isValidResult = (result: unknown): boolean => {
+    if (result === null || typeof result !== 'object' || Array.isArray(result)) {
+      return false;
+    }
+    const { status, executionTime, errorMessage, category } = result as Record<string, unknown>;
+    return (
+      (status === 'passed' || status === 'failed' || status === 'skipped') &&
+      typeof executionTime === 'number' &&
+      (errorMessage === undefined || typeof errorMessage === 'string') &&
+      (category === 'unknown' || category === 'pre-request' || category === 'after-response')
+    );
+  };
+  if (!Array.isArray(results) || !results.every(isValidResult)) {
     throw new Error('The script overwrote the insomnia.test() results, so they cannot be reported.');
   }
   return results as RequestContext['requestTestResults'];

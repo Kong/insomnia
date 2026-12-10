@@ -431,7 +431,7 @@ describe('runScriptInQuickJs sendRequest bridge', () => {
   });
 });
 
-describe('runScriptInQuickJs insomnia.test()/pm.test()', () => {
+describe('runScriptInQuickJs insomnia.test()', () => {
   // Both forms are common in real scripts: awaiting each test, or registering them and letting the
   // run wait for them at the end. Results are recorded as tests complete, so without awaits the two
   // failing tests come first: a test body that throws synchronously is caught straight away, while a
@@ -572,7 +572,7 @@ describe('runScriptInQuickJs insomnia.test()/pm.test()', () => {
     ).rejects.toThrow('after the test');
   });
 
-  it('$ is a Postman-compat alias, and pm-style chai chains work: type/length/include/oneOf/below/keys/property', async () => {
+  it('$ is a Postman-compat alias, and chai chains work: type/length/include/oneOf/below/keys/property', async () => {
     const context = baseContext();
 
     const result = await runScriptInQuickJs({
@@ -650,7 +650,7 @@ describe('runScriptInQuickJs insomnia.test()/pm.test()', () => {
     expect((laterResult.environment.data as Record<string, unknown>).ranCleanly).toBe(true);
   });
 
-  it('never populates requestTestResults when the script throws before registering any test', async () => {
+  it('fails the run when the script throws before registering any test', async () => {
     const context = baseContext();
 
     await expect(
@@ -732,6 +732,15 @@ describe('runScriptInQuickJs insomnia.test()/pm.test()', () => {
   it.each([
     ['a non-array', `globalThis.__testResults = 'oops';`],
     ['an array of non-objects', `globalThis.__testResults = [1, 'two'];`],
+    ['an array of empty objects', `globalThis.__testResults = [{}];`],
+    [
+      'a result with an unknown status',
+      `globalThis.__testResults = [{ testCase: 't', status: 'ok', executionTime: 0, category: 'unknown' }];`,
+    ],
+    [
+      'a result with a non-string errorMessage',
+      `globalThis.__testResults = [{ testCase: 't', status: 'failed', executionTime: 0, errorMessage: {}, category: 'unknown' }];`,
+    ],
   ])('fails the run with a clear error when the script overwrites the test results with %s', async (_, script) => {
     await expect(runScriptInQuickJs({ script, context: baseContext() })).rejects.toThrow(
       'The script overwrote the insomnia.test() results, so they cannot be reported.',
