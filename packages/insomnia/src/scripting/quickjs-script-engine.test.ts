@@ -175,6 +175,8 @@ describe('runScriptInQuickJs', () => {
       '__task',
       'insomnia',
       '$',
+      '__testResults',
+      '__testPromises',
     ]);
     const unexpectedGlobals = (data.sandboxGlobalNames as string[]).filter(
       name => !baseline.has(name) && !ALLOWED_EXTRA_GLOBALS.has(name),
@@ -429,6 +431,323 @@ describe('runScriptInQuickJs sendRequest bridge', () => {
   });
 });
 
+describe('runScriptInQuickJs insomnia.test()', () => {
+  // Both forms are common in real scripts: awaiting each test, or registering them and letting the
+  // run wait for them at the end. Results are recorded as tests complete, so without awaits the two
+  // failing tests come first: a test body that throws synchronously is caught straight away, while a
+  // passing one is recorded a microtask later. The hidden window's test.ts produces the same order.
+  it.each([
+    ['awaited', 'await ', ['passes', 'fails with a message', 'throws']],
+    ['not awaited', '', ['fails with a message', 'throws', 'passes']],
+  ])('records pass, fail-with-message, and throw in one requestTestResults array (%s)', async (_, maybeAwait, order) => {
+    const context = baseContext();
+
+    const result = await runScriptInQuickJs({
+      script: `
+        ${maybeAwait}insomnia.test('passes', () => {
+          insomnia.expect(200).to.eql(200);
+        });
+        ${maybeAwait}insomnia.test('fails with a message', () => {
+          insomnia.expect(199).to.eql(200);
+        });
+        ${maybeAwait}insomnia.test('throws', () => {
+          throw new Error('boom');
+        });
+      `,
+      context,
+    });
+
+    expect(result.requestTestResults?.map(r => r.testCase)).toEqual(order);
+    const byName = Object.fromEntries((result.requestTestResults ?? []).map(r => [r.testCase, r]));
+    expect(byName.passes).toMatchObject({ status: 'passed' });
+    expect(byName['fails with a message']).toMatchObject({
+      status: 'failed',
+      errorMessage: expect.stringContaining('expected 199 to deeply equal 200'),
+    });
+    expect(byName.throws).toMatchObject({
+      status: 'failed',
+      errorMessage: expect.stringContaining('boom'),
+    });
+  });
+
+  it('records results in completion order, like the hidden-window test.ts', async () => {
+    const result = await runScriptInQuickJs({
+      script: `
+        insomnia.test('registered first, finishes last', async () => {
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        insomnia.test('registered second, finishes first', () => {});
+      `,
+      context: baseContext(),
+    });
+
+    expect(result.requestTestResults?.map(r => r.testCase)).toEqual([
+      'registered second, finishes first',
+      'registered first, finishes last',
+    ]);
+  });
+
+  it('records an async test that fails after an await', async () => {
+    const result = await runScriptInQuickJs({
+      script: `
+        insomnia.test('fails after an await', async () => {
+          await Promise.resolve();
+          insomnia.expect(1).to.equal(2);
+        });
+      `,
+      context: baseContext(),
+    });
+
+    expect(result.requestTestResults).toEqual([
+      expect.objectContaining({
+        testCase: 'fails after an await',
+        status: 'failed',
+        errorMessage: expect.stringContaining('expected 1 to equal 2'),
+      }),
+    ]);
+  });
+
+  it('records tests from every level of a script joined from collection, folder and request scripts', async () => {
+    // The shape network.ts builds: each ancestor's script wrapped in its own async function, awaited
+    // in order, from the collection down to the request.
+    const levelScripts = [
+      `insomnia.test('collection', () => {});`,
+      `insomnia.test('folder', () => {});`,
+      `await insomnia.test('request', () => {});`,
+    ];
+    const script = levelScripts
+      .map(
+        (levelScript, i) => `const fn${i} = async ()=>{
+        ${levelScript}
+      }
+      await fn${i}();
+  `,
+      )
+      .join('\n');
+
+    const result = await runScriptInQuickJs({ script, context: baseContext() });
+
+    expect(result.requestTestResults?.map(r => r.testCase)).toEqual(['collection', 'folder', 'request']);
+  });
+
+  it('records a test registered from inside another test', async () => {
+    const result = await runScriptInQuickJs({
+      script: `
+        insomnia.test('outer', () => {
+          insomnia.test('inner', () => {});
+        });
+      `,
+      context: baseContext(),
+    });
+
+    expect(result.requestTestResults?.map(r => r.testCase).sort()).toEqual(['inner', 'outer']);
+    expect(result.requestTestResults?.every(r => r.status === 'passed')).toBe(true);
+  });
+
+  it('records a test whose second argument is not a function as failed', async () => {
+    const result = await runScriptInQuickJs({
+      script: `insomnia.test('no body', 'not a function');`,
+      context: baseContext(),
+    });
+
+    // The TypeError text comes from the engine, so it differs from V8's in the hidden window; only
+    // the error type is asserted.
+    expect(result.requestTestResults).toEqual([
+      expect.objectContaining({ testCase: 'no body', status: 'failed', errorMessage: expect.stringMatching(/TypeError/) }),
+    ]);
+  });
+
+  it('fails the run without reporting results when the script throws after registering tests', async () => {
+    // The hidden window does the same: a script error fails the run, and its test results are not
+    // reported.
+    await expect(
+      runScriptInQuickJs({
+        script: `
+          await insomnia.test('registered before the error', () => {});
+          throw new Error('after the test');
+        `,
+        context: baseContext(),
+      }),
+    ).rejects.toThrow('after the test');
+  });
+
+  it('$ is a Postman-compat alias, and chai chains work: type/length/include/oneOf/below/keys/property', async () => {
+    const context = baseContext();
+
+    const result = await runScriptInQuickJs({
+      script: `
+        $.test('happy tests', () => {
+          $.expect(200).to.eql(200);
+          $.expect('uname').to.be.a('string');
+          $.expect('a').to.have.lengthOf(1);
+          $.expect('xxx_customer_id_yyy').to.include('customer_id');
+          $.expect(201).to.be.oneOf([201, 202]);
+          $.expect(199).to.be.below(200);
+          $.expect({ a: 1, b: 2 }).to.have.all.keys('a', 'b');
+          $.expect({ a: 1, b: 2 }).to.have.any.keys('a', 'b');
+          $.expect({ a: 1, b: 2 }).to.not.have.any.keys('c', 'd');
+          $.expect({ a: 1 }).to.have.property('a');
+          $.expect({ a: 1, b: 2 }).to.be.a('object').that.has.all.keys('a', 'b');
+        });
+      `,
+      context,
+    });
+
+    expect(result.requestTestResults).toEqual([
+      expect.objectContaining({ testCase: 'happy tests', status: 'passed' }),
+    ]);
+  });
+
+  it('waits for a test the script body did not await before considering the run done', async () => {
+    const context = baseContext();
+
+    const result = await runScriptInQuickJs({
+      script: `
+        insomnia.test('not awaited', async () => {
+          // QuickJS has no timers bridged in; a few microtask hops stand in for "still pending
+          // when the script body returns" without depending on one.
+          await Promise.resolve().then(() => Promise.resolve()).then(() => Promise.resolve());
+          insomnia.expect(1).to.eql(1);
+        });
+        insomnia.environment.set('reachedEnd', true);
+      `,
+      context,
+    });
+
+    expect((result.environment.data as Record<string, unknown>).reachedEnd).toBe(true);
+    expect(result.requestTestResults).toEqual([expect.objectContaining({ testCase: 'not awaited', status: 'passed' })]);
+  });
+
+  it('records a skipped test without running its body', async () => {
+    const context = baseContext();
+
+    const result = await runScriptInQuickJs({
+      script: `insomnia.test.skip('not run', () => { throw new Error('should never execute'); });`,
+      context,
+    });
+
+    expect(result.requestTestResults).toEqual([
+      expect.objectContaining({ testCase: 'not run', status: 'skipped' }),
+    ]);
+  });
+
+  it('is caught by the script timeout, not a silent hang, when a test never resolves', async () => {
+    const context = baseContext();
+    context.settings = { timeout: 30 } as any;
+
+    await expect(
+      runScriptInQuickJs({
+        script: `insomnia.test('never resolves', () => new Promise(() => {}));`,
+        context,
+      }),
+    ).rejects.toThrow(/Executing script timeout: 30/);
+
+    const laterResult = await runScriptInQuickJs({
+      script: 'insomnia.environment.set("ranCleanly", true);',
+      context: baseContext(),
+    });
+    expect((laterResult.environment.data as Record<string, unknown>).ranCleanly).toBe(true);
+  });
+
+  it('fails the run when the script throws before registering any test', async () => {
+    const context = baseContext();
+
+    await expect(
+      runScriptInQuickJs({
+        script: `
+          throw new Error('top-level failure');
+          insomnia.test('unreachable', () => {});
+        `,
+        context,
+      }),
+    ).rejects.toThrow('top-level failure');
+  });
+
+  it('drops expect()\'s custom-message argument, matching the hidden-window insomnia.expect wrapper', async () => {
+    const result = await runScriptInQuickJs({
+      script: `await insomnia.test('t', () => { insomnia.expect(1, 'custom msg').to.equal(2); });`,
+      context: baseContext(),
+    });
+
+    expect(result.requestTestResults).toEqual([
+      expect.objectContaining({
+        status: 'failed',
+        errorMessage: 'error: AssertionError: expected 1 to equal 2 | ACTUAL: 1 | EXPECTED: 2',
+      }),
+    ]);
+  });
+
+  it('records a test that throws null or undefined as failed instead of failing the run', async () => {
+    const result = await runScriptInQuickJs({
+      script: `
+        insomnia.test('throws null', () => { throw null; });
+        insomnia.test('throws undefined', () => { throw undefined; });
+      `,
+      context: baseContext(),
+    });
+
+    expect(result.requestTestResults).toEqual([
+      expect.objectContaining({
+        testCase: 'throws null',
+        status: 'failed',
+        errorMessage: 'error: null | ACTUAL: undefined | EXPECTED: undefined',
+      }),
+      expect.objectContaining({
+        testCase: 'throws undefined',
+        status: 'failed',
+        errorMessage: 'error: undefined | ACTUAL: undefined | EXPECTED: undefined',
+      }),
+    ]);
+  });
+
+  it('returns a promise from insomnia.test.skip(), like the hidden-window path', async () => {
+    const result = await runScriptInQuickJs({
+      script: `insomnia.environment.set('skipReturnsPromise', insomnia.test.skip('s') instanceof Promise);`,
+      context: baseContext(),
+    });
+
+    expect((result.environment.data as Record<string, unknown>).skipReturnsPromise).toBe(true);
+  });
+
+  it("times a test with the host's performance.now(), like the hidden-window test.ts", async () => {
+    // Each host call advances the clock by a fraction of a millisecond. Date.now() could only ever
+    // report whole milliseconds, so an exact fractional result shows the bridged clock is used.
+    let clock = 1000;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 0.25));
+    try {
+      const result = await runScriptInQuickJs({
+        script: `await insomnia.test('timed', () => {});`,
+        context: baseContext(),
+      });
+
+      expect(result.requestTestResults).toEqual([
+        expect.objectContaining({ testCase: 'timed', status: 'passed', executionTime: 0.25 }),
+      ]);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it.each([
+    ['a non-array', `globalThis.__testResults = 'oops';`],
+    ['an array of non-objects', `globalThis.__testResults = [1, 'two'];`],
+    ['an array of empty objects', `globalThis.__testResults = [{}];`],
+    [
+      'a result with an unknown status',
+      `globalThis.__testResults = [{ testCase: 't', status: 'ok', executionTime: 0, category: 'unknown' }];`,
+    ],
+    [
+      'a result with a non-string errorMessage',
+      `globalThis.__testResults = [{ testCase: 't', status: 'failed', executionTime: 0, errorMessage: {}, category: 'unknown' }];`,
+    ],
+  ])('fails the run with a clear error when the script overwrites the test results with %s', async (_, script) => {
+    await expect(runScriptInQuickJs({ script, context: baseContext() })).rejects.toThrow(
+      'The script overwrote the insomnia.test() results, so they cannot be reported.',
+    );
+  });
+});
+
 /**
  * `vm.newPromise()` allocates three JSValues — the promise plus its `resolve`/`reject` functions —
  * and quickjs-emscripten frees the latter two only from inside `resolve()`/`reject()`. Disposing the
@@ -441,10 +760,21 @@ describe('runScriptInQuickJs sendRequest bridge', () => {
  * same microtask checkpoint as the call, so the deferred is always settled before teardown. These
  * tests deliberately settle the fetch on a *later macrotask* — the only thing real Electron `fetch()`
  * timing adds — and each one aborts the module without the teardown fix in `runScriptInQuickJs`.
+ *
+ * `runScriptInQuickJs` contains that abort — it catches the faulted `vm.dispose()`, still returns
+ * (or rethrows the script's own error), and reports the fault through `onEngineFault` — and a fresh
+ * context on the same module keeps working afterwards. So neither the run's outcome nor a later
+ * run can detect a leaked handle; every run here goes through `run`, which records faults, and
+ * `afterEach` fails the test if any were reported.
  */
 describe('runScriptInQuickJs sendRequest bridge teardown', () => {
+  const faults: Error[] = [];
+  const run = (args: Parameters<typeof runScriptInQuickJs>[0]) =>
+    runScriptInQuickJs({ ...args, onEngineFault: err => faults.push(err) });
+
   afterEach(() => {
     vi.unstubAllGlobals();
+    expect(faults.splice(0)).toEqual([]);
   });
 
   const stubSlowFetch = (delayMs: number) => {
@@ -473,24 +803,67 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     stubSlowFetch(120);
     const context = baseContext();
 
-    // Postman-style fire-and-forget: the script body returns while the request is in flight, but
-    // the run must still wait for it (matching the hidden-window path's `__bridgeSettle__`).
-    const result = await runScriptInQuickJs({
+    // Postman-style fire-and-forget: the callback form returns undefined, so the script body returns
+    // while the request is in flight, but the run must still wait for it (matching the hidden-window
+    // path's `__bridgeSettle__`) and deliver the response to the callback.
+    const result = await run({
       script: `
-        insomnia.sendRequest('https://example.com', () => { insomnia.environment.set('callbackRan', true); });
+        insomnia.sendRequest('https://example.com', (error, response) => {
+          insomnia.environment.set('callbackBody', response.body);
+        });
         insomnia.environment.set('finished', true);
       `,
       context,
     });
 
-    expect(result.environment.data).toMatchObject({ finished: true, callbackRan: true });
+    expect(result.environment.data).toMatchObject({ finished: true, callbackBody: 'late' });
 
     // A later run still works on the same module.
-    const laterResult = await runScriptInQuickJs({
+    const laterResult = await run({
       script: 'insomnia.environment.set("ranCleanly", true);',
       context: baseContext(),
     });
     expect((laterResult.environment.data as Record<string, unknown>).ranCleanly).toBe(true);
+  });
+
+  it('waits for a test that awaits a sendRequest in its body', async () => {
+    stubSlowFetch(50);
+
+    const result = await run({
+      script: `
+        insomnia.test('awaits a request', async () => {
+          const response = await insomnia.sendRequest('https://example.com');
+          insomnia.expect(response.body).to.equal('late');
+        });
+      `,
+      context: baseContext(),
+    });
+
+    expect(result.requestTestResults).toEqual([
+      expect.objectContaining({ testCase: 'awaits a request', status: 'passed' }),
+    ]);
+  });
+
+  it('records a test registered from a sendRequest callback, after the script body finished', async () => {
+    stubSlowFetch(60);
+
+    // The test is registered only once the response lands, long after the `Promise.all` over
+    // `__testPromises` at the end of the script body has resolved, and its body suspends at an
+    // `await`. The drain loop is still running because the request was open, and the job pump that
+    // follows each bridge settle runs the callback and the test body to completion.
+    const result = await run({
+      script: `
+        insomnia.sendRequest('https://example.com', (error, response) => {
+          insomnia.test('late', async () => {
+            await Promise.resolve();
+            insomnia.expect(response.body).to.equal('late');
+          });
+        });
+      `,
+      context: baseContext(),
+    });
+
+    expect(result.requestTestResults).toEqual([expect.objectContaining({ testCase: 'late', status: 'passed' })]);
   });
 
   // INS-3869: an un-awaited async function that awaits sendRequest used to stall forever — the VM
@@ -499,7 +872,7 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     stubSlowFetch(60);
     const context = baseContext();
 
-    const result = await runScriptInQuickJs({
+    const result = await run({
       script: `
         async function testBridge() {
           try {
@@ -531,7 +904,7 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     );
     const context = baseContext();
 
-    const result = await runScriptInQuickJs({
+    const result = await run({
       script: `
         (async () => {
           try {
@@ -553,7 +926,7 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     stubSlowFetch(30);
     const context = baseContext();
 
-    const result = await runScriptInQuickJs({
+    const result = await run({
       script: `
         (async () => {
           await insomnia.sendRequest('https://example.com/one');
@@ -573,17 +946,34 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     context.settings = { timeout: 100 } as any;
 
     await expect(
-      runScriptInQuickJs({
+      run({
         script: `(async () => { await insomnia.sendRequest('https://example.com'); })();`,
         context,
       }),
     ).rejects.toThrow(/Executing script timeout: 100/);
 
-    const laterResult = await runScriptInQuickJs({
+    const laterResult = await run({
       script: 'insomnia.environment.set("ranCleanly", true);',
       context: baseContext(),
     });
     expect((laterResult.environment.data as Record<string, unknown>).ranCleanly).toBe(true);
+  });
+
+  it('aborts the fetch of a sendRequest still outstanding when the run times out', async () => {
+    const fetchMock = stubSlowFetch(5000);
+    const context = baseContext();
+    context.settings = { timeout: 100 } as any;
+
+    await expect(
+      run({
+        script: `insomnia.sendRequest('https://example.com', () => {});`,
+        context,
+      }),
+    ).rejects.toThrow(/Executing script timeout: 100/);
+
+    // The run failed, but the host request it left behind must not keep running unattended.
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.signal?.aborted).toBe(true);
   });
 
   it('tears down cleanly when the deadline fires while a sendRequest is in flight', async () => {
@@ -592,10 +982,10 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     context.settings = { timeout: 100 } as any;
 
     await expect(
-      runScriptInQuickJs({ script: `await insomnia.sendRequest('https://example.com');`, context }),
+      run({ script: `await insomnia.sendRequest('https://example.com');`, context }),
     ).rejects.toThrow(/Executing script timeout: 100/);
 
-    const laterResult = await runScriptInQuickJs({
+    const laterResult = await run({
       script: 'insomnia.environment.set("ranCleanly", true);',
       context: baseContext(),
     });
@@ -629,7 +1019,7 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
     context.settings = { timeout: 100 } as any;
 
     await expect(
-      runScriptInQuickJs({
+      run({
         script: `
           const first = await insomnia.sendRequest('https://example.com/one');
           insomnia.sendRequest('https://example.com/two', () => {});
@@ -639,7 +1029,7 @@ describe('runScriptInQuickJs sendRequest bridge teardown', () => {
       }),
     ).rejects.toThrow(/Executing script timeout: 100/);
 
-    const laterResult = await runScriptInQuickJs({
+    const laterResult = await run({
       script: 'insomnia.environment.set("ranCleanly", true);',
       context: baseContext(),
     });
@@ -780,4 +1170,35 @@ describe('runScriptInQuickJs deep-recursion handling (runtime stack-size limit)'
     });
     expect((result.environment.data as Record<string, unknown>).ok).toBe(2);
   });
+});
+
+describe('runScriptInQuickJs repeated runs', () => {
+  // The collection runner executes the script once per iteration, each in a fresh VM on the same WASM
+  // module, so state must not leak or accumulate from one run to the next.
+  it('stays correct and fault-free across 100 consecutive runs', async () => {
+    const faults: Error[] = [];
+
+    for (let i = 0; i < 100; i++) {
+      const result = await runScriptInQuickJs({
+        script: `
+          insomnia.test('passes', () => { insomnia.expect(${i}).to.equal(${i}); });
+          insomnia.test('fails', () => { insomnia.expect(${i}).to.equal(-1); });
+          await insomnia.test('async', async () => { await Promise.resolve(); });
+          insomnia.environment.set('iteration', ${i});
+        `,
+        context: baseContext(),
+        onEngineFault: err => faults.push(err),
+      });
+
+      // Completion order, as in the hidden window: the synchronous failure is recorded first.
+      expect(result.requestTestResults?.map(r => `${r.testCase}:${r.status}`)).toEqual([
+        'fails:failed',
+        'passes:passed',
+        'async:passed',
+      ]);
+      expect((result.environment.data as Record<string, unknown>).iteration).toBe(i);
+    }
+
+    expect(faults).toEqual([]);
+  }, 60_000);
 });
