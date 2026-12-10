@@ -5,16 +5,12 @@ import type {
   Environment,
   GitRepository,
   GrpcRequest,
-  GrpcRequestMeta,
   MockServer,
   Project,
   Request,
   RequestGroup,
-  RequestMeta,
   SocketIORequest,
-  SocketIORequestMeta,
   WebSocketRequest,
-  WebSocketRequestMeta,
   Workspace,
   WorkspaceMeta,
 } from 'insomnia-data';
@@ -40,9 +36,11 @@ import type { Route } from './+types/organization.$organizationId.project.$proje
 
 const { isRequestGroup } = models.requestGroup;
 
-// The loader's tree only carries what its readers use (`doc` and `ancestors`); the
-// sidebar derives `collapsed`/`hidden` itself via `flattenCollectionChildren`.
-export interface CollectionItem extends Omit<Child, 'collapsed' | 'hidden' | 'children'> {
+// Only what the loader's readers (breadcrumb, runner request list) use. The sidebar builds
+// its own tree, with pinned/collapsed/hidden state, via `flattenCollectionChildren`.
+export interface CollectionItem {
+  doc: Child['doc'];
+  ancestors: string[];
   children: CollectionItem[];
 }
 export type Collection = CollectionItem[];
@@ -193,48 +191,25 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
     | SocketIORequest
   )[];
 
-  const requestMetas = await database.find(models.requestMeta.type, { parentId: { $in: reqs.map(r => r._id) } });
-  const grpcRequestMetas = await database.find(models.grpcRequestMeta.type, {
-    parentId: { $in: grpcReqs.map(r => r._id) },
-  });
-  const webSocketRequestMetas = await database.find(models.webSocketRequestMeta.type, {
-    parentId: { $in: wsReqs.map(r => r._id) },
-  });
-  const socketIORequestMetas = await database.find(models.socketIORequestMeta.type, {
-    parentId: { $in: socketIORequests.map(r => r._id) },
-  });
-  const allRequestMetas = [...requestMetas, ...grpcRequestMetas, ...webSocketRequestMetas, ...socketIORequestMetas] as (
-    | RequestMeta
-    | GrpcRequestMeta
-    | WebSocketRequestMeta
-    | SocketIORequestMeta
-  )[];
   // second recursion to build the tree
   const getCollectionTree = async ({
     parentId,
-    level,
     ancestors,
   }: {
     parentId: string;
-    level: number;
     ancestors: string[];
   }): Promise<CollectionItem[]> => {
     const levelReqs = allRequests.filter(r => r.parentId === parentId);
 
     const childrenWithChildren: CollectionItem[] = await Promise.all(
       levelReqs.sort(sortFunction).map(async (doc): Promise<CollectionItem> => {
-        const pinned = (!isRequestGroup(doc) && allRequestMetas.find(m => m.parentId === doc._id)?.pinned) || false;
-
         const docAncestors = [...ancestors, parentId];
 
         return {
           doc,
-          pinned,
-          level,
           ancestors: docAncestors,
           children: await getCollectionTree({
             parentId: doc._id,
-            level: level + 1,
             ancestors: docAncestors,
           }),
         };
@@ -246,7 +221,6 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
 
   const requestTree = await getCollectionTree({
     parentId: activeWorkspace._id,
-    level: 0,
     ancestors: [],
   });
 
