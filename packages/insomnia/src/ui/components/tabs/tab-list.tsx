@@ -106,6 +106,7 @@ export const OrganizationTabList = ({ showActiveStatus = true, currentPage = '' 
       models.workspace.type,
       models.environment.type,
       models.mockRoute.type,
+      models.example.type,
       models.project.type,
       models.socketIORequest.type,
     ];
@@ -158,7 +159,10 @@ export const OrganizationTabList = ({ showActiveStatus = true, currentPage = '' 
       return tabs.filter(tab => tab.workspaceId === doc._id);
     }
     if (isRequestLikeDocType(doc.type)) {
-      return tabs.filter(tab => tab.id === doc._id);
+      // The example tabs carry the parent request's location, so they move with it.
+      return tabs.filter(
+        tab => tab.id === doc._id || (tab.type === 'example' && tab.url.includes(`/request/${doc._id}/example/`)),
+      );
     }
     if (isRequestGroup(doc)) {
       const descendants = await database.getWithDescendants(doc, [
@@ -167,6 +171,7 @@ export const OrganizationTabList = ({ showActiveStatus = true, currentPage = '' 
         models.webSocketRequest.type,
         models.socketIORequest.type,
         models.requestGroup.type,
+        models.example.type,
       ]);
       const ids = new Set(
         [doc, ...descendants].flatMap(entity =>
@@ -184,6 +189,18 @@ export const OrganizationTabList = ({ showActiveStatus = true, currentPage = '' 
       patches.forEach(patch => {
         Object.assign(patchObj, patch);
       });
+      // Close open example tabs when their parent request can no longer host examples.
+      if (models.request.isRequest(doc) && !models.example.canHostExamples(doc)) {
+        const closingTabs = tabListRef.current.filter(
+          tab => tab.type === 'example' && tab.url.includes(`/request/${doc._id}/example/`),
+        );
+        if (closingTabs.length > 0) {
+          batchCloseTabs?.(
+            closingTabs.map(tab => tab.id),
+            { removeFromClosedTabs: true },
+          );
+        }
+      }
       // only need to handle name, method, parentId change
       if (!patchObj.name && !patchObj.method && !patchObj.parentId) {
         return;
@@ -254,7 +271,7 @@ export const OrganizationTabList = ({ showActiveStatus = true, currentPage = '' 
         }
       }
     },
-    [updateProjectName, updateTabById, updateWorkspaceName, batchUpdateTabs, getMovedTabs],
+    [batchCloseTabs, updateProjectName, updateTabById, updateWorkspaceName, batchUpdateTabs, getMovedTabs],
   );
 
   useEffect(() => {

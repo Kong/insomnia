@@ -1,18 +1,20 @@
 import type { Virtualizer } from '@tanstack/react-virtual';
 import { models, type WorkspaceScope } from 'insomnia-data';
+import { getMetaSortKeyAfter, getMetaSortKeyBefore } from 'insomnia-data/common';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import type { DragAndDropHooks, DropTarget, ItemDropTarget } from 'react-aria-components';
 import { DropIndicator, useDragAndDrop } from 'react-aria-components';
 
 import { useDebugReorderActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.reorder';
 import { Icon } from '~/ui/components/icon';
+import { useUpdateExample } from '~/ui/hooks/use-example-mutations';
 
-import type { CollectionChildFlatItem, EmptyNodeFlatItem, FlatItem } from './types';
+import type { CollectionChildFlatItem, EmptyNodeFlatItem, ExampleFlatItem, FlatItem } from './types';
 
-const allowDragKinds: FlatItem['kind'][] = ['workspace', 'collectionChild'];
+const allowDragKinds: FlatItem['kind'][] = ['workspace', 'collectionChild', 'example'];
 const emptyNodeKinds: FlatItem['kind'][] = ['emptyFolder', 'emptyProject', 'emptyCollection'];
 const allowDropKinds: FlatItem['kind'][] = ['workspace', 'collectionChild', 'project', ...emptyNodeKinds];
-type AllowDragItem = Extract<FlatItem, { kind: 'workspace' | 'collectionChild' }>;
+type AllowDragItem = Extract<FlatItem, { kind: 'workspace' | 'collectionChild' | 'example' }>;
 type AllowDropTarget = Extract<
   FlatItem,
   { kind: 'workspace' | 'collectionChild' | 'project' | 'emptyFolder' | 'emptyProject' | 'emptyCollection' }
@@ -51,6 +53,23 @@ function isCollectionChild(item: FlatItem | null | undefined): item is Collectio
 
 function isFolderItem(item: FlatItem | null | undefined): item is CollectionChildFlatItem {
   return isCollectionChild(item) && models.requestGroup.isRequestGroup(item.doc);
+}
+
+// The gap below a request's expanded examples section is the trailing edge of
+// its subtree: the row after the last example. Rewrite it onto the parent
+// request so a request or workspace can land after the whole section. Gaps
+// inside the section keep pointing at example rows, which canDrop rejects for
+// every kind but examples.
+export function anchorBelowExpandedExamples(boundary: BoundaryTargets, lookup: FlatItemById): BoundaryTargets {
+  const { dropPosition, targetItem, nextItem } = boundary;
+  if (dropPosition !== 'after' || targetItem.kind !== 'example' || nextItem?.kind === 'example') {
+    return boundary;
+  }
+  const parent = lookup(targetItem.doc.parentId);
+  if (!isCollectionChild(parent)) {
+    return boundary;
+  }
+  return { dropPosition: 'after', targetItem: parent, realTargetItem: parent, nextItem };
 }
 
 // realTargetItem is the row the drop attaches to: the preceding row for a
@@ -99,13 +118,14 @@ function indentRemForLevel(level: number, depthOffset: number): number {
 
 // Deeper and shallower side of a multi-depth gap, or null for a same-level
 // insert. Both raw forms of one gap map to the same pair.
-function resolveGapSides({
-  dropPosition,
-  targetItem,
-  realTargetItem,
-  nextItem,
-}: BoundaryTargets): { deep: CollectionChildFlatItem; shallow: CollectionChildFlatItem } | null {
-  const otherItem = dropPosition === 'before' ? realTargetItem : nextItem;
+function resolveGapSides(
+  { dropPosition, targetItem, realTargetItem, nextItem }: BoundaryTargets,
+  lookup: DropContext['lookup'],
+): { deep: CollectionChildFlatItem; shallow: CollectionChildFlatItem } | null {
+  const rawOther = dropPosition === 'before' ? realTargetItem : nextItem;
+  // Below an expanded examples section, the row above the gap is the last
+  // example; the collection branch that ends at the gap is its parent request.
+  const otherItem = rawOther?.kind === 'example' ? lookup(rawOther.doc.parentId) : rawOther;
   if (!isCollectionChild(targetItem) || !isCollectionChild(otherItem)) {
     return null;
   }
@@ -167,7 +187,7 @@ export function normalizeBoundaryTarget(
 
   // Clamp the requested level to the range the gap spans, then walk the deeper
   // row's ancestor chain. Three raw forms share this one walk by design.
-  const gap = resolveGapSides(boundary);
+  const gap = resolveGapSides(boundary, lookup);
   if (gap) {
     const deepLevel = getIndentLevel(gap.deep);
     const level = Math.min(Math.max(preferredLevel, getIndentLevel(gap.shallow)), deepLevel);
@@ -249,6 +269,85 @@ export function resolveDrop(boundary: BoundaryTargets, ctx: DropContext): Resolv
   };
 }
 
+/** Sibling example and side that a dragged example lands beside. */
+export interface ExampleDropAnchor {
+  id: string;
+  position: 'before' | 'after';
+}
+
+export function resolveExampleDropAnchor(
+  dragItem: FlatItem | null | undefined,
+  dropItem: FlatItem | null | undefined,
+  prevItem: FlatItem | null | undefined,
+  nextItem: FlatItem | null | undefined,
+  dropPosition: DropPositionKind,
+): ExampleDropAnchor | null {
+  if (dragItem?.kind !== 'example' || !dropItem || dropPosition === 'on') {
+    return null;
+  }
+  if (dropItem.kind === 'example') {
+    return dropItem.doc.parentId === dragItem.doc.parentId
+      ? { id: dropItem.doc._id, position: dropPosition }
+      : null;
+  }
+  if (!isCollectionChild(dropItem)) {
+    return null;
+  }
+  // "after the parent request row" is before its first example;
+  // "before the row following the section" is after its last example.
+  if (dropPosition === 'after' && nextItem?.kind === 'example' && nextItem.doc.parentId === dragItem.doc.parentId) {
+    return { id: nextItem.doc._id, position: 'before' };
+  }
+  if (dropPosition === 'before' && prevItem?.kind === 'example' && prevItem.doc.parentId === dragItem.doc.parentId) {
+    return { id: prevItem.doc._id, position: 'after' };
+  }
+  return null;
+}
+
+/**
+ * Sort key that places an example in the gap the anchor names, or `undefined`
+ * when that gap is already where the example sits (nothing to write).
+ * `siblings` is every visible example of the dragged example's request,
+ * including it, sorted by `metaSortKey`.
+ */
+export function exampleDropMetaSortKey({
+  siblings,
+  draggedId,
+  anchor,
+}: {
+  siblings: { id: string; metaSortKey: number }[];
+  draggedId: string;
+  anchor: ExampleDropAnchor;
+}): number | undefined {
+  const draggedIndex = siblings.findIndex(sibling => sibling.id === draggedId);
+  const others = siblings.filter(sibling => sibling.id !== draggedId);
+  const anchorIndex = others.findIndex(sibling => sibling.id === anchor.id);
+  if (draggedIndex === -1 || anchorIndex === -1) {
+    return undefined;
+  }
+  const insertAt = anchor.position === 'before' ? anchorIndex : anchorIndex + 1;
+  // The example's own gap: dropping there is a no-op.
+  if (insertAt === draggedIndex) {
+    return undefined;
+  }
+
+  const before = others[insertAt - 1];
+  const after = others[insertAt];
+  if (before && after) {
+    if (before.metaSortKey < after.metaSortKey) {
+      return getMetaSortKeyAfter(before.metaSortKey, after.metaSortKey);
+    }
+    // Equal keys cannot be split; keep the direction the drop asked for.
+    return anchor.position === 'after'
+      ? getMetaSortKeyAfter(after.metaSortKey)
+      : getMetaSortKeyBefore(after.metaSortKey);
+  }
+  if (after) {
+    return getMetaSortKeyBefore(after.metaSortKey);
+  }
+  return before ? getMetaSortKeyAfter(before.metaSortKey) : undefined;
+}
+
 export function canDrop(
   dragItem: FlatItem,
   boundary: BoundaryTargets,
@@ -276,7 +375,26 @@ export function canDrop(
 
   // The item following realDropItem in the list
   const itemAfterRealDrop = dropPosition === 'before' ? dropItem : nextItem;
-  if (!realDropItem || !isAllowDropTarget(realDropItem)) {
+  // Example rows are valid anchors for sibling-example reordering and as the
+  // row preceding a 'before' drop below an expanded examples section.
+  if (!realDropItem || (!isAllowDropTarget(realDropItem) && realDropItem.kind !== 'example')) {
+    return false;
+  }
+
+  // Examples may only reorder within their own request's examples section:
+  // beside a sibling example, or at either edge of the section (top: "after"
+  // the parent request row; bottom: "before" the row that follows the section).
+  // No dropping into folders, across requests, or onto other row kinds.
+  if (dragItem.kind === 'example') {
+    return resolveExampleDropAnchor(dragItem, dropItem, realDropItem, nextItem, dropPosition) !== null;
+  }
+  // No other kind may land on/beside an example row, or between a request and
+  // its open examples.
+  if (
+    dropItem.kind === 'example' ||
+    (dropPosition === 'after' && nextItem?.kind === 'example') ||
+    (dragItem.kind !== 'collectionChild' && realDropItem.kind === 'example')
+  ) {
     return false;
   }
 
@@ -298,7 +416,11 @@ export function canDrop(
 
   // Beside the dragged item is normally a no-op, but level selection can make it
   // a real move out of the parent — so only reject it if the parent is unchanged.
-  const isBesideDragItem = dragItem.doc._id === dropItem.doc._id || dragItem.doc._id === realDropItem.doc._id;
+  // Below an open examples section, the collection child above the gap is the
+  // example's parent request.
+  const prevCollectionItemId =
+    realDropItem.kind === 'example' ? realDropItem.doc.parentId : realDropItem.doc._id;
+  const isBesideDragItem = dragItem.doc._id === dropItem.doc._id || dragItem.doc._id === prevCollectionItemId;
   if (isBesideDragItem) {
     const changesParent =
       dragItem.kind === 'collectionChild' &&
@@ -365,7 +487,7 @@ export function canDrop(
         // Drop after a collection child who is the last element of its parent workspace
         const isLastChildOfWorkspace =
           itemAfterRealDrop == null ||
-          itemAfterRealDrop.kind !== 'collectionChild' ||
+          (itemAfterRealDrop.kind !== 'collectionChild' && itemAfterRealDrop.kind !== 'example') ||
           itemAfterRealDrop.workspace._id !== realDropItem.workspace._id;
         if (!isLastChildOfWorkspace) {
           return false;
@@ -603,6 +725,9 @@ interface UseSidebarDragAndDropOptions {
   expandedProjectAndWorkspaceIds?: string[];
   // Ancestor indent levels stripped from row rendering (see request-node.tsx).
   depthOffset?: number;
+  // A filtered tree only shows a subset of the rows, so a reorder computed from
+  // them would not match the order the items actually land in.
+  disableReorder?: boolean;
 }
 
 export const useSidebarDragAndDrop = ({
@@ -612,8 +737,10 @@ export const useSidebarDragAndDrop = ({
   onWorkspaceReorder,
   expandedProjectAndWorkspaceIds,
   depthOffset = 0,
+  disableReorder = false,
 }: UseSidebarDragAndDropOptions): DragAndDropHooks => {
   const reorderFetcher = useDebugReorderActionFetcher();
+  const exampleUpdate = useUpdateExample();
 
   const flatItemsById = useMemo(() => {
     const visibles = flatItems.filter(item => !item.hidden);
@@ -688,11 +815,28 @@ export const useSidebarDragAndDrop = ({
       setHoverLevel(0);
     },
     getDropOperation(target, _types) {
-      if (target.type !== 'item') {
+      if (disableReorder || target.type !== 'item') {
+        return 'cancel';
+      }
+      const draggedItem = getCollectionItemByKey(draggingCollectionItemIdRef.current);
+      const dropItem = getCollectionItemByKey(target.key);
+      const entry = flatItemsById.get(target.key.toString());
+      // Examples may only reorder within their own request's examples section:
+      // beside a sibling example, or at either edge of the section.
+      if (draggedItem?.kind === 'example') {
+        return resolveExampleDropAnchor(draggedItem, dropItem, entry?.[1], entry?.[2], target.dropPosition)
+          ? 'move'
+          : 'cancel';
+      }
+      // The gap below an expanded examples section belongs to the request above
+      // it, so a request or workspace may land there.
+      if (target.dropPosition === 'after' && dropItem?.kind === 'example' && entry?.[2]?.kind !== 'example') {
+        return 'move';
+      }
+      if (dropItem?.kind === 'example' || (target.dropPosition === 'after' && entry?.[2]?.kind === 'example')) {
         return 'cancel';
       }
       if (target.dropPosition === 'on') {
-        const dropItem = getCollectionItemByKey(target.key);
         // Only allow the "on" drop position (move inside) for folders. This lets
         // react-aria carve out real before/after edge zones for every other row,
         // instead of the whole row being one big "move inside" target.
@@ -715,15 +859,21 @@ export const useSidebarDragAndDrop = ({
       const [draggedKey] = event.keys;
       const draggedItem = getCollectionItemByKey(draggedKey) as AllowDragItem | null;
       const targetItem = getCollectionItemByKey(droppedKey) as AllowDropTarget | null;
-      const realTargetItem = isBefore ? flatItemsById.get(droppedKey)?.[1] : targetItem;
+      const rawRealTargetItem = isBefore ? flatItemsById.get(droppedKey)?.[1] : targetItem;
       const nextTargetItem = flatItemsById.get(droppedKey)?.[2];
       // Resolved from the RAW target, the same way the indicator resolves it.
-      const boundary: BoundaryTargets | null = targetItem && {
+      const rawBoundary: BoundaryTargets | null = targetItem && {
         dropPosition: rawDropPosition,
         targetItem,
-        realTargetItem,
+        realTargetItem: rawRealTargetItem,
         nextItem: nextTargetItem,
       };
+      // Example drags reorder inside their own section, so the tail gap must
+      // keep pointing at the example row they sank below.
+      const boundary =
+        rawBoundary && draggedItem?.kind !== 'example'
+          ? anchorBelowExpandedExamples(rawBoundary, getCollectionItemByKey)
+          : rawBoundary;
       const resolved = boundary ? resolveDrop(boundary, dropContext) : null;
       const destinationParentId = resolved?.parentId ?? null;
       if (
@@ -733,6 +883,39 @@ export const useSidebarDragAndDrop = ({
         !resolved ||
         !canDrop(draggedItem, boundary, resolved, expandedProjectAndWorkspaceIds)
       ) {
+        return;
+      }
+
+      // The row the drop attaches to: below an expanded examples section this
+      // is the request above that section, not the example row itself.
+      const realTargetItem = boundary.realTargetItem;
+
+      // Examples only reorder within their own request's examples section, so
+      // the drop is either beside a sibling example or at one of the section's
+      // two edges. canDrop already rejected every other combination.
+      if (draggedItem.kind === 'example') {
+        const anchor = resolveExampleDropAnchor(
+          draggedItem,
+          targetItem,
+          rawRealTargetItem,
+          nextTargetItem,
+          dropPosition,
+        );
+        if (!anchor) {
+          return;
+        }
+        const siblings = flatItems
+          .filter(
+            (item): item is ExampleFlatItem =>
+              item.kind === 'example' && !item.hidden && item.doc.parentId === draggedItem.doc.parentId,
+          )
+          .sort((a, b) => a.doc.metaSortKey - b.doc.metaSortKey)
+          .map(item => ({ id: item.doc._id, metaSortKey: item.doc.metaSortKey }));
+        const metaSortKey = exampleDropMetaSortKey({ siblings, draggedId: draggedItem.doc._id, anchor });
+        if (metaSortKey === undefined) {
+          return;
+        }
+        exampleUpdate.mutate({ exampleId: draggedItem.doc._id, patch: { metaSortKey } });
         return;
       }
 
@@ -919,12 +1102,17 @@ export const useSidebarDragAndDrop = ({
       const entry = flatItemsById.get(target.key.toString());
       const draggedItem = getCollectionItemByKey(draggingCollectionItemIdRef.current);
       const targetItem = getCollectionItemByKey(target.key);
-      const boundary: BoundaryTargets | null = targetItem && {
+      const rawBoundary: BoundaryTargets | null = targetItem && {
         dropPosition: target.dropPosition,
         targetItem,
         realTargetItem: target.dropPosition === 'before' ? entry?.[1] : targetItem,
         nextItem: entry?.[2],
       };
+      // Example drags must keep the example row as their anchor.
+      const boundary =
+        rawBoundary && draggedItem?.kind !== 'example'
+          ? anchorBelowExpandedExamples(rawBoundary, getCollectionItemByKey)
+          : rawBoundary;
 
       // One pass drives validity, indent and the named destination.
       const resolved = boundary ? resolveDrop(boundary, dropContext) : null;
@@ -933,6 +1121,10 @@ export const useSidebarDragAndDrop = ({
         boundary != null &&
         resolved != null &&
         canDrop(draggedItem, boundary, resolved, expandedProjectAndWorkspaceIds);
+      // Example rows only reorder within their own request's section, so the
+      // indicator always sits at the dragged example's indent level.
+      const isExampleDrag = draggedItem?.kind === 'example';
+      const landingLevel = isExampleDrag ? draggedItem.level : (resolved?.landingLevel ?? 0);
 
       return (
         <SidebarDropIndicator
@@ -941,9 +1133,10 @@ export const useSidebarDragAndDrop = ({
           rowEnd={row.end}
           rowHeight={row.size}
           isValid={isValid}
-          indentRem={indentRemForLevel(resolved?.landingLevel ?? 0, depthOffset)}
-          // A rejected boundary must not name a folder.
-          folderName={isValid ? (resolved?.folderName ?? null) : null}
+          indentRem={indentRemForLevel(landingLevel, depthOffset)}
+          // A rejected boundary must not name a folder, and an example reorder
+          // never lands inside one.
+          folderName={isValid && !isExampleDrag ? (resolved?.folderName ?? null) : null}
         />
       );
     },
@@ -962,7 +1155,8 @@ export const useSidebarDragAndDrop = ({
       useDraggableItem(props, state) {
         const draggableItem = originalUseDraggableItem(props, state);
         const flatItem = flatItemsById.get(props.key.toString())?.[0];
-        const isDraggable = ['collectionChild', 'workspace'].includes(flatItem?.kind || '');
+        const isDraggable =
+          !disableReorder && ['collectionChild', 'workspace', 'example'].includes(flatItem?.kind || '');
 
         if (!isDraggable) {
           return {
@@ -981,5 +1175,5 @@ export const useSidebarDragAndDrop = ({
         return draggableItem;
       },
     };
-  }, [collectionDragAndDrop.dragAndDropHooks, flatItemsById]);
+  }, [collectionDragAndDrop.dragAndDropHooks, flatItemsById, disableReorder]);
 };
