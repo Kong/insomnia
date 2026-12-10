@@ -1,9 +1,12 @@
 import type { UseMutationResult } from '@tanstack/react-query';
-import type { Example, ExamplePatch, ExampleRequest, ExampleResponse } from 'insomnia-data';
+import type { Example, ExamplePatch, ExampleRequest, ExampleResponse, Request } from 'insomnia-data';
 import { services } from 'insomnia-data';
 import { RESPONSE_CODE_REASONS } from 'insomnia-data/common';
+import { useCallback } from 'react';
 
+import { exampleKeys } from '~/common/app-data';
 import { showError } from '~/ui/components/modals';
+import { useDBQueryClient } from '~/ui/context/app/insomnia-app-data-context';
 
 import { useDBMutation } from './use-mutations';
 
@@ -32,6 +35,12 @@ export interface CreateExampleVariables {
   response?: Partial<ExampleResponse>;
 }
 
+/** Variables accepted by `useCreateRequestFromExample().mutate`. */
+export interface CreateRequestFromExampleVariables {
+  exampleId: string;
+  parentId: string;
+}
+
 // The default name mirrors the HTTP reason phrases used across the app
 // ("404 Not Found"); the caller may override it.
 const buildExampleName = (response: Pick<ExampleResponse, 'statusCode' | 'statusMessage'>) =>
@@ -49,6 +58,32 @@ export const useUpdateExample = (): UseMutationResult<Example, Error, UpdateExam
     mutationFn: ({ exampleId, patch }: UpdateExampleVariables) => services.example.update(exampleId, patch),
     onError: error => showError({ error }),
   });
+
+/**
+ * Writes the example's debounced pending patch now. Returns false when the
+ * write failed, so the patch stays pending for the next flush.
+ */
+export const useFlushExamplePatch = (exampleId: string) => {
+  const queryClient = useDBQueryClient();
+  const { mutateAsync: updateExample } = useUpdateExample();
+  return useCallback(async () => {
+    const pendingKey = exampleKeys.pendingPatch(exampleId);
+    const patch = queryClient.getQueryData<ExamplePatch>(pendingKey);
+    if (!patch || !queryClient.getQueryData(exampleKeys.byId(exampleId))) {
+      return true;
+    }
+    try {
+      await updateExample({ exampleId, patch });
+    } catch {
+      // Stays pending for the next flush; the mutation already reported the error.
+      return false;
+    }
+    if (queryClient.getQueryData(pendingKey) === patch) {
+      queryClient.removeQueries({ queryKey: pendingKey, exact: true });
+    }
+    return true;
+  }, [exampleId, queryClient, updateExample]);
+};
 
 export const useDeleteExample = (): UseMutationResult<string, Error, DeleteExampleVariables> =>
   useDBMutation({
@@ -87,5 +122,19 @@ export const useCreateExample = (): UseMutationResult<Example, Error, CreateExam
         request,
         response,
       }),
+    onError: error => showError({ error }),
+  });
+
+/**
+ * Promote an example back into a first-class request. The service owns the
+ * sibling sort-key placement; the caller decides where to go afterwards. The
+ * created request enters the sidebar via the DB change listener.
+ */
+export const useCreateRequestFromExample = (): UseMutationResult<Request, Error, CreateRequestFromExampleVariables> =>
+  useDBMutation({
+    mutationKey: ['example', 'create-request'],
+    scope: { id: 'example' },
+    mutationFn: ({ exampleId, parentId }: CreateRequestFromExampleVariables) =>
+      services.request.createFromExample(exampleId, parentId),
     onError: error => showError({ error }),
   });

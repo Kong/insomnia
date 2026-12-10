@@ -157,6 +157,9 @@ test.describe('Focus and keyboard navigation', () => {
     test('Left/Right arrows collapse and expand a folder', async ({ page }) => {
       const folderRow = page.locator('[role="row"]:has([data-testid="request-node-test folder"])');
 
+      // Imported folders start collapsed
+      await expect.soft(page.getByLabel('Expand test folder')).toBeVisible();
+
       // ArrowRight always expands (no-op if already expanded), ArrowLeft always collapses.
       await folderRow.press('ArrowRight');
       await expect.soft(page.getByLabel('Collapse test folder')).toBeVisible();

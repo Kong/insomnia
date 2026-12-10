@@ -3,19 +3,24 @@ import { models } from 'insomnia-data';
 import { deconstructQueryStringToParams } from 'insomnia-data/common';
 import { Fragment } from 'react';
 import { Button, Tab, TabList, TabPanel, Tabs } from 'react-aria-components';
+import { useNavigate, useParams } from 'react-router';
 
 import { extractQueryStringFromUrl } from '~/common/utils/url/querystring';
 import { useWorkspaceLoaderData } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
 import { OneLineEditor } from '~/ui/components/.client/codemirror/one-line-editor';
+import { Dropdown, DropdownItem, ItemContent } from '~/ui/components/base/dropdown';
 import { MethodSelector } from '~/ui/components/dropdowns/method-selector';
 import { BodyEditor } from '~/ui/components/editors/body/body-editor';
 import { RequestHeadersEditor } from '~/ui/components/editors/request-headers-editor';
 import { countHeaders } from '~/ui/components/editors/request-headers-pairs';
 import { RequestParametersEditor } from '~/ui/components/editors/request-parameters-editor';
+import { useDocBodyKeyboardShortcuts } from '~/ui/components/keydown-binder';
 import { MarkdownEditor } from '~/ui/components/markdown-editor';
 import { Pane, PaneHeader } from '~/ui/components/panes/pane';
 import { RenderedQueryString } from '~/ui/components/rendered-query-string';
 import { useExampleEditorContext } from '~/ui/context/example-editor-context';
+import { useCreateRequestFromExample } from '~/ui/hooks/use-example-mutations';
+import { buildResourceUrl } from '~/ui/hooks/use-insomnia-navigation';
 import { useSettingsPatcher } from '~/ui/hooks/use-request';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
@@ -41,11 +46,39 @@ const PaneTab = ({ id, label, count, hasMarker }: { id: string; label: string; c
   </Tab>
 );
 
-export const ExampleRequestPane = () => {
+export const ExampleRequestPane = ({
+  canTryIt,
+  onTryIt,
+  isSending,
+}: {
+  canTryIt: boolean;
+  onTryIt: () => void;
+  isSending: boolean;
+}) => {
   const { exampleId, description, request, patchExample, patchExampleRequest } = useExampleEditorContext()!;
   const { settings } = useRootLoaderData()! as { settings: Settings };
   const environmentId = useWorkspaceLoaderData()!.activeEnvironment?._id ?? '';
   const patchSettings = useSettingsPatcher();
+  const createRequestFromExampleMutation = useCreateRequestFromExample();
+  const navigate = useNavigate();
+  const { organizationId, projectId, workspaceId } = useParams() as {
+    organizationId: string;
+    projectId: string;
+    workspaceId: string;
+  };
+
+  useDocBodyKeyboardShortcuts({
+    request_send: canTryIt && !isSending ? onTryIt : () => {},
+  });
+
+  const createRequestFromExample = async () => {
+    try {
+      const created = await createRequestFromExampleMutation.mutateAsync({ exampleId, parentId: request.parentId });
+      navigate(buildResourceUrl({ organizationId, projectId, workspaceId, resource: created }));
+    } catch {
+      // The mutation has already reported the failure.
+    }
+  };
 
   const pathParameters = getCombinedPathParametersFromUrl(request.url, request.pathParameters || []);
   const parametersCount = pathParameters.length + request.parameters.filter(p => !p.disabled).length;
@@ -99,6 +132,34 @@ export const ExampleRequestPane = () => {
               defaultValue={request.url}
               onChange={url => patchExampleRequest({ url })}
             />
+            {/* Same nesting as RequestUrlBar: the send group lives inside the
+                URL row, so the button keeps the row's height, not the header's. */}
+            <div className="flex self-stretch">
+              <button
+                onClick={onTryIt}
+                disabled={!canTryIt || isSending}
+                title={
+                  isSending ? 'Sending…' : canTryIt ? undefined : 'Try it is only supported for plain HTTP requests'
+                }
+                className="rounded-l-sm bg-(--color-surprise) px-(--padding-md) text-(--color-font-surprise) disabled:opacity-50"
+                type="button"
+              >
+                Try it
+              </button>
+              <Dropdown
+                className="flex"
+                aria-label="Example options"
+                triggerButton={
+                  <Button className="rounded-r-sm bg-(--color-surprise) px-1 text-(--color-font-surprise)">
+                    <i className="fa fa-caret-down" />
+                  </Button>
+                }
+              >
+                <DropdownItem aria-label="create-request-from-example">
+                  <ItemContent icon="plus" label="Create Request from Example" onClick={createRequestFromExample} />
+                </DropdownItem>
+              </Dropdown>
+            </div>
           </div>
         </div>
       </PaneHeader>

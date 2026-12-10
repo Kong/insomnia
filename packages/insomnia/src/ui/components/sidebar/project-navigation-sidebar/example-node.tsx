@@ -79,7 +79,14 @@ export const ExampleNode = ({ item, depthOffset = 0 }: ExampleNodeProps) => {
         </span>
       </div>
       {!isEditable && (
-        <ExampleActionsDropdown example={doc} isOpen={isContextMenuOpen} onOpenChange={setIsContextMenuOpen} />
+        <ExampleActionsDropdown
+          example={doc}
+          organizationId={item.organizationId}
+          projectId={project._id}
+          workspaceId={workspace._id}
+          isOpen={isContextMenuOpen}
+          onOpenChange={setIsContextMenuOpen}
+        />
       )}
     </div>
   );

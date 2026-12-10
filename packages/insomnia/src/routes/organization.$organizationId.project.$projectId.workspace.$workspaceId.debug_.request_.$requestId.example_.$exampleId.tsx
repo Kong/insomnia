@@ -14,9 +14,11 @@ import { dbQueryClient, useDBQueryClient } from '~/ui/context/app/insomnia-app-d
 import { ExampleEditorContext } from '~/ui/context/example-editor-context';
 import { useDebouncedCallback } from '~/ui/hooks/use-debounced-callback';
 import { exampleQueryOptions, useExampleQuery } from '~/ui/hooks/use-example-data';
-import { useUpdateExample } from '~/ui/hooks/use-example-mutations';
+import { useFlushExamplePatch } from '~/ui/hooks/use-example-mutations';
+import { useTryExample } from '~/ui/hooks/use-example-try-it';
 import { usePaneDirection } from '~/ui/hooks/use-pane-direction';
 import { requestQueryOptions, useRequestQuery } from '~/ui/hooks/use-request-data';
+import { buildExampleRequest } from '~/ui/utils/example-request';
 
 import type { Route } from './+types/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug_.request_.$requestId.example_.$exampleId';
 
@@ -43,33 +45,11 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   return null;
 }
 
-/**
- * Request-shaped view of the example's snapshot for the shared HTTP editors. The
- * snapshot records the request's content; the settings and scripts it does not
- * record follow the parent request. Authentication is not part of a snapshot, so
- * it keeps the model default and the parent's config cannot leak into the URL
- * preview.
- */
-const buildExampleRequest = (example: Example, parentRequest: Request): Request => ({
-  ...parentRequest,
-  ...example.request,
-  authentication: models.request.init().authentication,
-  _id: example._id,
-  parentId: example.parentId,
-  type: models.request.type,
-  name: example.name,
-  created: example.created,
-  modified: example.modified,
-});
-
 const ExampleRoute = () => {
   const { requestId, exampleId } = useParams() as {
     requestId: string;
     exampleId: string;
   };
-  // The mutation object is recreated per render; the bound `mutate` is stable,
-  // which keeps the flush callback (and its unmount effect) stable too.
-  const { mutate: updateExample } = useUpdateExample();
   const queryClient = useDBQueryClient();
   const example = useExampleQuery(exampleId).data;
   const parentRequest = useRequestQuery(requestId).data;
@@ -79,21 +59,27 @@ const ExampleRoute = () => {
     () => (example && parentRequest ? buildExampleRequest(example, parentRequest) : undefined),
     [example, parentRequest],
   );
-
-  const writePendingPatch = useCallback(() => {
-    const pendingKey = exampleKeys.pendingPatch(exampleId);
-    const patch = queryClient.getQueryData<ExamplePatch>(pendingKey);
-    queryClient.removeQueries({ queryKey: pendingKey, exact: true });
-    // A debounced write can fire after the example is deleted; the cache entry
-    // is the live answer to "is it still there".
-    if (patch && queryClient.getQueryData(exampleKeys.byId(exampleId))) {
-      updateExample({ exampleId, patch });
-    }
-  }, [exampleId, queryClient, updateExample]);
+  // The snapshot is what gets sent; the editor is the only entry point, so it gates Try.
+  const canTryIt = Boolean(request && models.example.canHostExamples(request));
+  const writePendingPatch = useFlushExamplePatch(exampleId);
   // Typing patches the snapshot on every keystroke; one write per keystroke would
   // rewrite the whole document, canned response body included. The hook coalesces
   // edits into one write per pause and flushes the last one on unmount.
   const schedulePatch = useDebouncedCallback(writePendingPatch);
+
+  // Try state comes from a per-example cache entry, so it survives the route
+  // changes that keep this component mounted and stays out of other examples.
+  const { state: tryItState, run: runTryExample } = useTryExample({
+    exampleId,
+    requestId,
+  });
+  const tryItResult = tryItState?.result ?? null;
+  const isSending = Boolean(tryItState?.isPending);
+
+  const tryIt = () => {
+    if (!request) return;
+    void runTryExample();
+  };
 
   const patchExample = useCallback(
     (patch: ExamplePatch) => {
@@ -150,15 +136,19 @@ const ExampleRoute = () => {
       <div className="new-sidebar flex h-full w-full flex-col text-(--color-font)">
         <OrganizationTabList currentPage="debug" />
         <WorkspacePaneHeader hasSettings />
-        <PanelGroup autoSaveId="insomnia-example-panels" className="min-h-0 flex-1 text-(--color-font)" direction={direction}>
+        <PanelGroup
+          autoSaveId="insomnia-example-panels"
+          className="min-h-0 flex-1 text-(--color-font)"
+          direction={direction}
+        >
           <Panel minSize={10} className="pane-one theme--pane">
-            <ExampleRequestPane />
+            <ExampleRequestPane canTryIt={canTryIt} onTryIt={tryIt} isSending={isSending} />
           </Panel>
           <PanelResizeHandle
             className={direction === 'horizontal' ? 'h-full w-px bg-(--hl-md)' : 'h-px w-full bg-(--hl-md)'}
           />
           <Panel minSize={10} className="pane-two theme--pane">
-            <ExampleResponsePane />
+            <ExampleResponsePane tryItResult={tryItResult} isSending={isSending} />
           </Panel>
         </PanelGroup>
       </div>

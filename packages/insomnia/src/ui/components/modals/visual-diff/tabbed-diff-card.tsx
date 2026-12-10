@@ -27,9 +27,13 @@ export interface EntityHeaderBadge {
 }
 
 interface EntityHeaderLine {
+  // Type chip identifying the entity where the badge alone does not (eg. Example vs Request).
+  kind?: string;
   badge?: EntityHeaderBadge;
   icon?: IconProp;
   name?: string;
+  // The owning request's name for nested entities (examples).
+  parent?: string;
   // Secondary identifier shown after the name, eg. a URL or a mock route's status.
   detail?: string;
 }
@@ -44,18 +48,22 @@ export function buildHeaderLines(
     icon,
     detailOf,
     watchedPaths,
+    kind,
+    parent,
   }: {
     badgeOf?: (node: any) => EntityHeaderBadge;
     icon?: IconProp;
     detailOf?: (node: any) => string;
     watchedPaths: string[];
+    kind?: string;
+    parent?: string;
   },
 ): { current: EntityHeaderLine; previous?: EntityHeaderLine } {
   const node = diff.after ?? diff.before;
   const nameChange = diff.fieldChanges.find(change => change.path === 'name');
   const showPrevious = Boolean(nameChange) || diff.fieldChanges.some(change => watchedPaths.includes(change.path));
   return {
-    current: { badge: badgeOf?.(node), icon, name: diff.name, detail: detailOf?.(node) },
+    current: { kind, badge: badgeOf?.(node), icon, name: diff.name, parent, detail: detailOf?.(node) },
     previous: showPrevious
       ? {
           badge: badgeOf?.(diff.before),
@@ -73,6 +81,14 @@ export function buildHeaderLines(
 export const EntityHeader: FC<{ current: EntityHeaderLine; previous?: EntityHeaderLine }> = ({ current, previous }) => (
   <div className="flex flex-1 flex-col gap-1 overflow-hidden">
     <div data-testid="diff-entity-header" className="flex items-baseline gap-2 overflow-hidden">
+      {current.kind && (
+        <span
+          data-testid="diff-entity-kind"
+          className="shrink-0 rounded-xs bg-(--hl-sm) px-1.5 py-0.5 text-xs font-medium text-(--hl)"
+        >
+          {current.kind}
+        </span>
+      )}
       {current.badge && (
         <span
           data-testid="diff-entity-badge"
@@ -85,6 +101,11 @@ export const EntityHeader: FC<{ current: EntityHeaderLine; previous?: EntityHead
       <span data-testid="diff-entity-name" className="shrink-0 font-semibold">
         {current.name}
       </span>
+      {current.parent && (
+        <span data-testid="diff-entity-parent" className="shrink-0 truncate text-sm text-(--hl)">
+          in {current.parent}
+        </span>
+      )}
       {current.detail !== undefined && (
         <span data-testid="diff-entity-detail" className="truncate font-mono text-sm text-(--hl)">
           {current.detail}
