@@ -1,6 +1,7 @@
 import type { ExampleSummary } from 'insomnia-data';
 import React from 'react';
 import { Button, Collection, Header, Menu, MenuItem, MenuSection, MenuTrigger, Popover } from 'react-aria-components';
+import { useNavigate } from 'react-router';
 
 import { toKebabCase } from '~/common/misc';
 import { Icon } from '~/ui/components/icon';
@@ -8,23 +9,51 @@ import { showModal } from '~/ui/components/modals';
 import { AskModal } from '~/ui/components/modals/ask-modal';
 import { PromptModal } from '~/ui/components/modals/prompt-modal';
 import {
+  useCreateRequestFromExample,
   useDeleteExample,
   useDuplicateExample,
   useUpdateExample,
 } from '~/ui/hooks/use-example-mutations';
+import { buildResourceUrl } from '~/ui/hooks/use-insomnia-navigation';
 
 interface Props {
   example: ExampleSummary;
+  // The example's own location: the sidebar lists examples from every
+  // workspace, so navigation must not read the active route's params.
+  organizationId: string;
+  projectId: string;
+  workspaceId: string;
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
 }
 
-export const ExampleActionsDropdown = ({ example, isOpen, onOpenChange }: Props) => {
+export const ExampleActionsDropdown = ({
+  example,
+  organizationId,
+  projectId,
+  workspaceId,
+  isOpen,
+  onOpenChange,
+}: Props) => {
   const updateExample = useUpdateExample();
   const duplicateExampleMutation = useDuplicateExample();
   const deleteExampleMutation = useDeleteExample();
+  const createRequestFromExampleMutation = useCreateRequestFromExample();
+  const navigate = useNavigate();
 
   const exampleName = example.name || `Example ${example.response.statusCode}`;
+
+  const createRequestFromExample = async () => {
+    try {
+      const request = await createRequestFromExampleMutation.mutateAsync({
+        exampleId: example._id,
+        parentId: example.parentId,
+      });
+      navigate(buildResourceUrl({ organizationId, projectId, workspaceId, resource: request }));
+    } catch {
+      // The mutation has already reported the failure.
+    }
+  };
 
   const duplicateExample = () => {
     showModal(PromptModal, {
@@ -71,6 +100,12 @@ export const ExampleActionsDropdown = ({ example, isOpen, onOpenChange }: Props)
       id: 'actions',
       icon: 'cog' as const,
       items: [
+        {
+          id: 'CreateRequest',
+          name: 'Create Request from Example',
+          icon: 'plus' as const,
+          action: createRequestFromExample,
+        },
         { id: 'Duplicate', name: 'Duplicate', icon: 'copy' as const, action: duplicateExample },
         { id: 'Rename', name: 'Rename', icon: 'edit' as const, action: renameExample },
         { id: 'Delete', name: 'Delete', icon: 'trash' as const, action: deleteExample },
