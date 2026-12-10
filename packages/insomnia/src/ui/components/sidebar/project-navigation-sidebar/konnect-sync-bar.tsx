@@ -86,57 +86,54 @@ export function useKonnectSyncBar({
     return map;
   }, [lastSyncResult]);
 
-  const syncKonnectProjectsAndNotify = useCallback(
-    async (konnectOrganizationId?: string | null) => {
-      setLastSyncResult(null);
-      const isFirstSync = lastSyncedAt == null;
-      const result = await startSync(
-        organizationId,
-        konnectOrganizationId !== undefined ? konnectOrganizationId : settings.konnectOrganizationId,
-      );
-      setLastSyncResult(result ?? null);
-      setShowSyncDetails(false);
-      setCopiedReason(null);
-      if (result?.success) {
-        setLastSyncedAt(Date.now());
-        // Navigate to and expand the first Konnect project after a successful sync
-        const allProjects = await services.project.listByOrganizationIds(organizationId);
-        const sortedKonnectProjects = models.project.sortProjects(
-          allProjects.filter(p => p.konnectControlPlaneId != null),
-        );
-        const firstKonnectProject = sortedKonnectProjects[0];
-        if (firstKonnectProject) {
-          const workspaces = await services.workspace.listByParentId(firstKonnectProject._id);
-          const envWorkspace = workspaces.find(w => w.scope === 'environment');
-          if (envWorkspace) {
-            // Show environment onboarding after first successful sync
-            if (isFirstSync) {
-              onFirstSyncEnvWorkspace?.(envWorkspace._id);
-            }
-            navigate(
-              `/organization/${organizationId}/project/${firstKonnectProject._id}/workspace/${envWorkspace._id}/environment`,
-            );
-          } else {
-            navigate(`/organization/${organizationId}/project/${firstKonnectProject._id}`);
-          }
-          setExpandedProjectAndWorkspaceIds?.(prev => {
-            const ids = prev || [];
-            return ids.includes(firstKonnectProject._id) ? ids : [...ids, firstKonnectProject._id];
-          });
-        }
-      }
-    },
-    [
-      lastSyncedAt,
-      startSync,
+  const syncKonnectProjectsAndNotify = useCallback(async (konnectOrganizationId?: string | null) => {
+    setLastSyncResult(null);
+    const isFirstSync = lastSyncedAt == null;
+    const result = await startSync(
       organizationId,
-      settings.konnectOrganizationId,
-      navigate,
-      onFirstSyncEnvWorkspace,
-      setExpandedProjectAndWorkspaceIds,
-      setLastSyncedAt,
-    ],
-  );
+      konnectOrganizationId !== undefined ? konnectOrganizationId : settings.konnectOrganizationId,
+    );
+    setLastSyncResult(result ?? null);
+    setShowSyncDetails(false);
+    setCopiedReason(null);
+    if (result?.success) {
+      setLastSyncedAt(Date.now());
+      // Navigate to and expand the first Konnect project after a successful sync
+      const allProjects = await services.project.listByOrganizationIds(organizationId);
+      const sortedKonnectProjects = models.project.sortProjects(
+        allProjects.filter(p => p.konnectControlPlaneId != null),
+      );
+      const firstKonnectProject = sortedKonnectProjects[0];
+      if (firstKonnectProject) {
+        const workspaces = await services.workspace.listByParentId(firstKonnectProject._id);
+        const envWorkspace = workspaces.find(w => w.scope === 'environment');
+        if (envWorkspace) {
+          // Show environment onboarding after first successful sync
+          if (isFirstSync) {
+            onFirstSyncEnvWorkspace?.(envWorkspace._id);
+          }
+          navigate(
+            `/organization/${organizationId}/project/${firstKonnectProject._id}/workspace/${envWorkspace._id}/environment`,
+          );
+        } else {
+          navigate(`/organization/${organizationId}/project/${firstKonnectProject._id}`);
+        }
+        setExpandedProjectAndWorkspaceIds?.(prev => {
+          const ids = prev || [];
+          return ids.includes(firstKonnectProject._id) ? ids : [...ids, firstKonnectProject._id];
+        });
+      }
+    }
+  }, [
+    lastSyncedAt,
+    startSync,
+    organizationId,
+    settings.konnectOrganizationId,
+    navigate,
+    onFirstSyncEnvWorkspace,
+    setExpandedProjectAndWorkspaceIds,
+    setLastSyncedAt,
+  ]);
   useEffect(() => {
     return uiEventBus.on(KONNECT_SYNC_TRIGGER, syncKonnectProjectsAndNotify);
   }, [syncKonnectProjectsAndNotify]);

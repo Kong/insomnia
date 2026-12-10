@@ -116,7 +116,7 @@ async function request<T>(
       throw await toDebugApiError(response);
     }
     const isJson = response.headers.get('content-type')?.includes('application/json');
-    return (isJson ? response.json() : response.text()) as Promise<T>;
+    return (isJson ? await response.json() : await response.text()) as Promise<T>;
   } catch (err) {
     throw await toDebugApiError(err);
   }
