@@ -1,5 +1,5 @@
 import { getKonnectApiRegions, getKonnectApiUrl } from '../common/constants';
-import type { AccessTokenProvider, TokenSource } from './auth';
+import type { TokenSource } from './auth';
 
 export type KonnectRegion = string;
 
