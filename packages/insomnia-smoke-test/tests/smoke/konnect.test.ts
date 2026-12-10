@@ -156,7 +156,6 @@ test.describe('Konnect plugin info', () => {
     await insomnia.navigationSidebar.ensureRequestOrFolderVisible('/flights');
 
     const requestRow = page.getByTestId('request-node-/flights').first();
-    await expect.soft(requestRow).toBeVisible();
     await requestRow.click();
     await dismissKonnectOnboarding(page);
     const tabs = page.getByRole('tablist', { name: 'Request pane tabs' });
@@ -214,7 +213,6 @@ test.describe('Konnect plugin info', () => {
     await insomnia.navigationSidebar.ensureRequestOrFolderVisible('/flights');
 
     const requestRow = page.getByTestId('request-node-/flights').first();
-    await expect.soft(requestRow).toBeVisible();
     await requestRow.click();
 
     const pluginsTab = page.getByRole('tablist', { name: 'Request pane tabs' }).getByRole('tab', { name: 'Plugins' });
@@ -269,7 +267,6 @@ test.describe('Konnect plugin info', () => {
     await insomnia.navigationSidebar.ensureRequestOrFolderVisible('/hello.HelloService/SayHello');
 
     const requestRow = page.getByTestId('request-node-/hello.HelloService/SayHello').first();
-    await expect.soft(requestRow).toBeVisible();
     await requestRow.click();
 
     const pluginsTab = page.getByRole('tablist', { name: 'Request pane tabs' }).getByRole('tab', { name: 'Plugins' });
@@ -305,7 +302,6 @@ test.describe('Konnect plugin info', () => {
     await insomnia.navigationSidebar.ensureRequestOrFolderVisible('/ws');
 
     const requestRow = page.getByTestId('request-node-/ws').first();
-    await expect.soft(requestRow).toBeVisible();
     await requestRow.click();
 
     const pluginsTab = page.getByRole('tablist', { name: 'Request pane tabs' }).getByRole('tab', { name: 'Plugins' });
