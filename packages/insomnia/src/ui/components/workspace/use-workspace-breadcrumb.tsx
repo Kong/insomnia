@@ -42,7 +42,7 @@ export function useWorkspaceBreadcrumbs() {
   const reqOrGrpId = activeRequest?._id || folder?._id;
   const reqOrGrp = collection.find(col => col.doc._id === reqOrGrpId);
 
-  // workspace is not in collection, so we need to filter it out.
+  // Resolve ancestor ids to their docs; ids that are not in the collection are dropped.
   const ancestors = useMemo(() => {
     if (!reqOrGrp?.ancestors) {
       return [];

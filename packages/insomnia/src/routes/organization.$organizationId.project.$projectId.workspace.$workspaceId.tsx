@@ -1,13 +1,7 @@
 import type {
-  CaCertificate,
-  ClientCertificate,
-  CookieJar,
-  Environment,
-  GitRepository,
+  CollectionWorkspaceChildren,
   GrpcRequest,
   GrpcRequestMeta,
-  MockServer,
-  Project,
   Request,
   RequestGroup,
   RequestGroupMeta,
@@ -16,8 +10,6 @@ import type {
   SocketIORequestMeta,
   WebSocketRequest,
   WebSocketRequestMeta,
-  Workspace,
-  WorkspaceMeta,
 } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 import { useLayoutEffect, useState } from 'react';
@@ -25,6 +17,7 @@ import { href, Outlet, redirect, useNavigate, useParams, useRouteLoaderData } fr
 
 import { Button } from '~/basic-components/button';
 import { Modal } from '~/basic-components/modal';
+import { flattenCollectionChildren } from '~/common/collection';
 import type { SortOrder } from '~/common/constants';
 import { database } from '~/common/database';
 import { sortMethodMap } from '~/common/sorting';
@@ -38,41 +31,6 @@ import { syncVCSLikeForWorkspace } from '~/ui/sync-utils';
 import { redirectIfResourceMoved } from '~/ui/utils/resource-location';
 
 import type { Route } from './+types/organization.$organizationId.project.$projectId.workspace.$workspaceId';
-
-const { isRequestGroup } = models.requestGroup;
-
-export type Collection = Child[];
-
-export interface WorkspaceLoaderData {
-  workspaces: Workspace[];
-  activeWorkspace: Workspace;
-  activeWorkspaceMeta: WorkspaceMeta;
-  activeProject: Project;
-  gitRepository: GitRepository | null;
-  activeEnvironment: Environment;
-  activeGlobalEnvironment?: Environment | null;
-  activeCookieJar: CookieJar;
-  baseEnvironment: Environment;
-  subEnvironments: Environment[];
-  globalBaseEnvironments: (Environment & { workspaceName: string })[];
-  globalSubEnvironments: Environment[];
-  activeMockServer?: MockServer | null;
-  clientCertificates: ClientCertificate[];
-  caCertificate: CaCertificate | null;
-  projects: Project[];
-  requestTree: Child[];
-  grpcRequests: GrpcRequest[];
-  collection: Collection;
-}
-export interface Child {
-  doc: Request | GrpcRequest | WebSocketRequest | RequestGroup | SocketIORequest;
-  children: Child[];
-  collapsed: boolean;
-  hidden: boolean;
-  pinned: boolean;
-  level: number;
-  ancestors?: string[];
-}
 
 // `write-blocked` intentionally has no entry — it's reported as a toast, not
 // this page-blocking modal, since the workspace's own file may still be valid.
@@ -162,7 +120,7 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
 
   const searchParams = new URL(request.url).searchParams;
   const sortOrder = searchParams.get('sortOrder') as SortOrder;
-  const sortFunction = sortMethodMap[sortOrder] || sortMethodMap['type-manual'];
+  const collectionSortOrder: SortOrder = sortMethodMap[sortOrder] ? sortOrder : 'type-manual';
 
   // first recursion to get all the folders ids in order to use nedb search by an array
   const flattenFoldersIntoList = async (id: string): Promise<string[]> => {
@@ -209,77 +167,6 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
   const requestGroupMetas = (await database.find(models.requestGroupMeta.type, {
     parentId: { $in: listOfParentIds },
   })) as RequestGroupMeta[];
-  // second recursion to build the tree
-  const getCollectionTree = async ({
-    parentId,
-    level,
-    parentIsCollapsed,
-    ancestors,
-  }: {
-    parentId: string;
-    level: number;
-    parentIsCollapsed: boolean;
-    ancestors: string[];
-  }): Promise<Child[]> => {
-    const levelReqs = allRequests.filter(r => r.parentId === parentId);
-
-    // parentIsCollapsed is always false if filter is set.
-    // so child.collapsed is always false and child.hidden is definitely determined by filter
-    const childrenWithChildren: Child[] = await Promise.all(
-      levelReqs.sort(sortFunction).map(async (doc): Promise<Child> => {
-        const hidden = parentIsCollapsed;
-
-        const pinned = (!isRequestGroup(doc) && allRequestMetas.find(m => m.parentId === doc._id)?.pinned) || false;
-        const collapsed =
-          parentIsCollapsed ||
-          (isRequestGroup(doc) && requestGroupMetas.find(m => m.parentId === doc._id)?.collapsed) ||
-          false;
-
-        const docAncestors = [...ancestors, parentId];
-
-        return {
-          doc,
-          pinned,
-          collapsed,
-          hidden,
-          level,
-          ancestors: docAncestors,
-          children: await getCollectionTree({
-            parentId: doc._id,
-            level: level + 1,
-            parentIsCollapsed: collapsed,
-            ancestors: docAncestors,
-          }),
-        };
-      }),
-    );
-
-    return childrenWithChildren;
-  };
-
-  const requestTree = await getCollectionTree({
-    parentId: activeWorkspace._id,
-    level: 0,
-    parentIsCollapsed: false,
-    ancestors: [],
-  });
-
-  function flattenTree() {
-    const collection: Collection = [];
-    const tree = requestTree;
-
-    const build = (node: Child) => {
-      if (isRequestGroup(node.doc)) {
-        collection.push(node);
-        node.children.forEach(child => build(child));
-      } else {
-        collection.push(node);
-      }
-    };
-    tree.forEach(node => build(node));
-
-    return collection;
-  }
 
   const userSession = await services.userSession.get();
   const isLoggedInIsCloudProjectAndIsNotGitRepo = userSession.id && activeProject.remoteId && !gitRepository;
@@ -302,22 +189,17 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
 
   const workspaces = await services.workspace.listByParentId(projectId);
 
-  const collection = flattenTree();
-
-  // If there is a filter then we need to show all the parents of the requests that are not hidden.
-  collection.forEach(node => {
-    const ancestors = node.ancestors || [];
-
-    if (!node.hidden) {
-      ancestors.forEach(ancestorId => {
-        const ancestor = collection.find(n => n.doc._id === ancestorId);
-
-        if (ancestor) {
-          ancestor.hidden = false;
-        }
-      });
-    }
-  });
+  const collection = flattenCollectionChildren(
+    activeWorkspace._id,
+    false,
+    {
+      // The sidebar's own cache owns examples; this loader only feeds the breadcrumbs and the
+      // collection runner, which need the request/folder tree.
+      data: { requestsAndGroups: allRequests, examples: [] },
+      dataMetas: { allRequestMetas, requestGroupMetas },
+    } satisfies CollectionWorkspaceChildren,
+    collectionSortOrder,
+  );
 
   return {
     workspaces,
@@ -336,7 +218,6 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
     clientCertificates,
     caCertificate: await services.caCertificate.getByParentId(workspaceId),
     projects,
-    requestTree,
     // TODO: remove this state hack when the grpc responses go somewhere else
     grpcRequests: grpcReqs,
     collection,

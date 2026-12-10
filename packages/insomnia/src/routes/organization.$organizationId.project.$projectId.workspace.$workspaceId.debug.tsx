@@ -149,13 +149,7 @@ const DebugEntry = () => {
 };
 
 const Debug = () => {
-  const {
-    activeWorkspace,
-    activeProject,
-    activeEnvironment,
-    grpcRequests,
-    collection: _collection,
-  } = useWorkspaceLoaderData()!;
+  const { activeWorkspace, activeProject, activeEnvironment, grpcRequests } = useWorkspaceLoaderData()!;
   const {
     gitSyncRulesetPath,
     isConnectedGitProject,

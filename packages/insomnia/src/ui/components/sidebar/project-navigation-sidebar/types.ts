@@ -8,8 +8,8 @@ import type {
   WorkspaceMeta,
 } from 'insomnia-data';
 
+import type { Child } from '~/common/collection';
 import type { InsomniaFile } from '~/common/project';
-import type { Child } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
 
 export type ProjectWithGitRepository = Project & {
   gitRepository?: GitRepository;

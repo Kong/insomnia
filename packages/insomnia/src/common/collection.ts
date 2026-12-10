@@ -3,8 +3,17 @@ import { models } from 'insomnia-data';
 import { fuzzyMatchAll } from 'insomnia-data/common';
 
 import { sortMethodMap } from '~/common/sorting';
-import type { Child } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
 import { dedupeCollectionItems } from '~/ui/utils/dedupe-collection-items';
+
+export interface Child {
+  doc: CollectionChildDoc;
+  children: Child[];
+  collapsed: boolean;
+  hidden: boolean;
+  pinned: boolean;
+  level: number;
+  ancestors?: string[];
+}
 
 export function flattenCollectionChildren(
   workspaceId: string,

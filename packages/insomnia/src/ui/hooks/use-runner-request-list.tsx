@@ -2,14 +2,12 @@ import type { Request } from 'insomnia-data';
 import { models } from 'insomnia-data';
 import { useEffect, useMemo, useRef } from 'react';
 
+import type { Child } from '~/common/collection';
 import type { RequestRow } from '~/common/runner-feedback';
 import { invariant } from '~/common/utils/invariant';
 import { useRunnerContext } from '~/ui/context/app/runner-context';
 
-import {
-  type Child,
-  useWorkspaceLoaderData,
-} from '../../routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
+import { useWorkspaceLoaderData } from '../../routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
 
 const { isRequest } = models.request;
 const { isRequestGroup } = models.requestGroup;

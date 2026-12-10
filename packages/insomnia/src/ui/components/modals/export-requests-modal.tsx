@@ -10,9 +10,8 @@ import { models, services } from 'insomnia-data';
 import React, { type FC, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 
-import { flattenCollectionChildren } from '~/common/collection';
+import { type Child, flattenCollectionChildren } from '~/common/collection';
 
-import type { Child } from '../../../routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
 import { AnalyticsEvent } from '../../analytics';
 import { Icon } from '../icon';
 import { exportRequestsToFile } from '../settings/export';

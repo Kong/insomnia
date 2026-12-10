@@ -1,9 +1,7 @@
 import { type CollectionWorkspaceChildren, models } from 'insomnia-data';
 import { describe, expect, it } from 'vitest';
 
-import type { Child } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
-
-import { filterCollection, flattenCollectionChildren } from './collection';
+import { type Child, filterCollection, flattenCollectionChildren } from './collection';
 
 const makeChild = (doc: Record<string, unknown>): Child =>
   ({
