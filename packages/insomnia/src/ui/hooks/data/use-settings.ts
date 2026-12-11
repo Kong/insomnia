@@ -3,7 +3,7 @@ import { useRevalidator, useRouteLoaderData } from 'react-router';
 
 import { invariant } from '~/common/utils/invariant';
 import { AnalyticsEvent } from '~/ui/analytics';
-import { useInvalidatingDBMutation } from '~/ui/hooks/use-mutations';
+import { useMutationWithAutoInvalidation } from '~/ui/hooks/use-mutations';
 import { useDBQuery } from '~/ui/hooks/use-query';
 
 export const settingsKeys = {
@@ -24,7 +24,8 @@ export const useSettings = (): { settings: Settings } => {
 
 export const useUpdateSettings = () => {
   const { revalidate } = useRevalidator();
-  return useInvalidatingDBMutation({
+  return useMutationWithAutoInvalidation({
+    client: 'db',
     mutationFn: async (patch: Partial<Settings>) => {
       if ('enableAnalytics' in patch && !patch.enableAnalytics) {
         window.main.trackAnalyticsEvent({ event: AnalyticsEvent.analyticsDisabled });
