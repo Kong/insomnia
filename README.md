@@ -137,6 +137,8 @@ rm -rf ~/.cache/electron
 
 If you are on Windows and have problems, you may need to install [Windows Build Tools](https://github.com/felixrieseberg/windows-build-tools)
 
+If you use Claude Code, enable Developer Mode and run `git config core.symlinks true` (re-checkout if you cloned before). `.claude/skills` is a symlink to `.agents/skills`, so Claude Code won't see the repo skills without it.
+
 </details>
 
 <details>
