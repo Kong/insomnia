@@ -299,8 +299,7 @@ flowchart TB
   M -.monthly.-> A["/design-doc audit"] -.fix PR.-> M
 ```
 
-> [!NOTE]
-> The `/design-doc` skill is being rolled out. Until it lands, follow this guide by hand.
+Agents follow `.claude/skills/design-doc/SKILL.md`, which `AGENTS.md` points to. In Claude Code, run it with `/design-doc draft`, `finalize`, `update` or `audit`; other agents read the file directly.
 
 ## Checks
 
