@@ -62,6 +62,16 @@ describe('curl', () => {
       expected: { body: { text: '{"user":{"name":"John","email":"john@example.com"}}' } },
     },
     {
+      name: 'should handle a $\'...\' body with an escaped quote, as browsers copy it',
+      curl: `curl https://example.com -H 'Content-Type: application/json' --data-raw $'{"q":"it\\'s fine"}'`,
+      expected: { body: { text: '{"q":"it\'s fine"}' } },
+    },
+    {
+      name: 'should handle a $\'...\' body with escaped line breaks',
+      curl: `curl https://example.com -H 'Content-Type: application/json' --data-raw $'{\\n  "a": 1\\n}'`,
+      expected: { body: { text: '{\n  "a": 1\n}' } },
+    },
+    {
       name: 'should handle --data with key=value',
       curl: "curl -X POST https://example.com -H 'Content-Type: application/x-www-form-urlencoded' --data 'key=value'",
       expected: { body: { params: [{ name: 'key', value: 'value' }] } },
