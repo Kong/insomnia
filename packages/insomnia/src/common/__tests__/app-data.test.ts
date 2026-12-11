@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   exampleKeys,
+  localFilesKeys,
   mergeExamplePatch,
   organizationDataKeys,
   requestKeys,
@@ -478,6 +479,31 @@ describe('updateAppDataOnDbChanges', () => {
     updateAppDataOnDbChanges(queryClient, [change('remove', request)]);
 
     expect(queryClient.getQueryData(requestKeys.byId(request._id))).toBeUndefined();
+  });
+
+  it.each<BaseModel['type']>(['Workspace', 'WorkspaceMeta', 'ApiSpec', 'MockServer', 'GitRepository'])(
+    'invalidates every cached local files list when a %s changes',
+    type => {
+      const keys = [localFilesKeys.byProjectId('proj_1'), localFilesKeys.byProjectId('proj_2')];
+      keys.forEach(key => queryClient.setQueryData(key, []));
+
+      updateAppDataOnDbChanges(queryClient, [change('update', fakeDoc(type, { parentId: 'wrk_1' }))]);
+
+      keys.forEach(key => expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true));
+    },
+  );
+
+  it('does not invalidate local files for doc types the project page does not read', () => {
+    const key = localFilesKeys.byProjectId('proj_1');
+    queryClient.setQueryData(key, []);
+
+    updateAppDataOnDbChanges(queryClient, [
+      change('update', fakeDoc('Project', { parentId: 'org_1' })),
+      change('update', fakeDoc('Request', { parentId: 'wrk_1' })),
+      change('update', fakeDoc('Environment', { parentId: 'wrk_1' })),
+    ]);
+
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
   });
 
   it('ignores doc types it does not monitor', () => {
