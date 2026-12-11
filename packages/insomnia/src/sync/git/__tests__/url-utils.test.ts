@@ -13,6 +13,7 @@ describe('getGitRepoKey', () => {
     ['https://jerry@bitbucket.org/myteam/api.git', 'bitbucket.org/myteam/api'],
     ['git@github.com:Kong/insomnia.git', 'github.com/kong/insomnia'],
     ['gitlab.com:group/sub/repo', 'gitlab.com/group/sub/repo'],
+    ['user:token@github.com:Kong/insomnia.git', 'github.com/kong/insomnia'],
     ['  https://github.com/kong/insomnia  ', 'github.com/kong/insomnia'],
   ])('normalizes %s', (raw, expected) => {
     expect(getGitRepoKey(raw)).toBe(expected);
@@ -59,6 +60,8 @@ describe('sanitizeGitRemoteUrl', () => {
     ['ssh://git:secret@github.com/kong/insomnia.git', 'ssh://git@github.com/kong/insomnia.git'],
     ['ssh://git@git.example.com:7999/proj/repo.git', 'ssh://git@git.example.com:7999/proj/repo.git'],
     ['git@github.com:kong/insomnia.git', 'git@github.com:kong/insomnia.git'],
+    ['user:token@github.com:Kong/insomnia.git', 'user@github.com:Kong/insomnia.git'],
+    ['gitlab.com:group/sub/repo', 'gitlab.com:group/sub/repo'],
   ])('sanitizes %j', (raw, expected) => {
     expect(sanitizeGitRemoteUrl(raw)).toBe(expected);
   });

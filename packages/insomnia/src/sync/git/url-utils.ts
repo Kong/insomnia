@@ -35,7 +35,7 @@ export const ensureGitRepoUrlSuffix = (url: string): string => {
   return addDotGit(trimmed);
 };
 
-const SCP_LIKE_GIT_REMOTE = /^(?:[^@/\s]+@)?([^@/:\s]+):([^/\s].*)$/;
+const SCP_LIKE_GIT_REMOTE = /^(?:([^@/:\s]+)(?::[^@/\s]*)?@)?([^@/:\s]+):([^/\s].*)$/;
 
 const normalizeGitRepoPath = (path: string): string | null => {
   const trimmed = path
@@ -81,14 +81,14 @@ export const getGitRepoKey = (raw: string): string | null => {
   if (!match) {
     return null;
   }
-  const path = normalizeGitRepoPath(match[2]);
-  return path ? `${match[1].toLowerCase()}/${path}` : null;
+  const path = normalizeGitRepoPath(match[3]);
+  return path ? `${match[2].toLowerCase()}/${path}` : null;
 };
 
 /**
  * The remote URL with any password or token removed, or null when it is not a supported remote.
  * https/http drop the whole user info plus query and fragment; ssh keeps the user name, which it
- * needs to authenticate; scp-style remotes never carry a password and are kept as is.
+ * needs to authenticate; scp-style remotes keep the user name and drop any password.
  * Mirrors the server's `NormalizeGitRemote` SanitizedURL.
  */
 export const sanitizeGitRemoteUrl = (raw: string): string | null => {
@@ -97,7 +97,8 @@ export const sanitizeGitRemoteUrl = (raw: string): string | null => {
     return null;
   }
   if (!value.includes('://')) {
-    return value;
+    const [, user, host, path] = SCP_LIKE_GIT_REMOTE.exec(value)!;
+    return user ? `${user}@${host}:${path}` : `${host}:${path}`;
   }
 
   const url = new URL(value);
