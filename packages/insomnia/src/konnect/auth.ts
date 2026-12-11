@@ -1,4 +1,4 @@
-import { models, services } from 'insomnia-data';
+import { models } from 'insomnia-data';
 
 // Resolves the current credential. Given a token the API just rejected (401), resolves a replacement. null means no credential.
 export type AccessTokenProvider = (rejectedToken?: string) => Promise<KonnectCredential | null>;
