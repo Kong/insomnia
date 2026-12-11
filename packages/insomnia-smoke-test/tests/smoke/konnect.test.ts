@@ -388,10 +388,16 @@ test.describe('Konnect plugin info', () => {
       name: 'flights-cors-mismatch',
       paths: ['/flights-cors-mismatch'],
     };
+    const aclDeniedRoute = {
+      ...route,
+      id: 'route-acl-denied-e2e',
+      name: 'flights-acl-denied',
+      paths: ['/flights-acl-denied'],
+    };
     const plainRoute = { ...route, id: 'route-plain-e2e', name: 'flights-plain', paths: ['/flights-plain'] };
     await setKonnectFixtures(request, {
       controlPlanes: [{ ...controlPlane, proxy_urls: [{ host: '127.0.0.1', port: 4010, protocol: 'http' }] }],
-      routes: [...fixtures.routes, corsMismatchRoute, plainRoute],
+      routes: [...fixtures.routes, corsMismatchRoute, aclDeniedRoute, plainRoute],
       plugins: [
         plugin({
           id: 'plugin-service-rate-limit',
@@ -464,6 +470,23 @@ test.describe('Konnect plugin info', () => {
     await expect.soft(pane).toBeVisible();
     await expect.soft(pane.getByText('Origin not matched (no Access-Control-Allow-Origin returned)')).toBeVisible();
     await expect.soft(pane.getByText('Rate Limiting')).toBeHidden();
+
+    await page
+      .getByLabel('Expand flights-acl-denied')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+    const aclDeniedRequestRow = page.getByTestId('request-node-/flights-acl-denied').first();
+    await expect.soft(aclDeniedRequestRow).toBeVisible();
+    await aclDeniedRequestRow.click();
+    await expect.soft(page.getByText('http://127.0.0.1:4010/flights-acl-denied')).toBeVisible();
+    await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
+
+    await expect.soft(page.getByText('403 Forbidden')).toBeVisible({ timeout: 30_000 });
+    await expect.soft(pane).toBeVisible();
+    await expect.soft(pane.getByText('Access restricted: You cannot consume this service (HTTP 403)')).toBeVisible();
+    await pane.getByRole('button', { name: 'inferred' }).hover();
+    await expect.soft(page.getByText('Inferred from the response status and body.')).toBeVisible();
+    await expect.soft(page.getByText('HTTP 403 status')).toBeVisible();
 
     await page
       .getByLabel('Expand flights-plain')

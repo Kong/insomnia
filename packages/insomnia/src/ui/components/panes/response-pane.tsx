@@ -15,7 +15,7 @@ import { useOpenKonnectDebuggerTab } from '~/ui/hooks/use-insomnia-tab';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 import { getSetCookieHeaders } from '../../../common/misc';
-import { readResponsePluginEntries } from '../../../konnect/response-diagnostics';
+import { MAX_ACL_ERROR_BODY_BYTES, readResponsePluginEntries } from '../../../konnect/response-diagnostics';
 import { cancelRequestById } from '../../../network/cancellation.renderer';
 import {
   type RequestLoaderData,
@@ -66,9 +66,16 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
   const previewMode = activeRequestMeta.previewMode || PREVIEW_MODE_SOURCE;
   const isKonnectRequest = 'konnectRouteKey' in activeRequest && !!activeRequest.konnectRouteKey;
   const [pluginsPaneHidden, setPluginsPaneHidden] = reactUse.useLocalStorage('konnect-plugins-pane-hidden', false);
+  const aclResponseBodyText =
+    isKonnectRequest &&
+    (activeResponse?.statusCode === 401 || activeResponse?.statusCode === 403) &&
+    activeResponse.bodyBuffer &&
+    activeResponse.bodyBuffer.byteLength <= MAX_ACL_ERROR_BODY_BYTES
+      ? bodyBufferToUtf8(activeResponse.bodyBuffer)
+      : null;
   const pluginEntries =
     isKonnectRequest && activeResponse
-      ? readResponsePluginEntries(activeResponse.headers, activeResponse.statusCode)
+      ? readResponsePluginEntries(activeResponse.headers, activeResponse.statusCode, aclResponseBodyText)
       : [];
   const pluginsPaneAvailable = pluginEntries.length > 0;
   const showPluginsPane = pluginsPaneAvailable && !pluginsPaneHidden;
