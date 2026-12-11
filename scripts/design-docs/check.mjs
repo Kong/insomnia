@@ -289,6 +289,19 @@ const checkLineLinks = (file, text) => {
   }
 };
 
+// The template's guidance lives in HTML comments that must be deleted once a section is written. Comments inside code
+// fences are code samples, not leftovers.
+const checkLeftoverComments = record => {
+  const text = record.text.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, match => match.replace(/[^\n]/g, ''));
+  for (const match of text.matchAll(/<!--/g)) {
+    addError(
+      record.path,
+      'HTML comment left in the record; delete the template guidance once the section is written',
+      lineOf(text, match.index),
+    );
+  }
+};
+
 // Each domain subdirectory needs a node with the same id on the subsystem map; platform only needs a link.
 const checkMap = (readme, domains) => {
   const section = readme.split(/^## /m).find(part => part.startsWith('Subsystem map'));
@@ -454,6 +467,7 @@ if (args['write-index']) {
 for (const record of records) {
   checkFrontmatter(record);
   checkSections(record, templateSections);
+  checkLeftoverComments(record);
   if (record.data.status === 'active') {
     checkInlinePaths(record, topLevel);
   }

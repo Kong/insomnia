@@ -318,6 +318,7 @@ npm run docs:design:index                           # regenerate the index above
 - The sections are exactly the template's, in order. Open questions only while the record is `proposed`.
 - `paths` lists files, not whole directories. In an `active` record, every entry matches at least one file, and every repository path in inline code exists.
 - No line-number links (`#L123`).
+- No HTML comments left over from the template.
 - Every domain subdirectory has a node on the subsystem map (`platform` needs a link).
 - The index is up to date.
 
