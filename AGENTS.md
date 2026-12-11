@@ -80,7 +80,24 @@ npm -v
 `insomnia-test/` ← Shared Playwright page objects/components for E2E tests
 `insomnia-component-docs/` ← Component docs (not an npm workspace)
 
-Project skills live in `.claude/skills/` (`write-insomnia-test`, `fix-scripting-feature`, `fix-test-cli-ci`, `manage-ai-plugins`, `component-docs`). Use them for matching tasks. See also `DEVELOPMENT.md`.
+See also `DEVELOPMENT.md`.
+
+## Skills
+
+Repo-developer skills live in `.agents/skills/<name>/SKILL.md`. Use them for matching tasks:
+
+- `component-docs`: add or update a component doc in `packages/insomnia-component-docs` (`.agents/skills/component-docs/SKILL.md`).
+- `fix-scripting-feature`: debug pre-request/after-response/test script (`pm.*` / `insomnia.*`) failures (`.agents/skills/fix-scripting-feature/SKILL.md`).
+- `fix-test-cli-ci`: reproduce and fix `test-cli.yml` / `inso` bundle test failures locally (`.agents/skills/fix-test-cli-ci/SKILL.md`).
+- `manage-ai-plugins`: add, change or version the AI plugins in `plugins/`, or fix ValidatePlugins failures (`.agents/skills/manage-ai-plugins/SKILL.md`).
+
+Add or edit skills in `.agents/skills/`. `.claude/skills` is a symlink to it for Claude Code; other agents read `.agents/skills/` directly. User-facing skills shipped through the plugin marketplaces live in `plugins/<name>/skills/` instead (see `manage-ai-plugins`).
+
+Write skills so any agent can follow them:
+
+- Write steps as plain actions ("run `npm test`", "search for X"). Don't name one agent's tools (e.g. "Task tool", "Bash tool") or rely on one agent's commands or syntax (slash commands, `$ARGUMENTS`).
+- Frontmatter: rely only on `name` and `description`. Agent-specific fields like `argument-hint` or `allowed-tools` may stay, but the skill must work without them.
+- Refer to a skill's scripts and references by paths relative to its folder.
 
 ## Data Model Hierarchy
 
