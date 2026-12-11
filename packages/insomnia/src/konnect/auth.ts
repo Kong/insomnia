@@ -35,13 +35,10 @@ export async function getKonnectCredential(
     oauthError = err;
   }
 
-  // Use PAT if hasKonnectPat in settings and OAuth token is not available
-  const settings = await services.settings.get();
-  if (settings.hasKonnectPat) {
-    const pat = await window.main.secretStorage.getSecret('konnectPat');
-    if (pat) {
-      return { token: pat, source: 'pat', expiresAt: null };
-    }
+  // Use PAT if OAuth token is not available
+  const pat = await window.main.secretStorage.getSecret('konnectPat');
+  if (pat) {
+    return { token: pat, source: 'pat', expiresAt: null };
   }
 
   if (oauthError) {
