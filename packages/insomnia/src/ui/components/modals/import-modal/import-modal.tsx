@@ -719,7 +719,14 @@ const ImportResourcesForm = ({
   const isImportingCollectionPropertiesToWorkspace = hasSelectedWorkspace && containsCollectionLevelPropertiesToImport;
 
   const containsBaseEnvironmentToImport = scanResults.some(result =>
-    result.environments?.some(env => env.parentId && env.parentId.startsWith('__WORKSPACE_ID__')),
+    result.environments?.some(
+      env =>
+        env.parentId &&
+        // For none insomnia environments, check if the parentId starts with the placeholder workspace ID
+        (env.parentId.startsWith('__WORKSPACE_ID__') ||
+          // Check if the environment belongs to one of the imported workspaces
+          result.workspaces?.some(ws => ws._id === env.parentId)),
+    ),
   );
   const isImportingBaseEnvironmentToWorkspace = hasSelectedWorkspace && containsBaseEnvironmentToImport;
 

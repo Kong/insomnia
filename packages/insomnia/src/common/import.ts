@@ -138,6 +138,30 @@ export function isApiSpecScanResult(scanResult: ScanResult) {
   );
 }
 
+// Import collection-level properties into existing workspace, only when override is enabled or the existing workspace setting is empty.
+export function getCollectionPropertiesToApply(
+  imported: Workspace,
+  existing: Workspace,
+  override: boolean,
+): Partial<Workspace> {
+  const isEmptyValue = (v: unknown) => !v || (typeof v === 'object' && Object.keys(v).length === 0);
+
+  const COLLECTION_PROPERTY_KEYS: (keyof Workspace)[] = [
+    'description',
+    'preRequestScript',
+    'afterResponseScript',
+    'authentication',
+  ];
+  const result: Record<string, any> = {};
+  for (const key of COLLECTION_PROPERTY_KEYS) {
+    if (isEmptyValue(imported[key])) continue;
+    if (override || isEmptyValue(existing[key])) {
+      result[key] = imported[key];
+    }
+  }
+  return result;
+}
+
 export function requiresNewWorkspace(scanResult: ScanResult) {
   return (
     isApiSpecScanResult(scanResult) ||
@@ -442,14 +466,13 @@ export const importResourcesToWorkspace = async ({
           ...(toImport.headers?.length ? { headers: [...(existingWorkspace.headers ?? []), ...toImport.headers] } : {}),
         });
       }
-      // Handle other collection-level properties if overrideCollectionProperties is true.
-      if (overrideCollectionProperties) {
-        existingWorkspace = await services.workspace.update(existingWorkspace, {
-          ...(toImport.description ? { description: toImport.description } : {}),
-          ...(toImport.preRequestScript ? { preRequestScript: toImport.preRequestScript } : {}),
-          ...(toImport.afterResponseScript ? { afterResponseScript: toImport.afterResponseScript } : {}),
-          ...(Object.keys(toImport.authentication ?? {}).length ? { authentication: toImport.authentication } : {}),
-        });
+      const propertiesToApply = getCollectionPropertiesToApply(
+        toImport,
+        existingWorkspace,
+        overrideCollectionProperties,
+      );
+      if (Object.keys(propertiesToApply).length > 0) {
+        existingWorkspace = await services.workspace.update(existingWorkspace, propertiesToApply);
       }
     }
 
@@ -464,9 +487,14 @@ export const importResourcesToWorkspace = async ({
     const baseEnvironment = await services.environment.getOrCreateForParentId(workspaceId);
     invariant(baseEnvironment, 'Could not create base environment');
 
-    const baseEnvironmentFromResources = resources
-      .filter(models.environment.isEnvironment)
-      .find(env => env.parentId && env.parentId.startsWith('__WORKSPACE_ID__'));
+    const baseEnvironmentFromResources = resources.filter(models.environment.isEnvironment).find(
+      env =>
+        env.parentId &&
+        // For none insomnia environments, check if the parentId starts with the placeholder workspace ID
+        (env.parentId.startsWith('__WORKSPACE_ID__') ||
+          // Check if the environment belongs to the workspace being imported (base environment)
+          (toImport && env.parentId === toImport._id)),
+    );
     if (baseEnvironmentFromResources) {
       const environmentType = baseEnvironment.environmentType;
       const originalEnvironmentData = baseEnvironment.data || {};
