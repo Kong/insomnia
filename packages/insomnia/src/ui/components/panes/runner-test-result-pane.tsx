@@ -3,7 +3,7 @@ import React, { type FC, useState } from 'react';
 import { Toolbar } from 'react-aria-components';
 
 import { Hotkey } from '~/ui/components/hotkey';
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 
 import { RequestResultCard } from './request-result-card';
 import { hasMatchingTestResults, type TargetTestType } from './request-test-result-pane';

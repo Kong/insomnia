@@ -8,7 +8,7 @@ import { useFetcher, useNavigate, useParams } from 'react-router';
 import { bodyBufferToUtf8 } from '~/common/utils/utf8-bytes';
 import { AnalyticsEvent } from '~/ui/analytics';
 import { KongLogo } from '~/ui/components/kong-logo';
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 import { useCreateExample } from '~/ui/hooks/use-example-mutations';
 import { buildResourceUrl } from '~/ui/hooks/use-insomnia-navigation';
 import { useOpenKonnectDebuggerTab } from '~/ui/hooks/use-insomnia-tab';

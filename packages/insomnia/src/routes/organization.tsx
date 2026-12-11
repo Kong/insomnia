@@ -31,7 +31,7 @@ import { InsomniaEventStreamProvider } from '~/ui/context/app/insomnia-event-str
 import { SidebarContext } from '~/ui/context/app/insomnia-sidebar-context';
 import { InsomniaTabProvider } from '~/ui/context/app/insomnia-tab-context';
 import { RunnerProvider } from '~/ui/context/app/runner-context';
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 import { useCurrentPlan, useCurrentUser, useOrganizations } from '~/ui/hooks/use-account-server-data';
 import { useCloseConnection } from '~/ui/hooks/use-close-connection';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';

@@ -1,6 +1,6 @@
 import React, { type FC, memo, useState } from 'react';
 
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 
 import { docsBase } from '../../../common/documentation';
 import { Link } from '../base/link';

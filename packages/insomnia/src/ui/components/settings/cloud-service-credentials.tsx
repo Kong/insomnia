@@ -3,7 +3,7 @@ import { models } from 'insomnia-data';
 import React, { useEffect, useState } from 'react';
 import { Button, Menu, MenuItem, MenuTrigger, Popover } from 'react-aria-components';
 
-import { useCloudCredentials, useDeleteCloudCredential } from '~/ui/hooks/data/use-cloud-credentials';
+import { useCloudCredentials, useDeleteCloudCredential } from '~/ui/hooks/data/use-cloud-credential-data';
 import { plugins as pluginsBridge } from '~/ui/plugins/renderer-bridge';
 
 import { EXTERNAL_VAULT_PLUGIN_NAME } from '../../../common/constants';

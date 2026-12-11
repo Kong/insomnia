@@ -9,7 +9,7 @@ import {
 import React, { type FC } from 'react';
 import { Button } from 'react-aria-components';
 
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 
 import { generateId } from '../../../common/misc';
 import { useSettingsPatcher } from '../../hooks/use-request';

@@ -8,7 +8,7 @@ import { fetchKonnectOrganizationId, validatePat } from '~/konnect/api';
 import { getProjectFilter, setProjectFilter } from '~/konnect/project-filter';
 import { AnalyticsEvent } from '~/ui/analytics';
 import uiEventBus, { KONNECT_PAT_CHANGE, KONNECT_SYNC_TRIGGER } from '~/ui/event-bus';
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 
 import { useSettingsPatcher } from '../../hooks/use-request';
 import { Icon } from '../icon';

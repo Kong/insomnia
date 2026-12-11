@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import * as reactUse from 'react-use';
 
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 import { useHideSecretValues } from '~/ui/hooks/use-organization-features';
 
 export const useEditorRefresh = (callback: () => void) => {

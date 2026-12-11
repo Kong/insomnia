@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 import * as themes from '~/ui/plugins/misc';
 
 export const useThemeChange = () => {

@@ -19,7 +19,7 @@ import type { SerializableActionMeta } from '~/common/plugins/bridge-types';
 import { findSpecOperationForRequest, type SpecOperationLocation } from '~/common/spec-operation';
 import { useRequestDuplicateActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.request.$requestId.duplicate';
 import { AnalyticsEvent } from '~/ui/analytics';
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 import { useCreateExample } from '~/ui/hooks/use-example-mutations';
 import { buildResourceUrl } from '~/ui/hooks/use-insomnia-navigation';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';

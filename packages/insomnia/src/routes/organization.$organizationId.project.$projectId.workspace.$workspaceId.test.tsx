@@ -38,7 +38,7 @@ import { CertificatesModal } from '~/ui/components/modals/workspace-certificates
 import { WorkspaceEnvironmentsEditModal } from '~/ui/components/modals/workspace-environments-edit-modal';
 import { OrganizationTabList } from '~/ui/components/tabs/tab-list';
 import WorkspacePaneHeader from '~/ui/components/workspace/workspace-pane-header';
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
 import { usePaneDirection } from '~/ui/hooks/use-pane-direction';
 import { isPrimaryClickModifier } from '~/ui/utils';

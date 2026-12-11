@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect } from 'react';
 
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 
 const updateFontStyle = (key: string, value: string | null) =>
   document?.querySelector('html')?.style.setProperty(key, value);

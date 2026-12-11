@@ -4,7 +4,7 @@ import React, { type FC } from 'react';
 import { Heading } from 'react-aria-components';
 import { useParams } from 'react-router';
 
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 import { useGitCredentials } from '~/ui/hooks/use-git-credentials';
 
 import { ProjectCreateForm } from '../project/project-create-form';

@@ -3,7 +3,7 @@ import { models } from 'insomnia-data';
 import React, { useState } from 'react';
 import { Button, Dialog, Form, Heading, Modal, ModalOverlay } from 'react-aria-components';
 
-import { useCreateCloudCredential, useUpdateCloudCredential } from '~/ui/hooks/data/use-cloud-credentials';
+import { useCreateCloudCredential, useUpdateCloudCredential } from '~/ui/hooks/data/use-cloud-credential-data';
 import { plugins } from '~/ui/plugins/renderer-bridge';
 
 import { EXTERNAL_VAULT_PLUGIN_NAME } from '../../../../common/constants';

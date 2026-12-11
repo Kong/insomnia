@@ -3,7 +3,7 @@ import * as reactUse from 'react-use';
 
 import { OneLineEditor, type OneLineEditorHandle } from '~/ui/components/.client/codemirror/one-line-editor';
 import { Tooltip } from '~/ui/components/tooltip';
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 import { useAuthentication } from '~/ui/hooks/use-request-authentication';
 
 import { toKebabCase } from '../../../../../common/misc';

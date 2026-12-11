@@ -5,7 +5,7 @@ import * as reactUse from 'react-use';
 import type { PluginTheme } from '~/common/plugins/bridge-types';
 import { type ColorScheme } from '~/common/plugins/types';
 import { AnalyticsEvent } from '~/ui/analytics';
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 import { applyColorScheme } from '~/ui/plugins/misc';
 import { plugins } from '~/ui/plugins/renderer-bridge';
 

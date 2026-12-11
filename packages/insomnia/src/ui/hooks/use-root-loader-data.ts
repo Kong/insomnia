@@ -7,8 +7,7 @@ export interface RootLoaderData {
   userSession: UserSession;
 }
 
-// Settings are deliberately left out of the return type: a TanStack mutation doesn't revalidate the loader, so
-// this snapshot goes stale. Read them with `useSettings` instead.
+// Settings have been removed from the root loader data return type to force reading them with `useSettings` instead.
 export const useRootLoaderData = () => {
   return useRouteLoaderData('root') as Omit<RootLoaderData, 'settings'> | undefined;
 };

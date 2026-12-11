@@ -41,7 +41,7 @@ import { showResourceNotFoundToast } from '~/ui/components/toast-notification';
 import { RealtimeResponsePane } from '~/ui/components/websockets/realtime-response-pane';
 import { WebSocketRequestPane } from '~/ui/components/websockets/websocket-request-pane';
 import WorkspacePaneHeader from '~/ui/components/workspace/workspace-pane-header';
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
 import { usePaneDirection } from '~/ui/hooks/use-pane-direction';
 import { type CreateRequestType, useRequestMetaPatcher } from '~/ui/hooks/use-request';

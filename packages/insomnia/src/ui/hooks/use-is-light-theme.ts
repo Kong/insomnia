@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 import { getColorScheme } from '~/ui/plugins/misc';
 
 // Kept out of ./theme so components rendered under the root route (eg. modals) can use it without

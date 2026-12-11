@@ -10,7 +10,7 @@ import { showModal } from '~/ui/components/modals';
 import { AskModal } from '~/ui/components/modals/ask-modal';
 import { KonnectSettingsModal } from '~/ui/components/modals/konnect-settings-modal';
 import uiEventBus, { KONNECT_SYNC_TRIGGER } from '~/ui/event-bus';
-import { useSettings } from '~/ui/hooks/data/use-settings';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 import { useKonnectSync } from '~/ui/hooks/use-konnect-sync';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import insomniaLogo from '~/ui/images/insomnia-logo.svg';

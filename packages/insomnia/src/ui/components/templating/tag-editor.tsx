@@ -13,7 +13,7 @@ import type { NunjucksParsedTag, NunjucksParsedTagArg } from '~/common/templatin
 import * as templateUtils from '~/common/templating/utils';
 import { init as initPluginStore } from '~/plugins/context/store';
 import { showSettingsModal } from '~/ui/components/modals/settings-modal';
-import { useCloudCredentials } from '~/ui/hooks/data/use-cloud-credentials';
+import { useCloudCredentials } from '~/ui/hooks/data/use-cloud-credential-data';
 import { plugins } from '~/ui/plugins/renderer-bridge';
 import * as templating from '~/ui/templating/renderer-safe';
 
