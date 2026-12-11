@@ -178,6 +178,7 @@ export function buildRateLimitPluginEntry(
         ? formatRateLimitObservation(observation)
         : 'No quota headers in this response.',
     warning: exhausted ? `Quota exhausted, retry after ${observation.retryAfterSeconds}s.` : undefined,
+    source: 'headers',
     headersUsed: observation.headersUsed,
     supportedPlugins: RATE_LIMIT_PLUGINS,
   };

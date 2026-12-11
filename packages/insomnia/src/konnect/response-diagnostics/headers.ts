@@ -2,11 +2,14 @@ import type { ResponseHeader } from 'insomnia-data';
 
 export type ResponsePluginEntryId = 'rate-limiting' | 'cors' | 'acl';
 
+export type ResponsePluginEntrySource = 'headers' | 'status-and-body' | 'status-and-trailers';
+
 export interface ResponsePluginEntry {
   id: ResponsePluginEntryId;
   title: string;
   detail: string;
   warning?: string;
+  source: ResponsePluginEntrySource;
   headersUsed: string[];
   supportedPlugins: string[];
 }
