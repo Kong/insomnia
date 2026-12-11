@@ -1,3 +1,4 @@
+import { queryOptions } from '@tanstack/react-query';
 import type { CurrentPlan, Organization, User } from 'insomnia-api';
 import { useCallback } from 'react';
 
@@ -16,6 +17,18 @@ import { useKonnectOrganization } from '~/ui/organization-utils';
 const accountServerDataKey = (accountId: string) => ['account-server-data', accountId] as const;
 
 const ACCOUNT_DATA_STALE_TIME_MS = 5 * 60 * 1000;
+
+// Shared by the hook below and non-React callers (`serverQueryClient.fetchQuery(...)`).
+// The queryFn writes the result through to localStorage for the remaining non-React readers.
+export const accountServerDataQuery = (accountId: string, sessionId: string) =>
+  queryOptions({
+    queryKey: accountServerDataKey(accountId),
+    queryFn: async () => {
+      const result = await fetchOrganizationData(sessionId);
+      writeOrganizationDataToLocalStorage(accountId, result);
+      return result;
+    },
+  });
 
 const loggedOutData: OrganizationData = { organizations: [], user: undefined, currentPlan: undefined };
 
@@ -46,12 +59,7 @@ function useAccountServerData<TData>(select: (data: OrganizationData) => TData):
   const isLoggedIn = !!sessionId;
 
   const { data } = useServerQuery({
-    queryKey: accountServerDataKey(accountId),
-    queryFn: async () => {
-      const result = await fetchOrganizationData(sessionId);
-      writeOrganizationDataToLocalStorage(accountId, result);
-      return result;
-    },
+    ...accountServerDataQuery(accountId, sessionId),
     // Seed from localStorage for an instant first paint (matching the old loader, which read
     // localStorage synchronously). When logged out we intentionally keep `user`/`currentPlan`
     // undefined so consumers can distinguish "no user".
