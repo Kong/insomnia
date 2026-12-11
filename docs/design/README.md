@@ -102,7 +102,9 @@ A node can exist before its subdirectory: `docs/design/{domain}/` is created wit
 <!-- index:start -->
 
 - `data`
-  - [Local database field-level encryption](data/field-encryption.md) (`active`, verified 2026-12-01)
+  - [Local database field encryption](data/field-encryption.md) (`active`, verified 2026-12-04)
+- `sync`
+  - [Git repository file sync](sync/git-repo-file-sync.md) (`active`, verified 2026-12-04)
 
 <!-- index:end -->
 
