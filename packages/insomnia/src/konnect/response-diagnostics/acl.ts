@@ -113,6 +113,7 @@ export function buildAclPluginEntry(
     id: 'acl',
     title: 'ACL',
     detail: formatAclObservation(observation),
+    source: 'status-and-body',
     headersUsed: observation.headersUsed,
     supportedPlugins: ACL_PLUGINS,
   };

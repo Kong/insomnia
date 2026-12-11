@@ -2,12 +2,13 @@
 import { type DescMessage, type DescMethodUnary, fromJsonString, type MessageInitShape } from '@bufbuild/protobuf';
 import type { UnaryResponse } from '@connectrpc/connect';
 import { createConnectTransport } from '@connectrpc/connect-node';
+import { Metadata } from '@grpc/grpc-js';
 import * as grpcReflection from 'grpc-reflection-js';
 import { services } from 'insomnia-data';
 import protobuf from 'protobufjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { loadMethodsFromReflection, writeProtoFileById } from '../grpc';
+import { loadMethodsFromReflection, metadataToResponseHeaders, relayStatus, writeProtoFileById } from '../grpc';
 
 vi.mock('grpc-reflection-js');
 vi.mock('@connectrpc/connect-node');
@@ -243,5 +244,35 @@ describe('loadMethodsFromReflection', () => {
         },
       ]);
     });
+  });
+});
+
+describe('metadataToResponseHeaders', () => {
+  it('flattens repeated values and keeps binary metadata as base64', () => {
+    const metadata = new Metadata();
+    metadata.set('x-ratelimit-limit-minute', '20');
+    metadata.add('multi', 'a');
+    metadata.add('multi', 'b');
+    metadata.add('x-bin', Buffer.from('hi'));
+
+    expect(metadataToResponseHeaders(metadata)).toEqual([
+      { name: 'x-ratelimit-limit-minute', value: '20' },
+      { name: 'multi', value: 'a' },
+      { name: 'multi', value: 'b' },
+      { name: 'x-bin', value: Buffer.from('hi').toString('base64') },
+    ]);
+  });
+});
+
+describe('relayStatus', () => {
+  it('emits trailers before status so the renderer sees the ACL headers first', () => {
+    const channels: string[] = [];
+    const event = { reply: (channel: string) => channels.push(channel) };
+    const metadata = new Metadata();
+    metadata.set('www-authenticate', 'Basic realm="kong"');
+
+    relayStatus(event, 'req-1', { code: 16, details: 'Unauthorized', metadata });
+
+    expect(channels).toEqual(['grpc.trailers', 'grpc.status']);
   });
 });

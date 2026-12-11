@@ -76,4 +76,8 @@ export interface GrpcRequestState {
   status?: StatusObject;
   error?: ServiceError;
   methods: GrpcMethodInfo[];
+  /** Response (initial) metadata headers, for the Konnect response plugins pane. */
+  responseHeaders?: { name: string; value: string }[];
+  /** Trailing metadata headers left after the client strips `grpc-status`/`grpc-message`. */
+  trailerHeaders?: { name: string; value: string }[];
 }

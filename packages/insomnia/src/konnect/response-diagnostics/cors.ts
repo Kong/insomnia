@@ -159,6 +159,7 @@ export function buildCorsPluginEntry(headers: ResponseHeader[]): ResponsePluginE
     id: 'cors',
     title: 'CORS',
     detail: formatCorsObservation(observation),
+    source: 'headers',
     headersUsed: observation.headersUsed,
     supportedPlugins: CORS_PLUGINS,
   };
