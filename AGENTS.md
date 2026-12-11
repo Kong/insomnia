@@ -93,6 +93,12 @@ Repo-developer skills live in `.agents/skills/<name>/SKILL.md`. Use them for mat
 
 Add or edit skills in `.agents/skills/`. `.claude/skills` is a symlink to it for Claude Code; other agents read `.agents/skills/` directly. User-facing skills shipped through the plugin marketplaces live in `plugins/<name>/skills/` instead (see `manage-ai-plugins`).
 
+Write skills so any agent can follow them:
+
+- Write steps as plain actions ("run `npm test`", "search for X"). Don't name one agent's tools (e.g. "Task tool", "Bash tool") or rely on one agent's commands or syntax (slash commands, `$ARGUMENTS`).
+- Frontmatter: rely only on `name` and `description`. Agent-specific fields like `argument-hint` or `allowed-tools` may stay, but the skill must work without them.
+- Refer to a skill's scripts and references by paths relative to its folder.
+
 ## Data Model Hierarchy
 
 Organization
