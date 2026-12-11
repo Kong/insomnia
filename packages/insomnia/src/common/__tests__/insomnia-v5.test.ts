@@ -5,7 +5,7 @@
  * ensuring they work correctly and handle edge cases properly.
  */
 
-import type { Example, Request } from 'insomnia-data';
+import type { Environment, Example, Request } from 'insomnia-data';
 import { EnvironmentKvPairDataType, EnvironmentType, models, services } from 'insomnia-data';
 import { CONTENT_TYPE_GRAPHQL } from 'insomnia-data/common';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -241,7 +241,7 @@ spec:
         data: { api_url: 'https://api.example.com' },
       });
 
-      const result = await getInsomniaV5DataExport({
+      const { yaml: result } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
       });
@@ -313,7 +313,7 @@ spec:
         response: { statusCode: 0, statusMessage: '', headers: [], body: '' },
       });
 
-      const result = await getInsomniaV5DataExport({
+      const { yaml: result } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
       });
@@ -397,7 +397,7 @@ spec:
       // omits as an orphan.
       await services.request.update(request, { body: { mimeType: CONTENT_TYPE_GRAPHQL } });
 
-      const exported = await getInsomniaV5DataExport({
+      const { yaml: exported } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
       });
@@ -499,12 +499,12 @@ collection:
           });
         }
 
-        const result = await getInsomniaV5DataExport({
+        const { yaml } = await getInsomniaV5DataExport({
           workspaceId: workspace._id,
           includePrivateEnvironments: false,
         });
 
-        const { environments } = YAML.parse(result);
+        const { environments } = YAML.parse(yaml);
         expect(Object.keys(environments)).toEqual(['name', 'meta', 'data', 'color', 'subEnvironments']);
         expect(Object.keys(environments.subEnvironments[0])).toEqual(['name', 'meta', 'data', 'color']);
       },
@@ -526,7 +526,7 @@ collection:
         data: {},
       });
 
-      const result = await getInsomniaV5DataExport({
+      const { yaml: result } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
       });
@@ -567,7 +567,7 @@ collection:
         method: 'GET',
       });
 
-      const result = await getInsomniaV5DataExport({
+      const { yaml: result } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
         requestIds: [req1._id],
@@ -621,7 +621,7 @@ collection:
         method: 'GET',
       });
 
-      const result = await getInsomniaV5DataExport({
+      const { yaml: result } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
         requestIds: [selected._id],
@@ -665,7 +665,7 @@ collection:
         method: 'GET',
       });
 
-      const result = await getInsomniaV5DataExport({
+      const { yaml: result } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
         requestIds: [request._id],
@@ -691,18 +691,20 @@ collection:
       await services.cookieJar.create({ _id: 'jar_exclude', parentId: workspace._id });
 
       const withBoth = YAML.parse(
-        await getInsomniaV5DataExport({ workspaceId: workspace._id, includePrivateEnvironments: false }),
+        (await getInsomniaV5DataExport({ workspaceId: workspace._id, includePrivateEnvironments: false })).yaml,
       );
       expect(withBoth.environments).toBeDefined();
       expect(withBoth.cookieJar).toBeDefined();
 
       const withNeither = YAML.parse(
-        await getInsomniaV5DataExport({
-          workspaceId: workspace._id,
-          includePrivateEnvironments: false,
-          includeCookies: false,
-          includeEnvironments: false,
-        }),
+        (
+          await getInsomniaV5DataExport({
+            workspaceId: workspace._id,
+            includePrivateEnvironments: false,
+            includeCookies: false,
+            includeEnvironments: false,
+          })
+        ).yaml,
       );
       expect(withNeither.environments).toBeUndefined();
       expect(withNeither.cookieJar).toBeUndefined();
@@ -757,7 +759,7 @@ collection:
         response: { statusCode: 404, statusMessage: 'Not Found', headers: [], body: 'two' },
       });
 
-      const result = await getInsomniaV5DataExport({
+      const { yaml: result } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
         requestIds: [req1._id],
@@ -831,7 +833,7 @@ collection:
         response: { statusCode: 404, statusMessage: 'Not Found', headers: [], body: 'second' },
       });
 
-      const firstExport = await getInsomniaV5DataExport({
+      const { yaml: firstExport } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
       });
@@ -851,7 +853,7 @@ collection:
         await db.insert(resource.type === 'Workspace' ? { ...resource, parentId: 'proj_test' } : resource);
       }
 
-      const secondExport = await getInsomniaV5DataExport({
+      const { yaml: secondExport } = await getInsomniaV5DataExport({
         workspaceId: importedWorkspace!._id,
         includePrivateEnvironments: false,
       });
@@ -898,7 +900,7 @@ collection:
         contentType: 'json',
       });
 
-      const result = await getInsomniaV5DataExport({
+      const { yaml: result } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
       });
@@ -936,13 +938,49 @@ collection:
         metaSortKey: 1,
       });
 
-      const result = await getInsomniaV5DataExport({
+      const { yaml: result } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
       });
 
       const parsed = YAML.parse(result);
       expect(parsed.collection.map((item: { name: string }) => item.name)).toContain('design-socketio');
+    });
+
+    it('exports a design workspace that has no API spec', async () => {
+      const workspace = await services.workspace.create({
+        _id: 'wrk_design_no_spec',
+        name: 'Legacy Design Workspace',
+        parentId: 'proj_test',
+        scope: 'design',
+      });
+
+      await services.environment.create({
+        _id: 'env_design_no_spec',
+        name: 'Base Env',
+        parentId: workspace._id,
+        data: {},
+      });
+
+      await services.request.create({
+        _id: 'req_design_no_spec',
+        name: 'Legacy Request',
+        parentId: workspace._id,
+        url: 'https://api.example.com/legacy',
+        method: 'GET',
+      });
+
+      const { yaml: result, errors } = await getInsomniaV5DataExport({
+        workspaceId: workspace._id,
+        includePrivateEnvironments: false,
+      });
+
+      const parsed = YAML.parse(result);
+      expect(parsed.type).toBe('spec.insomnia.rest/5.0');
+      expect(parsed.spec).toEqual({ contents: {} });
+      expect(parsed.collection).toHaveLength(1);
+      expect(errors).toEqual([]);
+      expect(tryImportV5Data(result).error).toBeUndefined();
     });
 
     it('handles mock server scope', async () => {
@@ -960,7 +998,7 @@ collection:
         url: 'http://localhost:3000',
       });
 
-      const result = await getInsomniaV5DataExport({
+      const { yaml: result } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
       });
@@ -999,12 +1037,12 @@ collection:
         statusText: 'Created',
       });
 
-      const result = await getInsomniaV5DataExport({
+      const { yaml } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
       });
 
-      const parsed = YAML.parse(result);
+      const parsed = YAML.parse(yaml);
       expect(Object.keys(parsed)).toEqual(['type', 'schema_version', 'name', 'meta', 'server', 'routes']);
       expect(Object.keys(parsed.server)).toEqual(['meta', 'url', 'useInsomniaCloud']);
       expect(parsed.routes).toHaveLength(1);
@@ -1044,7 +1082,7 @@ collection:
         transportType: 'streamable-http',
       });
 
-      let result = await getInsomniaV5DataExport({
+      let { yaml: result } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
       });
@@ -1078,10 +1116,10 @@ collection:
         ],
       });
 
-      result = await getInsomniaV5DataExport({
+      ({ yaml: result } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
-      });
+      }));
 
       parsed = YAML.parse(result);
       expect(parsed.type).toBe('mcpClient.insomnia/5.0');
@@ -1118,12 +1156,12 @@ collection:
         roots: [{ uri: 'file:///workspace' }],
       });
 
-      const result = await getInsomniaV5DataExport({
+      const { yaml } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
       });
 
-      const { mcpRequest } = YAML.parse(result);
+      const { mcpRequest } = YAML.parse(yaml);
       expect(Object.keys(mcpRequest)).toEqual([
         'name',
         'url',
@@ -1269,12 +1307,12 @@ collection:
         ],
       });
 
-      const result = await getInsomniaV5DataExport({
+      const { yaml } = await getInsomniaV5DataExport({
         workspaceId: workspace._id,
         includePrivateEnvironments: false,
       });
 
-      const parsed = YAML.parse(result);
+      const parsed = YAML.parse(yaml);
       const findItem = (name: string) => parsed.collection.find((item: { name: string }) => item.name === name);
 
       const exportedFolder = findItem('folder-order');
@@ -1395,12 +1433,272 @@ collection:
       ]);
     });
 
-    it('returns empty string for unknown workspace', async () => {
+    it('returns no yaml and the reason for an unknown workspace', async () => {
       const result = await getInsomniaV5DataExport({
         workspaceId: 'missing',
         includePrivateEnvironments: false,
       });
+
+      expect(result.yaml).toBe('');
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0].issues[0].message).toContain('Workspace not found');
+    });
+
+    it('keeps the requests that export and reports the ones that do not', async () => {
+      const workspace = await services.workspace.create({
+        _id: 'wrk_partial_test',
+        name: 'Partial Workspace',
+        parentId: 'proj_test',
+        scope: 'collection',
+      });
+
+      await services.environment.create({
+        _id: 'env_partial',
+        name: 'Base Env',
+        parentId: workspace._id,
+        data: {},
+      });
+
+      await services.request.create({
+        _id: 'req_partial_ok',
+        name: 'Healthy Request',
+        parentId: workspace._id,
+        url: 'https://api.example.com/ok',
+        method: 'GET',
+      });
+
+      const brokenRequest = await services.request.create({
+        _id: 'req_partial_broken',
+        name: 'Broken Request',
+        parentId: workspace._id,
+        url: 'https://api.example.com/broken',
+        method: 'GET',
+      });
+
+      // Legacy rows can hold a null authentication even though the v5 schema only allows
+      // "absent" for requests — the value below is what the database can actually contain.
+      await services.request.update(brokenRequest, { authentication: null as unknown as Request['authentication'] });
+
+      const { yaml: result, errors } = await getInsomniaV5DataExport({
+        workspaceId: workspace._id,
+        includePrivateEnvironments: false,
+      });
+
+      const parsed = YAML.parse(result);
+      expect(parsed.collection).toHaveLength(1);
+      expect(parsed.collection[0].name).toBe('Healthy Request');
+
+      // The remainder still has to be a valid import, not just a valid-looking string.
+      expect(tryImportV5Data(result).error).toBeUndefined();
+
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({
+        entityId: 'req_partial_broken',
+        entityType: 'Request',
+        name: 'Broken Request',
+      });
+      expect(errors[0].path).toMatch(/^collection\[\d\]$/);
+    });
+
+    it('drops a folder subtree only for the entries that fail, keeping the folder', async () => {
+      const workspace = await services.workspace.create({
+        _id: 'wrk_nested_test',
+        name: 'Nested Workspace',
+        parentId: 'proj_test',
+        scope: 'collection',
+      });
+
+      await services.environment.create({
+        _id: 'env_nested',
+        name: 'Base Env',
+        parentId: workspace._id,
+        data: {},
+      });
+
+      const folder = await services.requestGroup.create({
+        _id: 'fld_nested',
+        name: 'Folder',
+        parentId: workspace._id,
+      });
+
+      await services.request.create({
+        _id: 'req_nested_ok',
+        name: 'Healthy Child',
+        parentId: folder._id,
+        url: 'https://api.example.com/child',
+        method: 'GET',
+      });
+
+      const brokenChild = await services.request.create({
+        _id: 'req_nested_broken',
+        name: 'Broken Child',
+        parentId: folder._id,
+        url: 'https://api.example.com/child-broken',
+        method: 'GET',
+      });
+
+      await services.request.update(brokenChild, { authentication: null as unknown as Request['authentication'] });
+
+      const { yaml: result, errors } = await getInsomniaV5DataExport({
+        workspaceId: workspace._id,
+        includePrivateEnvironments: false,
+      });
+
+      const parsed = YAML.parse(result);
+      expect(parsed.collection).toHaveLength(1);
+      expect(parsed.collection[0].name).toBe('Folder');
+      expect(parsed.collection[0].children).toHaveLength(1);
+      expect(parsed.collection[0].children[0].name).toBe('Healthy Child');
+
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({
+        entityId: 'req_nested_broken',
+        name: 'Broken Child',
+      });
+      expect(errors[0].path).toMatch(/^collection\[\d\]\.children\[\d\]$/);
+    });
+
+    it('returns no yaml when every request fails', async () => {
+      const workspace = await services.workspace.create({
+        _id: 'wrk_all_broken_test',
+        name: 'Broken Workspace',
+        parentId: 'proj_test',
+        scope: 'collection',
+      });
+
+      await services.environment.create({
+        _id: 'env_all_broken',
+        name: 'Base Env',
+        parentId: workspace._id,
+        data: {},
+      });
+
+      const brokenRequest = await services.request.create({
+        _id: 'req_all_broken',
+        name: 'Broken Request',
+        parentId: workspace._id,
+        url: 'https://api.example.com/broken',
+        method: 'GET',
+      });
+
+      await services.request.update(brokenRequest, { authentication: null as unknown as Request['authentication'] });
+
+      const { yaml: result, errors } = await getInsomniaV5DataExport({
+        workspaceId: workspace._id,
+        includePrivateEnvironments: false,
+      });
+
+      // Exporting a collection without its requests would look like a successful export
+      // while wiping the requests on the next import, so nothing is written at all.
       expect(result).toBe('');
+      expect(errors).toHaveLength(1);
+      expect(errors[0].entityId).toBe('req_all_broken');
+    });
+
+    it('returns no yaml when every request of a design workspace fails', async () => {
+      const workspace = await services.workspace.create({
+        _id: 'wrk_design_all_broken',
+        name: 'Broken Design Workspace',
+        parentId: 'proj_test',
+        scope: 'design',
+      });
+
+      await services.apiSpec.getOrCreateForParentId(workspace._id, {
+        contents: 'openapi: 3.0.0\ninfo:\n  title: Spec\n  version: 1.0.0\npaths: {}\n',
+      });
+
+      const brokenRequest = await services.request.create({
+        _id: 'req_design_all_broken',
+        name: 'Broken Request',
+        parentId: workspace._id,
+        url: 'https://api.example.com/broken',
+        method: 'GET',
+      });
+
+      await services.request.update(brokenRequest, { authentication: null as unknown as Request['authentication'] });
+
+      const { yaml: result, errors } = await getInsomniaV5DataExport({
+        workspaceId: workspace._id,
+        includePrivateEnvironments: false,
+      });
+
+      // Same as the collection scope: a spec file without its requests would wipe them on the next import.
+      expect(result).toBe('');
+      expect(errors).toHaveLength(1);
+      expect(errors[0].entityId).toBe('req_design_all_broken');
+    });
+
+    it('drops a section that fails validation and exports the rest', async () => {
+      const workspace = await services.workspace.create({
+        _id: 'wrk_section_broken',
+        name: 'Broken Section Workspace',
+        parentId: 'proj_test',
+        scope: 'collection',
+      });
+
+      const baseEnvironment = await services.environment.create({
+        _id: 'env_section_broken',
+        name: 'Base Env',
+        parentId: workspace._id,
+        data: {},
+      });
+
+      await services.request.create({
+        _id: 'req_section_ok',
+        name: 'Healthy Request',
+        parentId: workspace._id,
+        url: 'https://api.example.com/ok',
+        method: 'GET',
+      });
+
+      // A null data object is not a shape the export schema accepts, but NeDB can hold it.
+      await services.environment.update(baseEnvironment, { data: null as unknown as Environment['data'] });
+
+      const { yaml: result, errors } = await getInsomniaV5DataExport({
+        workspaceId: workspace._id,
+        includePrivateEnvironments: false,
+      });
+
+      const parsed = YAML.parse(result);
+      expect(parsed.collection).toHaveLength(1);
+      expect(parsed.environments).toBeUndefined();
+      expect(tryImportV5Data(result).error).toBeUndefined();
+
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({
+        entityId: 'env_section_broken',
+        entityType: 'Environment',
+        name: 'Base Env',
+        path: 'environments',
+      });
+    });
+
+    it('exports a collection that has no environment', async () => {
+      const workspace = await services.workspace.create({
+        _id: 'wrk_no_environment',
+        name: 'No Environment Workspace',
+        parentId: 'proj_test',
+        scope: 'collection',
+      });
+
+      await services.request.create({
+        _id: 'req_no_environment',
+        name: 'Healthy Request',
+        parentId: workspace._id,
+        url: 'https://api.example.com/ok',
+        method: 'GET',
+      });
+
+      const { yaml: result, errors } = await getInsomniaV5DataExport({
+        workspaceId: workspace._id,
+        includePrivateEnvironments: false,
+      });
+
+      const parsed = YAML.parse(result);
+      expect(parsed.collection).toHaveLength(1);
+      expect(parsed.environments).toBeUndefined();
+      expect(errors).toEqual([]);
+      expect(tryImportV5Data(result).error).toBeUndefined();
     });
   });
 
@@ -1416,7 +1714,7 @@ collection:
         afterResponseScript: 'console.log("after");',
       });
 
-      const exported = await getInsomniaV5DataExport({ workspaceId: 'wrk_test', includePrivateEnvironments: false });
+      const { yaml: exported } = await getInsomniaV5DataExport({ workspaceId: 'wrk_test', includePrivateEnvironments: false });
       const parsed = YAML.parse(exported);
       expect(parsed.headers).toEqual([{ name: 'X-Collection', value: 'shared', description: 'for all requests' }]);
       expect(parsed.scripts).toEqual({ preRequest: 'console.log("before");', afterResponse: 'console.log("after");' });
@@ -1434,7 +1732,7 @@ collection:
       const authentication = { type: 'basic', username: 'user', password: 'pass' } as const;
       await services.workspace.update('wrk_test', { authentication });
 
-      const exported = await getInsomniaV5DataExport({ workspaceId: 'wrk_test', includePrivateEnvironments: false });
+      const { yaml: exported } = await getInsomniaV5DataExport({ workspaceId: 'wrk_test', includePrivateEnvironments: false });
       expect(YAML.parse(exported).authentication).toEqual(authentication);
 
       const [workspace] = importInsomniaV5Data(exported);
@@ -1444,7 +1742,7 @@ collection:
     it('round-trips workspace description through the v5 meta', async () => {
       await services.workspace.update('wrk_test', { description: 'Shared by every request' });
 
-      const exported = await getInsomniaV5DataExport({ workspaceId: 'wrk_test', includePrivateEnvironments: false });
+      const { yaml: exported } = await getInsomniaV5DataExport({ workspaceId: 'wrk_test', includePrivateEnvironments: false });
       expect(YAML.parse(exported).meta.description).toBe('Shared by every request');
 
       const [workspace] = importInsomniaV5Data(exported);
@@ -1471,7 +1769,7 @@ collection:
         contentType: 'json',
       });
 
-      const exported = await getInsomniaV5DataExport({ workspaceId: workspace._id, includePrivateEnvironments: false });
+      const { yaml: exported } = await getInsomniaV5DataExport({ workspaceId: workspace._id, includePrivateEnvironments: false });
       const parsed = YAML.parse(exported);
       expect(parsed.type).toBe('spec.insomnia.rest/5.0');
       expect(parsed.authentication).toEqual(authentication);
@@ -1489,7 +1787,7 @@ collection:
 
     it('omits headers, scripts and authentication from the export when the workspace has none', async () => {
       const parsed = YAML.parse(
-        await getInsomniaV5DataExport({ workspaceId: 'wrk_test', includePrivateEnvironments: false }),
+        (await getInsomniaV5DataExport({ workspaceId: 'wrk_test', includePrivateEnvironments: false })).yaml,
       );
       expect(parsed).not.toHaveProperty('headers');
       expect(parsed).not.toHaveProperty('scripts');
@@ -1562,7 +1860,7 @@ collection:
       });
 
       const exported = YAML.parse(
-        await getInsomniaV5DataExport({ workspaceId: 'wrk_test', includePrivateEnvironments: false }),
+        (await getInsomniaV5DataExport({ workspaceId: 'wrk_test', includePrivateEnvironments: false })).yaml,
       );
 
       expect(exported.environments.confidentialKeys).toEqual(['apiKey', 'token']);
@@ -1726,7 +2024,7 @@ describe('examples above the write limit', () => {
       response: { statusCode: 200, statusMessage: 'OK', headers: [], body },
     });
 
-    const result = await getInsomniaV5DataExport({ workspaceId, includePrivateEnvironments: false });
+    const { yaml: result } = await getInsomniaV5DataExport({ workspaceId, includePrivateEnvironments: false });
 
     expect(result).not.toBe('');
     expect(YAML.parse(result).collection[0].examples[0].response.body).toBe(body);
