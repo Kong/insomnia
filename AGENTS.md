@@ -93,8 +93,6 @@ Repo-developer skills live in `.agents/skills/<name>/SKILL.md`. Use them for mat
 
 Add or edit skills in `.agents/skills/`. `.claude/skills` is a symlink to it for Claude Code; other agents read `.agents/skills/` directly. User-facing skills shipped through the plugin marketplaces live in `plugins/<name>/skills/` instead (see `manage-ai-plugins`).
 
-Windows: enable Developer Mode and run `git config core.symlinks true` (re-checkout if you cloned before), otherwise Claude Code won't see the skills.
-
 ## Data Model Hierarchy
 
 Organization
