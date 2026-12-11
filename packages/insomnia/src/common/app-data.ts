@@ -14,53 +14,18 @@ import type {
 } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 
-export const organizationDataKeys = {
-  all: ['organization-data'],
-  byOrganizationId: (organizationId: string) => [...organizationDataKeys.all, organizationId],
-};
+import {
+  cloudCredentialKeys,
+  exampleKeys,
+  exampleTryKeys,
+  organizationDataKeys,
+  requestKeys,
+  settingsKeys,
+  untrackedProjectsKeys,
+  workspaceChildrenKeys,
+} from './tanstack/query-keys';
 
-export const workspaceChildrenKeys = {
-  all: ['workspaceChildrenAndMetas'],
-  byWorkspaceId: (workspaceId: string) => [...workspaceChildrenKeys.all, workspaceId],
-};
-
-export const cloudCredentialKeys = {
-  all: ['cloudCredentials'],
-};
-
-export const untrackedProjectsKeys = {
-  all: ['untracked-projects'],
-  byTrackedOrganizationIds: (trackedOrganizationIds: string[]) => [
-    ...untrackedProjectsKeys.all,
-    ...trackedOrganizationIds,
-  ],
-};
-
-// A single request read by id. The database change listener keeps cached entries
-// current, so a reader never has to refetch after the request is edited.
-export const requestKeys = {
-  all: ['request'],
-  byId: (requestId: string) => [...requestKeys.all, requestId],
-};
-
-// One entry per open example editor. The full document (request/response
-// bodies) lives here only, so workspace-wide reads never carry example bodies.
-export const exampleKeys = {
-  all: ['example'],
-  byId: (exampleId: string) => [...exampleKeys.all, exampleId],
-  // Edits already applied to the open example in cache but not yet written to
-  // the database (debounced in the example route). A DB change echo from an
-  // earlier write must not roll them back.
-  pendingPatch: (exampleId: string) => [...exampleKeys.all, exampleId, 'pendingPatch'],
-};
-
-// In-memory Try-it state per example, so a send stays visible across the
-// example editor's route changes. No DB document backs it: entries expire with
-// the cache's gcTime, and their response files are deleted when they expire.
-export const exampleTryKeys = {
-  all: ['exampleTry'],
-  byExample: (exampleId: string) => [...exampleTryKeys.all, exampleId],
-};
+export * from './tanstack/query-keys';
 
 export const mergeExamplePatch = <T extends Example | ExamplePatch>(base: T, patch: ExamplePatch): T => ({
   ...base,
@@ -305,12 +270,18 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
   const workspaceIdsToRevalidate = new Set<string>();
   let shouldRevalidateCloudCredentials = false;
   let shouldRevalidateUntrackedProjects = false;
+  let shouldRevalidateSettings = false;
 
   // We do not use the patches here because some db operations do not contain patches like git repo file watcher
   for (const [event, doc] of changes) {
     // Cloud credentials are also written by plugins, the templating worker and logout, outside any mutation hook.
     if (doc.type === models.cloudCredential.type) {
       shouldRevalidateCloudCredentials = true;
+      continue;
+    }
+
+    if (doc.type === models.settings.type) {
+      shouldRevalidateSettings = true;
       continue;
     }
 
@@ -486,5 +457,8 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
   }
   if (shouldRevalidateUntrackedProjects) {
     queryClient.invalidateQueries({ queryKey: untrackedProjectsKeys.all });
+  }
+  if (shouldRevalidateSettings) {
+    queryClient.invalidateQueries({ queryKey: settingsKeys.all, refetchType: 'all' });
   }
 }

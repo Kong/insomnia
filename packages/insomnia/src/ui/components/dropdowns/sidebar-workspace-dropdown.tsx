@@ -26,9 +26,9 @@ import { database as db } from '~/common/database';
 import type { SerializableActionMeta } from '~/common/plugins/bridge-types';
 import { useRequestNewActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.request.new';
 import { useRequestGroupNewActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.request-group.new';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
 import type { CreateRequestType } from '~/ui/hooks/use-request';
-import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { plugins } from '~/ui/plugins/renderer-bridge';
 
 import { getProductName, SORT_ORDERS, type SortOrder, sortOrderName } from '../../../common/constants';
@@ -90,7 +90,7 @@ export const SidebarWorkspaceDropdown = ({
   onCollapseAll,
   onDelete,
 }: Props) => {
-  const { settings } = useRootLoaderData()!;
+  const { settings } = useSettings();
   const { hotKeyRegistry } = settings;
   const projectId = project._id;
   const workspaceId = workspace._id;

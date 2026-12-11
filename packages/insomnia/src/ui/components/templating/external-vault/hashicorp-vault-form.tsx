@@ -3,7 +3,7 @@ import { models } from 'insomnia-data';
 import React from 'react';
 
 import type { NunjucksParsedTag } from '~/common/templating/types';
-import { useCloudCredentials } from '~/ui/hooks/data/use-cloud-credentials';
+import { useCloudCredentials } from '~/ui/hooks/data/use-cloud-credential-data';
 
 import { HelpTooltip } from '../../help-tooltip';
 import {

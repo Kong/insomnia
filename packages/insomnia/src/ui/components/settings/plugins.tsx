@@ -15,7 +15,7 @@ import {
 import type { SerializablePlugin } from '~/common/plugins/bridge-types';
 import { resolvePluginExecutionMode } from '~/common/plugins/sandbox-mode';
 import { validatePluginName } from '~/common/utils/plugin-name';
-import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
+import { useSettings } from '~/ui/hooks/data/use-setting-data';
 import { plugins as pluginsBridge } from '~/ui/plugins/renderer-bridge';
 import { reload } from '~/ui/templating/renderer-safe';
 
@@ -69,7 +69,7 @@ interface State {
 }
 
 export const Plugins: FC = () => {
-  const { settings } = useRootLoaderData()!;
+  const { settings } = useSettings();
   const [showCreatePluginModal, setShowCreatePluginModal] = useState(false);
   const [expandedPluginDetails, setExpandedPluginDetails] = useState<Set<string>>(new Set());
 
@@ -112,16 +112,8 @@ export const Plugins: FC = () => {
   );
 
   useEffect(() => {
-    setState(state => ({ ...state, pluginNodeExtraCerts: settings.pluginNodeExtraCerts }));
-  }, [settings.pluginNodeExtraCerts]);
-
-  useEffect(() => {
-    setState(state => ({ ...state, npmRegistryUrl: settings.npmRegistryUrl, npmRegistryUrlError: null }));
-  }, [settings.npmRegistryUrl]);
-
-  useEffect(() => {
     handleReloadPlugins();
-  }, [settings.pluginConfig]);
+  }, []);
 
   async function handleReloadPlugins() {
     setState(state => ({ ...state, isRefreshingPlugins: true }));
@@ -285,7 +277,7 @@ export const Plugins: FC = () => {
                   <FileTrigger
                     allowsMultiple={false}
                     acceptedFileTypes={ACCEPTED_NODE_CA_FILE_EXTS}
-                    onSelect={fileList => {
+                    onSelect={async fileList => {
                       if (!fileList) {
                         return;
                       }
@@ -293,7 +285,9 @@ export const Plugins: FC = () => {
                       if (files.length === 0) {
                         return;
                       }
-                      patchSettings({ pluginNodeExtraCerts: window.webUtils.getPathForFile(files[0]) });
+                      const pluginNodeExtraCerts = window.webUtils.getPathForFile(files[0]);
+                      await patchSettings({ pluginNodeExtraCerts });
+                      setState(state => ({ ...state, pluginNodeExtraCerts }));
                     }}
                   >
                     <Button>
@@ -328,8 +322,9 @@ export const Plugins: FC = () => {
                 </TextField>
                 <Button
                   className="flex h-(--line-height-xs) items-center justify-center rounded-md border border-solid border-(--hl-lg) px-(--padding-md) text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
-                  onPress={() => {
-                    patchSettings({ pluginNodeExtraCerts: '' });
+                  onPress={async () => {
+                    await patchSettings({ pluginNodeExtraCerts: '' });
+                    setState(state => ({ ...state, pluginNodeExtraCerts: '' }));
                   }}
                 >
                   Clear
@@ -445,7 +440,7 @@ export const Plugins: FC = () => {
                     <Checkbox
                       isSelected={isAllPluginsSelected}
                       isIndeterminate={isIndeterminate}
-                      onChange={isSelected => {
+                      onChange={async isSelected => {
                         const config = plugins.reduce(
                           (acc, plugin) => {
                             acc[plugin.name] = { ...plugin.config, disabled: !isSelected };
@@ -454,7 +449,8 @@ export const Plugins: FC = () => {
                           {} as Record<string, SerializablePlugin['config']>,
                         );
 
-                        patchSettings({ pluginConfig: { ...settings.pluginConfig, ...config } });
+                        await patchSettings({ pluginConfig: { ...settings.pluginConfig, ...config } });
+                        await handleReloadPlugins();
                       }}
                       className="group flex h-full items-center p-0"
                     >
@@ -579,13 +575,14 @@ export const Plugins: FC = () => {
                                 isSelected={!plugin.config.disabled}
                                 isDisabled={isRefreshingPlugins}
                                 className="group flex h-full items-center p-0 disabled:animate-pulse"
-                                onChange={isSelected => {
-                                  patchSettings({
+                                onChange={async isSelected => {
+                                  await patchSettings({
                                     pluginConfig: {
                                       ...settings.pluginConfig,
                                       [plugin.name]: { ...plugin.config, disabled: !isSelected },
                                     },
                                   });
+                                  await handleReloadPlugins();
                                 }}
                               >
                                 <div className="flex h-4 w-4 items-center justify-center rounded-sm ring-1 ring-(--hl-sm) transition-colors group-focus:ring-2 group-data-selected:bg-(--hl-xs)">
@@ -630,8 +627,8 @@ export const Plugins: FC = () => {
                               isSelected={isElevated}
                               isDisabled={isRefreshingPlugins}
                               className="group flex cursor-auto items-center gap-1.5 p-0 text-xs disabled:animate-pulse"
-                              onChange={isSelected => {
-                                patchSettings({
+                              onChange={async isSelected => {
+                                await patchSettings({
                                   pluginConfig: {
                                     ...settings.pluginConfig,
                                     [plugin.name]: {
@@ -641,6 +638,7 @@ export const Plugins: FC = () => {
                                     },
                                   },
                                 });
+                                await handleReloadPlugins();
                               }}
                             >
                               <div className="flex h-4 w-4 items-center justify-center rounded-sm ring-1 ring-(--hl-sm) transition-colors group-focus:ring-2 group-data-selected:bg-(--hl-xs)">
