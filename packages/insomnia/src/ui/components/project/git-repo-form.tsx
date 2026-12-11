@@ -1,6 +1,7 @@
+import type { DiscoverableGitProject } from 'insomnia-api';
 import type { GitCredentials, ProviderEmail } from 'insomnia-data';
 import { models } from 'insomnia-data';
-import { type FC, Fragment, useEffect, useState } from 'react';
+import { type FC, Fragment, useEffect, useMemo, useState } from 'react';
 import {
   Button,
   Form,
@@ -18,15 +19,19 @@ import { useAllConnectedReposLoaderFetcher } from '~/routes/git.all-connected-re
 import type { useGitProjectInitCloneActionFetcher } from '~/routes/git.init-clone';
 import { useGitValidateCredentialFetcher } from '~/routes/git.validate-credential';
 import type { GitProviderOption } from '~/sync/git/providers/types';
-import { ensureGitRepoUrlSuffix } from '~/sync/git/url-utils';
+import { ensureGitRepoUrlSuffix, getGitRepoKey } from '~/sync/git/url-utils';
 import { Checkbox } from '~/ui/components/base/checkbox';
 import { Input } from '~/ui/components/base/input';
 import { MiddleTruncate } from '~/ui/components/base/middle-truncate';
 import { GitOauthAuthBanner } from '~/ui/components/git/git-oauth-auth-banner';
 import { GitCredentialSetup } from '~/ui/components/git-credentials/credential-setup';
-import { GitRemoteBranchSelect } from '~/ui/components/git-credentials/git-remote-branch-select';
+import {
+  type GitRemoteBranchesStatus,
+  GitRemoteBranchSelect,
+} from '~/ui/components/git-credentials/git-remote-branch-select';
 import { GitRepositorySelect } from '~/ui/components/git-credentials/git-repository-select';
 import { showSettingsModal } from '~/ui/components/modals/settings-modal';
+import type { DiscoverableGitProjects } from '~/ui/hooks/use-discoverable-git-projects';
 import { selectFileOrFolder } from '~/ui/utils/select-file-or-folder';
 
 import { ErrorBoundary } from '../error-boundary';
@@ -70,6 +75,11 @@ interface Props {
   providers: GitProviderOption[];
   formId: string;
   onCredentialValidationChange?: (isInvalid: boolean) => void;
+  // Repositories shared in the organization are locked in the repository list, like local ones.
+  organizationName?: string;
+  discoverableGitProjects?: DiscoverableGitProjects;
+  // The shared project being cloned; its repository cannot be changed.
+  sharedProject?: DiscoverableGitProject;
 }
 
 export const GitRepoForm: FC<Props> = ({
@@ -82,6 +92,9 @@ export const GitRepoForm: FC<Props> = ({
   providers,
   formId,
   onCredentialValidationChange,
+  organizationName = '',
+  discoverableGitProjects,
+  sharedProject,
 }) => {
   const allConnectedReposLoaderFetcher = useAllConnectedReposLoaderFetcher();
   const allConnectedReposLoaderFetcherLoad = allConnectedReposLoaderFetcher.load;
@@ -90,7 +103,22 @@ export const GitRepoForm: FC<Props> = ({
     allConnectedReposLoaderFetcherLoad();
   }, [allConnectedReposLoaderFetcherLoad]);
 
-  const allConnectedRepoURIInfoMap = allConnectedReposLoaderFetcher.data;
+  const localConnectedRepos = allConnectedReposLoaderFetcher.data;
+  const sharedProjects = discoverableGitProjects?.projects;
+
+  // Repositories that already have a project, locally or shared in this organization, keyed by repository.
+  const connectedRepoInfoByRepoKey = useMemo(() => {
+    const result: Record<string, { organizationName: string; projectName: string }> = {};
+    for (const project of sharedProjects || []) {
+      result[project.repo] = { organizationName, projectName: project.name };
+    }
+    for (const [uri, info] of Object.entries(localConnectedRepos || {})) {
+      result[getGitRepoKey(uri) ?? uri] = info;
+    }
+    return result;
+  }, [localConnectedRepos, sharedProjects, organizationName]);
+
+  const [sharedRepoStatus, setSharedRepoStatus] = useState<GitRemoteBranchesStatus>('idle');
 
   const [isCredentialSelectOpen, setIsCredentialSelectOpen] = useState(false);
   const validateCredentialFetcher = useGitValidateCredentialFetcher();
@@ -112,9 +140,12 @@ export const GitRepoForm: FC<Props> = ({
         validateCredentialFetcher.data.errors,
     );
 
+  // A shared project's repository is fixed, so credentials that cannot reach it are invalid for this clone.
+  const isSharedRepoUnreachable = Boolean(sharedProject) && sharedRepoStatus === 'error';
+
   useEffect(() => {
-    onCredentialValidationChange?.(isCredentialInvalid);
-  }, [isCredentialInvalid, onCredentialValidationChange]);
+    onCredentialValidationChange?.(isCredentialInvalid || isSharedRepoUnreachable);
+  }, [isCredentialInvalid, isSharedRepoUnreachable, onCredentialValidationChange]);
 
   return (
     <ErrorBoundary>
@@ -165,7 +196,7 @@ export const GitRepoForm: FC<Props> = ({
               setProjectData(prev => ({ ...prev, credentialsId: newCredentialsId }));
               validateCredentialFetcher.load({ credentialsId: newCredentialsId });
             }}
-            defaultSelectedKey={credentials?.[0]?._id}
+            defaultSelectedKey={selectedCredentialsId}
           >
             <Label className="mb-1 pt-0 text-sm">Authorized as</Label>
             <Button className="flex h-(--line-height-xs) w-full flex-1 items-center justify-between gap-2 rounded-xs border border-solid border-(--hl-sm) bg-(--color-bg) px-2 text-(--color-font) ring-1 ring-transparent transition-colors placeholder:italic hover:bg-(--hl-xs) focus:ring-1 focus:ring-(--hl-md) focus:outline-hidden focus:ring-inset aria-pressed:bg-(--hl-sm)">
@@ -231,6 +262,18 @@ export const GitRepoForm: FC<Props> = ({
               </div>
             </Popover>
           </Select>
+          {sharedProject && !isCredentialInvalid && sharedRepoStatus === 'success' && (
+            <span className="flex items-center gap-1.5 text-xs text-(--color-success)">
+              <Icon icon="check" />
+              Credentials validated.
+            </span>
+          )}
+          {isSharedRepoUnreachable && !isCredentialInvalid && (
+            <span role="alert" className="flex items-center gap-1.5 text-xs text-(--color-danger)">
+              <Icon icon="triangle-exclamation" />
+              Please enter valid credentials for this repo.
+            </span>
+          )}
           {validateCredentialFetcher.state !== 'idle' && !validateCredentialFetcher.data && (
             <div className="flex items-center gap-2 text-sm">
               <Icon icon="spinner" className="animate-spin" />
@@ -306,9 +349,14 @@ export const GitRepoForm: FC<Props> = ({
           )}
           {selectedProvider && (
             <div className={isCredentialInvalid ? 'hidden' : ''}>
-              {selectedProvider.supportsFetchRepos ? (
+              {sharedProject ? (
+                <>
+                  <Input label="Repository" aria-label="Repository" value={sharedProject.repo} isReadOnly />
+                  <input type="hidden" name="uri" value={sharedProject.remoteUrl} />
+                </>
+              ) : selectedProvider.supportsFetchRepos ? (
                 <GitRepositorySelect
-                  allConnectedRepoURIInfoMap={allConnectedRepoURIInfoMap}
+                  connectedRepoInfoByRepoKey={connectedRepoInfoByRepoKey}
                   uri={projectData.uri || ''}
                   onSelect={(uri: string) =>
                     setProjectData(prev => ({
@@ -343,6 +391,7 @@ export const GitRepoForm: FC<Props> = ({
               credentialsId={selectedCredentialsId}
               url={projectData.uri || ''}
               isDisabled={false}
+              onStatusChange={sharedProject ? setSharedRepoStatus : undefined}
             />
           </div>
 

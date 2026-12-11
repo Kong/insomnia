@@ -34,3 +34,79 @@ export const ensureGitRepoUrlSuffix = (url: string): string => {
   }
   return addDotGit(trimmed);
 };
+
+const SCP_LIKE_GIT_REMOTE = /^(?:([^@/:\s]+)(?::[^@/\s]*)?@)?([^@/:\s]+):([^/\s].*)$/;
+
+const normalizeGitRepoPath = (path: string): string | null => {
+  const trimmed = path
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/\.git$/, '')
+    .replace(/^\/+|\/+$/g, '')
+    .toLowerCase();
+  const segments = trimmed.split('/');
+  if (segments.length < 2 || segments.some(s => s === '' || s === '.' || s === '..')) {
+    return null;
+  }
+  return trimmed;
+};
+
+/**
+ * The identity of a git remote as `host/path` (e.g. `github.com/kong/insomnia`), or null when the
+ * URL is not a supported remote. https, http, ssh and scp-style (`git@host:owner/repo.git`) forms
+ * of the same repository map to the same key. Must stay in sync with the server's
+ * `NormalizeGitRemote`, which computes the `repo` field of discoverable Git projects.
+ */
+export const getGitRepoKey = (raw: string): string | null => {
+  const value = raw.trim();
+  if (!value) {
+    return null;
+  }
+
+  if (value.includes('://')) {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      return null;
+    }
+    if (!['https:', 'http:', 'ssh:'].includes(url.protocol.toLowerCase())) {
+      return null;
+    }
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    const path = normalizeGitRepoPath(url.pathname);
+    return host && path ? `${host}/${path}` : null;
+  }
+
+  const match = SCP_LIKE_GIT_REMOTE.exec(value);
+  if (!match) {
+    return null;
+  }
+  const path = normalizeGitRepoPath(match[3]);
+  return path ? `${match[2].toLowerCase()}/${path}` : null;
+};
+
+/**
+ * The remote URL with any password or token removed, or null when it is not a supported remote.
+ * https/http drop the whole user info plus query and fragment; ssh keeps the user name, which it
+ * needs to authenticate; scp-style remotes keep the user name and drop any password.
+ * Mirrors the server's `NormalizeGitRemote` SanitizedURL.
+ */
+export const sanitizeGitRemoteUrl = (raw: string): string | null => {
+  const value = raw.trim();
+  if (!getGitRepoKey(value)) {
+    return null;
+  }
+  if (!value.includes('://')) {
+    const [, user, host, path] = SCP_LIKE_GIT_REMOTE.exec(value)!;
+    return user ? `${user}@${host}:${path}` : `${host}:${path}`;
+  }
+
+  const url = new URL(value);
+  if (url.protocol.toLowerCase() !== 'ssh:') {
+    url.username = '';
+  }
+  url.password = '';
+  url.search = '';
+  url.hash = '';
+  return url.toString();
+};

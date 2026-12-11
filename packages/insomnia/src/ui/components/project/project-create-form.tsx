@@ -1,4 +1,4 @@
-import type { StorageRules } from 'insomnia-api';
+import type { DiscoverableGitProject, StorageRules } from 'insomnia-api';
 import type { GitCredentials } from 'insomnia-data';
 import type { FC } from 'react';
 import React, { useEffect, useId, useRef, useState } from 'react';
@@ -10,6 +10,12 @@ import { useProjectNewActionFetcher } from '~/routes/organization.$organizationI
 import type { GitProviderOption } from '~/sync/git/providers/types';
 import { MiddleTruncate } from '~/ui/components/base/middle-truncate';
 import { GitCredentialSelect } from '~/ui/components/git-credentials/git-credential-select';
+import {
+  getGitProjectShareMode,
+  GitProjectShareOption,
+  pickCredentialForRepo,
+  shouldShareWithOrganization,
+} from '~/ui/components/project/git-project-discovery';
 import { GitRepoForm } from '~/ui/components/project/git-repo-form';
 import { GitRepoScanResult } from '~/ui/components/project/git-repo-scan-result';
 import { ProjectTypeSelect } from '~/ui/components/project/project-type-select';
@@ -21,6 +27,8 @@ import {
   resolveCloneFolderName,
   useActiveView,
 } from '~/ui/components/project/utils';
+import { useOrganizations } from '~/ui/hooks/use-account-server-data';
+import { useDiscoverableGitProjects } from '~/ui/hooks/use-discoverable-git-projects';
 import { useIsGitSyncEnabled } from '~/ui/hooks/use-organization-features';
 import { confirmOpenFolderTrust } from '~/ui/utils/git-folder-trust';
 import { selectFileOrFolder } from '~/ui/utils/select-file-or-folder';
@@ -35,6 +43,8 @@ interface Props {
   credentials: GitCredentials[];
   providers: GitProviderOption[];
   onDirtyChange?: (dirty: boolean) => void;
+  // Clone a Git project another member shared with the organization.
+  sharedProject?: DiscoverableGitProject;
 }
 
 export const ProjectCreateForm: FC<Props> = ({
@@ -45,6 +55,7 @@ export const ProjectCreateForm: FC<Props> = ({
   credentials,
   providers,
   onDirtyChange,
+  sharedProject,
 }) => {
   const { organizationId } = useParams() as { organizationId: string };
   const navigate = useNavigate();
@@ -52,8 +63,10 @@ export const ProjectCreateForm: FC<Props> = ({
   const upsertFormId = useId();
 
   const isGitSyncEnabled = useIsGitSyncEnabled(organizationId);
+  const discoverableGitProjects = useDiscoverableGitProjects(organizationId);
+  const organizationName = useOrganizations().find(o => o.id === organizationId)?.name || '';
 
-  const [storageType, setStorageType] = useState<ProjectType>();
+  const [storageType, setStorageType] = useState<ProjectType | undefined>(sharedProject ? 'git' : undefined);
 
   let { activeView, setActiveView } = useActiveView();
   if (activeViewObj) {
@@ -86,6 +99,13 @@ export const ProjectCreateForm: FC<Props> = ({
     // Default to the folder the user last cloned into so repeated clones land in
     // the same place without re-picking.
     cloneParentDir: getLastCloneParentDir() || undefined,
+    ...(sharedProject
+      ? {
+          uri: sharedProject.remoteUrl,
+          credentialsId: pickCredentialForRepo(credentials, sharedProject.repo)?._id,
+          discoverableGitProjectId: sharedProject.id,
+        }
+      : {}),
   });
 
   const initCloneGitRepositoryFetcher = useGitProjectInitCloneActionFetcher();
@@ -116,6 +136,10 @@ export const ProjectCreateForm: FC<Props> = ({
   }, [newProjectFetcher.data, newProjectFetcher.state]);
 
   const isGitOpen = storageType === 'git' && gitMode === 'open';
+  const isGitClone = storageType === 'git' && gitMode === 'clone' && !projectData.connectRepositoryLater;
+  const shareMode = isGitClone
+    ? getGitProjectShareMode(discoverableGitProjects, projectData.uri, Boolean(sharedProject))
+    : 'none';
 
   // Preselect native git credentials when adopting a local folder so the user
   // isn't forced to pick before continuing.
@@ -158,6 +182,7 @@ export const ProjectCreateForm: FC<Props> = ({
         ...projectData,
         storageType,
         directory,
+        shareWithOrganization: shouldShareWithOrganization(shareMode, projectData.shareWithOrganization),
         // Adopting a folder takes its own path — never treat it as connect-later.
         ...(isGitOpen ? { openExistingDirectory: openExistingDir, connectRepositoryLater: false } : {}),
       },
@@ -302,6 +327,9 @@ export const ProjectCreateForm: FC<Props> = ({
                   credentials={credentials}
                   providers={providers}
                   onCredentialValidationChange={setIsGitCredentialInvalid}
+                  organizationName={organizationName}
+                  discoverableGitProjects={discoverableGitProjects}
+                  sharedProject={sharedProject}
                 />
               ) : (
                 <div className="flex flex-col gap-2 px-0.5">
@@ -402,8 +430,16 @@ export const ProjectCreateForm: FC<Props> = ({
       {/* Actions */}
 
       {activeView === 'project' && !hideActionButtons && (
-        <div className="flex w-full items-center justify-end gap-2 px-0.5">
-          <div className="flex items-center gap-2">
+        <div className="flex w-full flex-col gap-3 px-0.5">
+          {shareMode !== 'none' && !isGitCredentialInvalid && (
+            <GitProjectShareOption
+              mode={shareMode}
+              organizationName={organizationName}
+              isSelected={projectData.shareWithOrganization !== false}
+              onChange={shareWithOrganization => setProjectData(prev => ({ ...prev, shareWithOrganization }))}
+            />
+          )}
+          <div className="flex items-center gap-2 self-end">
             {onCancel && (
               <Button
                 onPress={onCancel}

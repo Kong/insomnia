@@ -1,12 +1,20 @@
-import { createTeamProject, isApiError, updateGitProjectCount } from 'insomnia-api';
+import {
+  createTeamProject,
+  isApiError,
+  recordDiscoverableGitProjectSync,
+  registerDiscoverableGitProject,
+  updateGitProjectCount,
+} from 'insomnia-api';
 import { models, services } from 'insomnia-data';
 import { href, redirect } from 'react-router';
 
 import { isNotNullOrUndefined } from '~/common/misc';
 import { projectLock } from '~/common/project';
 import { invariant } from '~/common/utils/invariant';
+import { sanitizeGitRemoteUrl } from '~/sync/git/url-utils';
 import { AnalyticsEvent } from '~/ui/analytics';
 import { showToast } from '~/ui/components/toast-notification';
+import uiEventBus, { DISCOVERABLE_GIT_PROJECTS_CHANGE } from '~/ui/event-bus';
 import { createFetcherSubmitHook } from '~/ui/utils/router';
 
 import type { Route } from './+types/organization.$organizationId.project.new';
@@ -31,6 +39,10 @@ export interface CreateProjectData {
    * cloning from a URL.
    */
   openExistingDirectory?: string;
+  /** Share the cloned project with the organization so other members can discover it. */
+  shareWithOrganization?: boolean;
+  /** Set when cloning a Git project another member shared with the organization. */
+  discoverableGitProjectId?: string;
 }
 
 export const reportGitProjectCount = async (organizationId: string, sessionId: string, maxRetries = 3) => {
@@ -57,6 +69,43 @@ export const reportGitProjectCount = async (organizationId: string, sessionId: s
   }
 
   console.warn('Report git project count failed');
+};
+
+// Runs after the clone succeeded; failures never undo or block the local project.
+export const reportDiscoverableGitProject = async (
+  organizationId: string,
+  sessionId: string,
+  {
+    name,
+    uri,
+    shareWithOrganization,
+    discoverableGitProjectId,
+  }: Pick<CreateProjectData, 'name' | 'uri' | 'shareWithOrganization' | 'discoverableGitProjectId'>,
+) => {
+  // Never send a password or token embedded in the URL; the server strips it too.
+  const remoteUrl = uri ? sanitizeGitRemoteUrl(uri) : null;
+  try {
+    if (discoverableGitProjectId) {
+      await recordDiscoverableGitProjectSync({ sessionId, organizationId, discoverableGitProjectId });
+    } else if (shareWithOrganization && remoteUrl) {
+      await registerDiscoverableGitProject({ sessionId, organizationId, name, remoteUrl });
+    } else {
+      return;
+    }
+    uiEventBus.emit(DISCOVERABLE_GIT_PROJECTS_CHANGE, organizationId);
+  } catch (err) {
+    if (isApiError(err) && err.response.status === 409) {
+      // Another member shared the same repository first.
+      uiEventBus.emit(DISCOVERABLE_GIT_PROJECTS_CHANGE, organizationId);
+      showToast({
+        title: 'Repository already shared',
+        status: 'warning',
+        description: 'Another member already added this repository to the organization, so this project stays local.',
+      });
+      return;
+    }
+    console.warn('[git-discovery] Failed to report the Git project to the organization', err);
+  }
 };
 
 const createProjectImpl = async (organizationId: string, newProjectData: CreateProjectData) => {
@@ -121,6 +170,7 @@ const createProjectImpl = async (organizationId: string, newProjectData: CreateP
       throw new Error(errors.join(', '));
     }
     reportGitProjectCount(organizationId, sessionId);
+    void reportDiscoverableGitProject(organizationId, sessionId, newProjectData);
 
     return projectId;
   }
