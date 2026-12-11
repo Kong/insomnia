@@ -711,6 +711,62 @@ describe('openapi-3', () => {
     });
   });
 
+  describe('form request bodies', () => {
+    it('should import form-urlencoded and multipart properties as body params, with files as file params', async () => {
+      const form = (properties, required) => ({ schema: { type: 'object', required, properties } });
+      const openApiDoc = {
+        openapi: '3.1.0',
+        info: { title: 'Forms', version: '1.0.0' },
+        paths: {
+          '/token': {
+            post: {
+              requestBody: {
+                content: {
+                  'application/x-www-form-urlencoded': form(
+                    { username: { type: 'string' }, scope: { type: 'string', default: '' } },
+                    ['username'],
+                  ),
+                },
+              },
+              responses: { 200: { description: 'ok' } },
+            },
+          },
+          '/files': {
+            post: {
+              requestBody: {
+                content: {
+                  'multipart/form-data': form(
+                    { file: { type: 'string', format: 'binary' }, note: { type: 'string' } },
+                    ['file'],
+                  ),
+                },
+              },
+              responses: { 200: { description: 'ok' } },
+            },
+          },
+        },
+      };
+
+      const result = await convert(JSON.stringify(openApiDoc));
+      const [token, files] = result!.filter(item => item._type === 'request');
+
+      expect(token.body).toEqual({
+        mimeType: 'application/x-www-form-urlencoded',
+        params: [
+          { name: 'username', value: 'string', disabled: false },
+          { name: 'scope', value: '', disabled: true },
+        ],
+      });
+      expect(files.body).toEqual({
+        mimeType: 'multipart/form-data',
+        params: [
+          { name: 'file', type: 'file', disabled: false },
+          { name: 'note', value: 'string', disabled: true },
+        ],
+      });
+    });
+  });
+
   describe('path level parameters', () => {
     it('should merge Path Item parameters into each operation, letting the operation override', async () => {
       const openApiDoc = {
