@@ -26,6 +26,7 @@ export type Body =
   | {
       mimeType?: string;
       text?: string;
+      fileName?: string;
       params?: Parameter[];
     };
 

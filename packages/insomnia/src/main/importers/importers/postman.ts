@@ -1,4 +1,9 @@
-import { CONTENT_TYPE_JSON, CONTENT_TYPE_PLAINTEXT, CONTENT_TYPE_XML } from 'insomnia/src/common/constants';
+import {
+  CONTENT_TYPE_FILE,
+  CONTENT_TYPE_JSON,
+  CONTENT_TYPE_PLAINTEXT,
+  CONTENT_TYPE_XML,
+} from 'insomnia/src/common/constants';
 import { forceBracketNotation } from 'insomnia/src/common/templating/utils';
 import type { AuthTypeOAuth2 } from 'insomnia-data';
 import { models } from 'insomnia-data';
@@ -511,6 +516,9 @@ export class ImportPostman {
     if (body.mode === 'raw') {
       const rawOptions = body.options?.raw as { language: string };
       return this.importBodyRaw(body.raw, rawOptions?.language || '');
+    }
+    if (body.mode === 'file') {
+      return { mimeType: CONTENT_TYPE_FILE, fileName: body.file?.src || '' };
     }
     return {};
   };
