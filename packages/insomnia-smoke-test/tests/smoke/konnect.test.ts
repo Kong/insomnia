@@ -313,6 +313,71 @@ test.describe('Konnect plugin info', () => {
     await expect.soft(page.getByText('Route', { exact: true })).toBeVisible();
   });
 
+  test('shows ACL evidence from a Konnect WebSocket handshake in the plugins pane', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    // Environments without an OS credential store show a blocking first-run notice.
+    await page.addLocatorHandler(
+      page.getByRole('dialog', { name: 'The local encryption key is not available' }),
+      async () => page.getByTestId('field-encryption-continue').click(),
+    );
+    const wsPluginsRoute = { ...wsRoute, id: 'route-ws-plugins-e2e', name: 'ws-plugins', paths: ['/ws-plugins'] };
+    const wsAclRoute = { ...wsRoute, id: 'route-ws-acl-e2e', name: 'ws-acl-denied', paths: ['/ws-acl-denied'] };
+    await setKonnectFixtures(request, {
+      controlPlanes: [{ ...controlPlane, proxy_urls: [{ host: '127.0.0.1', port: 4010, protocol: 'http' }] }],
+      routes: [...fixtures.routes, wsPluginsRoute, wsAclRoute],
+    });
+
+    await page.getByRole('button', { name: 'Organizations' }).click();
+    await page.getByRole('option', { name: 'Control Planes' }).click();
+    await page.getByRole('button', { name: 'Configure' }).click();
+    await page.getByLabel('Personal Access Token').fill('kpat_test');
+    await page.getByRole('button', { name: 'Connect & Sync' }).click();
+
+    await expect.soft(page.getByTestId('project-node-E2E Control Plane')).toBeVisible({ timeout: 30_000 });
+    await dismissKonnectOnboarding(page);
+    await page.getByTestId('project-node-E2E Control Plane').click();
+    await page.getByTestId('workspace-node-flights-svc').click();
+    await page
+      .getByLabel('Expand flights-svc')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+    await page
+      .getByLabel('Expand ws-plugins')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+
+    const pane = page.getByTestId('konnect-plugins-pane');
+
+    // This stub handshake carries rate-limit and CORS headers Kong cannot emit on ws;
+    // the pane must ignore plugins that do not run on the protocol.
+    const pluginsRequestRow = page.getByTestId('request-node-/ws-plugins').first();
+    await expect.soft(pluginsRequestRow).toBeVisible();
+    await pluginsRequestRow.click();
+    await dismissKonnectOnboarding(page);
+    await expect.soft(page.getByText('ws://127.0.0.1:4010/ws-plugins')).toBeVisible();
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect.soft(page.getByText('101 Switching Protocols')).toBeVisible({ timeout: 30_000 });
+    await expect.soft(pane).toBeHidden();
+    await page.getByRole('button', { name: 'Disconnect' }).click();
+
+    // Kong's acl plugin rejects the upgrade with an HTTP 403 and the invariant message.
+    await page
+      .getByLabel('Expand ws-acl-denied')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+    const aclRequestRow = page.getByTestId('request-node-/ws-acl-denied').first();
+    await expect.soft(aclRequestRow).toBeVisible();
+    await aclRequestRow.click();
+    await expect.soft(page.getByText('ws://127.0.0.1:4010/ws-acl-denied')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect.soft(page.getByText('403 Forbidden')).toBeVisible({ timeout: 30_000 });
+    await expect.soft(pane).toBeVisible();
+    await expect.soft(pane.getByText('Access restricted: You cannot consume this service (HTTP 403)')).toBeVisible();
+    await pane.getByRole('button', { name: 'inferred' }).focus();
+    await expect.soft(page.getByRole('tooltip')).toContainText('Inferred from the response status and body.');
+  });
+
   test('keeps cached plugins when a refresh fails', async ({ page, request, insomnia }) => {
     test.setTimeout(90_000);
     await openPluginsTab(page, insomnia);

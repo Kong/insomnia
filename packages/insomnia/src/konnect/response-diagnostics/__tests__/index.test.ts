@@ -57,4 +57,19 @@ describe('readResponsePluginEntries', () => {
   it('returns an empty list when no supported plugin headers exist', () => {
     expect(readResponsePluginEntries(headers(['Content-Type', 'application/json']), 200)).toEqual([]);
   });
+
+  it('only reads the plugins allowed for the request protocol', () => {
+    const entries = readResponsePluginEntries(
+      headers(
+        ['X-RateLimit-Limit-Minute', '20'],
+        ['X-RateLimit-Remaining-Minute', '0'],
+        ['Access-Control-Allow-Origin', 'https://app.example.com'],
+      ),
+      403,
+      JSON.stringify({ message: 'You cannot consume this service' }),
+      ['acl'],
+    );
+
+    expect(entries.map(entry => entry.id)).toEqual(['acl']);
+  });
 });

@@ -4,7 +4,6 @@ import { PREVIEW_MODE_SOURCE } from 'insomnia-data/common';
 import { type FC, useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Tab, TabList, TabPanel, Tabs, Toolbar } from 'react-aria-components';
 import { useFetcher, useNavigate, useParams } from 'react-router';
-import * as reactUse from 'react-use';
 
 import { bodyBufferToUtf8 } from '~/common/utils/utf8-bytes';
 import { AnalyticsEvent } from '~/ui/analytics';
@@ -12,6 +11,7 @@ import { KongLogo } from '~/ui/components/kong-logo';
 import { useCreateExample } from '~/ui/hooks/use-example-mutations';
 import { buildResourceUrl } from '~/ui/hooks/use-insomnia-navigation';
 import { useOpenKonnectDebuggerTab } from '~/ui/hooks/use-insomnia-tab';
+import { useKonnectPluginsPane } from '~/ui/hooks/use-konnect-plugins-pane';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 import { getSetCookieHeaders } from '../../../common/misc';
@@ -65,7 +65,6 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
   const openKonnectDebuggerTab = useOpenKonnectDebuggerTab();
   const previewMode = activeRequestMeta.previewMode || PREVIEW_MODE_SOURCE;
   const isKonnectRequest = 'konnectRouteKey' in activeRequest && !!activeRequest.konnectRouteKey;
-  const [pluginsPaneHidden, setPluginsPaneHidden] = reactUse.useLocalStorage('konnect-plugins-pane-hidden', false);
   const aclResponseBodyText =
     isKonnectRequest &&
     (activeResponse?.statusCode === 401 || activeResponse?.statusCode === 403) &&
@@ -77,15 +76,7 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
     isKonnectRequest && activeResponse
       ? readResponsePluginEntries(activeResponse.headers, activeResponse.statusCode, aclResponseBodyText)
       : [];
-  const pluginsPaneAvailable = pluginEntries.length > 0;
-  const showPluginsPane = pluginsPaneAvailable && !pluginsPaneHidden;
-  const setPluginsPaneVisibility = (hidden: boolean) => {
-    window.main.trackAnalyticsEvent({
-      event: AnalyticsEvent.konnectPluginsPaneToggled,
-      properties: { hidden },
-    });
-    setPluginsPaneHidden(hidden);
-  };
+  const pluginsPane = useKonnectPluginsPane(pluginEntries);
   const handleSetFilter = async (responseFilter: string) => {
     if (!activeResponse) {
       return;
@@ -296,13 +287,13 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
                 Debug
               </Button>
             )}
-            {pluginsPaneAvailable && (
+            {pluginsPane.available && (
               <Button
                 className="inline-flex items-center justify-center gap-2 rounded-xs border border-transparent px-(--padding-sm) py-(--padding-xs) align-middle leading-[1em] text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
-                onPress={() => setPluginsPaneVisibility(!pluginsPaneHidden)}
+                onPress={() => pluginsPane.setVisibility(!pluginsPane.hidden)}
               >
                 <KongLogo width="1em" height="1em" />
-                {showPluginsPane ? 'Hide Plugins' : 'Show Plugins'}
+                {pluginsPane.show ? 'Hide Plugins' : 'Show Plugins'}
               </Button>
             )}
           </div>
@@ -459,8 +450,8 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
           </ErrorBoundary>
         </TabPanel>
       </Tabs>
-      {showPluginsPane && (
-        <KonnectPluginsPane entries={pluginEntries} onHide={() => setPluginsPaneVisibility(true)} />
+      {pluginsPane.show && (
+        <KonnectPluginsPane entries={pluginEntries} onHide={() => pluginsPane.setVisibility(true)} />
       )}
       <ErrorBoundary errorClassName="font-error pad text-center">
         {(isExecuting || isRequestSending) && (
