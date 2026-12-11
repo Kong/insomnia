@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import * as grpc from '@grpc/grpc-js';
-import type { HandleCall } from '@grpc/grpc-js/build/src/server-call';
+import type { HandleCall, handleUnaryCall } from '@grpc/grpc-js/build/src/server-call';
 import * as protoLoader from '@grpc/proto-loader';
 import { ReflectionService } from '@grpc/reflection';
 
@@ -47,7 +47,32 @@ function checkFeature(point: { latitude: any; longitude: any }) {
  * getFeature request handler.
  */
 
-const getFeature: HandleCall<any, any> = (call: any, callback: any) => {
+interface RouteGuidePoint {
+  latitude: number;
+  longitude: number;
+}
+
+// Mirrors the Kong headers this smoke stub reports for the route's plugins.
+const kongMetadata = () => {
+  const metadata = new grpc.Metadata();
+  metadata.set('x-ratelimit-limit-minute', '20');
+  metadata.set('x-ratelimit-remaining-minute', '16');
+  metadata.set('access-control-allow-origin', 'https://app.example.com');
+  return metadata;
+};
+
+const getFeature: handleUnaryCall<RouteGuidePoint, unknown> = (call, callback) => {
+  // Route-level metadata lets the smoke test request the ACL rejection without a Kong gateway.
+  if (call.metadata.get('x-smoke-acl').length > 0) {
+    // Kong rejects with a trailers-only response: the plugin headers arrive as trailers.
+    callback(
+      { code: grpc.status.PERMISSION_DENIED, details: 'You cannot consume this service' },
+      null,
+      kongMetadata(),
+    );
+    return;
+  }
+  call.sendMetadata(kongMetadata());
   callback(null, checkFeature(call.request));
 };
 

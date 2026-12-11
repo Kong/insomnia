@@ -1,19 +1,33 @@
 import React, { type FunctionComponent } from 'react';
-import { Tab, TabList, TabPanel, Tabs } from 'react-aria-components';
+import { Button, Tab, TabList, TabPanel, Tabs } from 'react-aria-components';
 
 import { CodeEditor } from '~/ui/components/.client/codemirror/code-editor';
+import { KongLogo } from '~/ui/components/kong-logo';
+import { useKonnectPluginsPane } from '~/ui/hooks/use-konnect-plugins-pane';
 
+import { readGrpcResponsePluginEntries } from '../../../konnect/response-diagnostics/grpc';
 import type { GrpcRequestState } from '../../utils/grpc';
 import { GrpcStatusTag } from '../tags/grpc-status-tag';
+import { KonnectPluginsPane } from './konnect-plugins-pane';
 import { Pane, PaneBody, PaneHeader } from './pane';
 interface Props {
   grpcState: GrpcRequestState;
+  isKonnectRequest?: boolean;
 }
 
 export const GrpcResponsePane: FunctionComponent<Props> = ({
-  grpcState: { running, responseMessages, status, error },
+  grpcState: { running, responseMessages, status, error, responseHeaders, trailerHeaders },
+  isKonnectRequest,
 }) => {
   const messageTabs = responseMessages.map((m, index) => ({ id: m.id, text: m.text, name: `Response ${index + 1}` }));
+  const pluginEntries =
+    status && isKonnectRequest
+      ? readGrpcResponsePluginEntries(status.code, status.details, [
+          ...(responseHeaders ?? []),
+          ...(trailerHeaders ?? []),
+        ])
+      : [];
+  const pluginsPane = useKonnectPluginsPane(pluginEntries);
   return (
     <Pane type="response">
       <PaneHeader className="row-spaced">
@@ -21,6 +35,15 @@ export const GrpcResponsePane: FunctionComponent<Props> = ({
           {running && <i className="fa fa-refresh fa-spin margin-right-sm" />}
           {status && <GrpcStatusTag statusCode={status.code} statusMessage={status.details} />}
           {!status && error && <GrpcStatusTag statusMessage={error.message} />}
+          {pluginsPane.available && (
+            <Button
+              className="inline-flex items-center justify-center gap-2 rounded-xs border border-transparent px-(--padding-sm) py-(--padding-xs) align-middle leading-[1em] text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
+              onPress={() => pluginsPane.setVisibility(!pluginsPane.hidden)}
+            >
+              <KongLogo width="1em" height="1em" />
+              {pluginsPane.show ? 'Hide Plugins' : 'Show Plugins'}
+            </Button>
+          )}
         </div>
       </PaneHeader>
       <PaneBody>
@@ -56,6 +79,9 @@ export const GrpcResponsePane: FunctionComponent<Props> = ({
           </Tabs>
         ) : null}
       </PaneBody>
+      {pluginsPane.show && (
+        <KonnectPluginsPane entries={pluginEntries} onHide={() => pluginsPane.setVisibility(true)} />
+      )}
     </Pane>
   );
 };

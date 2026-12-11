@@ -1,9 +1,15 @@
 import { Button, Tooltip as AriaTooltip, TooltipTrigger } from 'react-aria-components';
 
-import type { ResponsePluginEntry } from '~/konnect/response-diagnostics';
+import type { ResponsePluginEntry, ResponsePluginEntrySource } from '~/konnect/response-diagnostics';
 import { KongLogo } from '~/ui/components/kong-logo';
 
 import { Icon } from '../icon';
+
+const SOURCE_LABELS: Record<ResponsePluginEntrySource, string> = {
+  headers: 'Inferred from the response headers.',
+  'status-and-body': 'Inferred from the response status and body.',
+  'status-and-trailers': 'Inferred from the gRPC status and trailers.',
+};
 
 export const KonnectPluginsPane = ({
   entries,
@@ -51,11 +57,7 @@ export const KonnectPluginsPane = ({
                 offset={8}
               >
                 <div className="flex flex-col gap-1 text-left">
-                  <span>
-                    {entry.id === 'acl'
-                      ? 'Inferred from the response status and body.'
-                      : 'Inferred from the response headers.'}
-                  </span>
+                  <span>{SOURCE_LABELS[entry.source]}</span>
                   <span>Read from:</span>
                   <div className="flex flex-col">
                     {entry.headersUsed.map(name => (

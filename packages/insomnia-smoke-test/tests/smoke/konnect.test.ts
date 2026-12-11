@@ -378,6 +378,68 @@ test.describe('Konnect plugin info', () => {
     await expect.soft(page.getByRole('tooltip')).toContainText('Inferred from the response status and body.');
   });
 
+  test('shows plugin evidence from a Konnect gRPC call in the plugins pane', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    // Environments without an OS credential store show a blocking first-run notice.
+    await page.addLocatorHandler(
+      page.getByRole('dialog', { name: 'The local encryption key is not available' }),
+      async () => page.getByTestId('field-encryption-continue').click(),
+    );
+    // A rejected gRPC call raises the existing app error dialog; dismiss it whenever it
+    // blocks an action so the response pane underneath stays reachable.
+    await page.addLocatorHandler(
+      page.getByRole('dialog').filter({ hasText: 'PERMISSION_DENIED' }),
+      async dialog => dialog.getByRole('button', { name: 'Ok' }).click(),
+    );
+    const grpcPluginsRoute = {
+      ...grpcRoute,
+      id: 'route-grpc-plugins-e2e',
+      name: 'grpc-plugins',
+      paths: ['/routeguide.RouteGuide/GetFeature'],
+      headers: { 'x-smoke-acl': ['1'] },
+    };
+    await setKonnectFixtures(request, {
+      controlPlanes: [{ ...controlPlane, proxy_urls: [{ host: 'localhost', port: 50_051, protocol: 'grpc' }] }],
+      routes: [...fixtures.routes, grpcPluginsRoute],
+    });
+
+    await page.getByRole('button', { name: 'Organizations' }).click();
+    await page.getByRole('option', { name: 'Control Planes' }).click();
+    await page.getByRole('button', { name: 'Configure' }).click();
+    await page.getByLabel('Personal Access Token').fill('kpat_test');
+    await page.getByRole('button', { name: 'Connect & Sync' }).click();
+
+    await expect.soft(page.getByTestId('project-node-E2E Control Plane')).toBeVisible({ timeout: 30_000 });
+    await dismissKonnectOnboarding(page);
+    await page.getByTestId('project-node-E2E Control Plane').click();
+    await page.getByTestId('workspace-node-flights-svc').click();
+    await page
+      .getByLabel('Expand flights-svc')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+    await page
+      .getByLabel('Expand grpc-plugins')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+
+    const requestRow = page.getByTestId('request-node-/routeguide.RouteGuide/GetFeature').first();
+    await expect.soft(requestRow).toBeVisible();
+    await requestRow.click();
+    await dismissKonnectOnboarding(page);
+
+    // Load the method from server reflection before sending.
+    await page.getByTestId('button-server-reflection').click();
+    await page.getByRole('button', { name: 'Send' }).click();
+
+    const pane = page.getByTestId('konnect-plugins-pane');
+    await expect.soft(pane).toBeVisible({ timeout: 30_000 });
+    await expect.soft(pane.getByText('16 of 20 left this minute')).toBeVisible();
+    await expect.soft(pane.getByText('Allows: https://app.example.com')).toBeVisible();
+    await expect.soft(pane.getByText('Access restricted: You cannot consume this service (gRPC status 7)')).toBeVisible();
+    await pane.getByRole('button', { name: 'inferred' }).nth(2).focus();
+    await expect.soft(page.getByRole('tooltip')).toContainText('Inferred from the gRPC status and trailers.');
+  });
+
   test('keeps cached plugins when a refresh fails', async ({ page, request, insomnia }) => {
     test.setTimeout(90_000);
     await openPluginsTab(page, insomnia);

@@ -10,7 +10,16 @@ import {
   readAclObservation,
 } from './acl';
 import { buildCorsPluginEntry, type CorsObservation, formatCorsObservation, readCorsObservation } from './cors';
-import type { ResponsePluginEntry, ResponsePluginEntryId } from './headers';
+import {
+  buildGrpcAclPluginEntry,
+  formatGrpcAclObservation,
+  type GrpcAclObservation,
+  readGrpcAclObservation,
+  readGrpcResponsePluginEntries,
+} from './grpc';
+import type { ResponsePluginEntry, ResponsePluginEntryId, ResponsePluginEntrySource } from './headers';
+import { RESPONSE_PLUGIN_IDS, RESPONSE_PLUGINS_BY_PROTOCOL } from './protocol-plugins';
+export { RESPONSE_PLUGIN_IDS, RESPONSE_PLUGINS_BY_PROTOCOL } from './protocol-plugins';
 import {
   buildRateLimitPluginEntry,
   formatRateLimitObservation,
@@ -23,33 +32,25 @@ export {
   ACL_RESTRICTED_MESSAGE,
   ACL_UNAUTHORIZED_MESSAGE,
   type AclObservation,
+  buildGrpcAclPluginEntry,
   type CorsObservation,
   formatAclObservation,
   formatCorsObservation,
+  formatGrpcAclObservation,
   formatRateLimitObservation,
+  type GrpcAclObservation,
   MAX_ACL_ERROR_BODY_BYTES,
   type RateLimitObservation,
   type RateLimitWindowObservation,
   readAclObservation,
   readCorsObservation,
+  readGrpcAclObservation,
+  readGrpcResponsePluginEntries,
   readRateLimitObservation,
   type ResponsePluginEntry,
   type ResponsePluginEntryId,
+  type ResponsePluginEntrySource,
 };
-
-/** Plugin ids the pane can detect, in display order. */
-export const RESPONSE_PLUGIN_IDS = ['rate-limiting', 'cors', 'acl'] as const satisfies readonly ResponsePluginEntryId[];
-
-/**
- * Plugin ids that can run on each protocol the pane supports
- * (https://developer.konghq.com/gateway/entities/plugin/). A new detector is registered
- * here once, and every response pane keeps reading the same source of truth.
- */
-export const RESPONSE_PLUGINS_BY_PROTOCOL = {
-  http: RESPONSE_PLUGIN_IDS,
-  // Only the ACL plugin supports the ws/wss protocols; rate limiting and CORS do not run there.
-  ws: ['acl'],
-} as const satisfies Record<string, readonly ResponsePluginEntryId[]>;
 
 /**
  * Collects plugin diagnostic entries inferred from a response's headers, status code, and body.
