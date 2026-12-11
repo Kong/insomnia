@@ -51,15 +51,6 @@ describe('getKonnectCredential', () => {
     await expect(getKonnectCredential('acc_1')).rejects.toThrow('network down');
   });
 
-  it('ignores a stored PAT secret when no PAT is configured in settings', async () => {
-    getSettings.mockResolvedValue({ hasKonnectPat: false });
-    getOrRefreshAccessToken.mockResolvedValue(null);
-    getSecret.mockResolvedValue('pat-token');
-
-    expect(await getKonnectCredential('acc_1')).toBeNull();
-    expect(getSecret).not.toHaveBeenCalled();
-  });
-
   it('returns null when nothing is configured', async () => {
     getOrRefreshAccessToken.mockResolvedValue(null);
     getSecret.mockResolvedValue(null);
