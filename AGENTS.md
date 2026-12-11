@@ -80,7 +80,20 @@ npm -v
 `insomnia-test/` ← Shared Playwright page objects/components for E2E tests
 `insomnia-component-docs/` ← Component docs (not an npm workspace)
 
-Project skills live in `.claude/skills/` (`write-insomnia-test`, `fix-scripting-feature`, `fix-test-cli-ci`, `manage-ai-plugins`, `component-docs`). Use them for matching tasks. See also `DEVELOPMENT.md`.
+Project skills are listed under [Skills](#skills). See also `DEVELOPMENT.md`.
+
+## Skills
+
+Repo-developer skills live in `.agents/skills/<name>/SKILL.md`. Use them for matching tasks:
+
+- `component-docs`: add or update a component doc in `packages/insomnia-component-docs` (`.agents/skills/component-docs/SKILL.md`).
+- `fix-scripting-feature`: debug pre-request/after-response/test script (`pm.*` / `insomnia.*`) failures (`.agents/skills/fix-scripting-feature/SKILL.md`).
+- `fix-test-cli-ci`: reproduce and fix `test-cli.yml` / `inso` bundle test failures locally (`.agents/skills/fix-test-cli-ci/SKILL.md`).
+- `manage-ai-plugins`: add, change or version the AI plugins in `plugins/`, or fix ValidatePlugins failures (`.agents/skills/manage-ai-plugins/SKILL.md`).
+
+Add or edit skills in `.agents/skills/`. `.claude/skills` is a symlink to it for Claude Code; other agents read `.agents/skills/` directly. User-facing skills shipped through the plugin marketplaces live in `plugins/<name>/skills/` instead (see `manage-ai-plugins`).
+
+Windows: enable Developer Mode and run `git config core.symlinks true` (re-checkout if you cloned before), otherwise Claude Code won't see the skills.
 
 ## Data Model Hierarchy
 

@@ -52,4 +52,5 @@ The `ValidatePlugins` job in `.github/workflows/test.yml` does two things:
 ## Notes
 
 - Do not move the root marketplace files: both tools look for them at a fixed path in the repo root.
+- Plugin skills (`plugins/<name>/skills/`) are for Insomnia users. The skills for developing this repo, this one included, live in `.agents/skills/`. Edit them there: `.claude/skills` is a symlink to that folder.
 - The owner comes from the `author` field of the root `package.json` (`Name <email>` form), and the license from its `license` field.
