@@ -48,6 +48,7 @@ export const ExampleActionsDropdown = ({
       const request = await createRequestFromExampleMutation.mutateAsync({
         exampleId: example._id,
         parentId: example.parentId,
+        analytics: { projectId, collectionId: workspaceId, source: 'sidebar-menu' },
       });
       navigate(buildResourceUrl({ organizationId, projectId, workspaceId, resource: request }));
     } catch {
@@ -63,7 +64,11 @@ export const ExampleActionsDropdown = ({
       label: 'New Name',
       selectText: true,
       onComplete: (name: string) =>
-        duplicateExampleMutation.mutate({ exampleId: example._id, name }),
+        duplicateExampleMutation.mutate({
+          exampleId: example._id,
+          name,
+          analytics: { projectId, collectionId: workspaceId },
+        }),
     });
   };
 
@@ -88,7 +93,10 @@ export const ExampleActionsDropdown = ({
       color: 'danger',
       onDone: async (isYes: boolean) => {
         if (isYes) {
-          deleteExampleMutation.mutate({ exampleId: example._id });
+          deleteExampleMutation.mutate({
+            exampleId: example._id,
+            analytics: { projectId, collectionId: workspaceId, requestId: example.parentId },
+          });
         }
       },
     });
