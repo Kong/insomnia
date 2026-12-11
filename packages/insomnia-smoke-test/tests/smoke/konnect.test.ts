@@ -382,10 +382,16 @@ test.describe('Konnect plugin info', () => {
       page.getByRole('dialog', { name: 'The local encryption key is not available' }),
       async () => page.getByTestId('field-encryption-continue').click(),
     );
+    const corsMismatchRoute = {
+      ...route,
+      id: 'route-cors-mismatch-e2e',
+      name: 'flights-cors-mismatch',
+      paths: ['/flights-cors-mismatch'],
+    };
     const plainRoute = { ...route, id: 'route-plain-e2e', name: 'flights-plain', paths: ['/flights-plain'] };
     await setKonnectFixtures(request, {
       controlPlanes: [{ ...controlPlane, proxy_urls: [{ host: '127.0.0.1', port: 4010, protocol: 'http' }] }],
-      routes: [...fixtures.routes, plainRoute],
+      routes: [...fixtures.routes, corsMismatchRoute, plainRoute],
       plugins: [
         plugin({
           id: 'plugin-service-rate-limit',
@@ -426,10 +432,14 @@ test.describe('Konnect plugin info', () => {
     await expect.soft(page.getByText('200 OK')).toBeVisible({ timeout: 30_000 });
     await expect.soft(pane).toBeVisible({ timeout: 30_000 });
     await expect.soft(pane.getByText('16 of 20 left this minute')).toBeVisible();
+    await expect.soft(pane.getByText('Allows: https://app.example.com, credentials')).toBeVisible();
     // The configured limit is 999; a config-derived number would fail here.
     await expect.soft(pane.getByText(/999/)).toBeHidden();
-    await pane.getByRole('button', { name: 'inferred' }).hover();
+    await pane.getByRole('button', { name: 'inferred' }).first().hover();
     await expect.soft(page.getByText('Inferred from the response headers.')).toBeVisible();
+    await pane.getByRole('button', { name: 'inferred' }).nth(1).hover();
+    await expect.soft(page.getByText('Access-Control-Allow-Origin')).toBeVisible();
+    await expect.soft(page.getByText('Supported plugin:')).toBeVisible();
 
     await page.getByRole('button', { name: 'Hide Plugins' }).click();
     await expect.soft(pane).toBeHidden();
@@ -439,6 +449,21 @@ test.describe('Konnect plugin info', () => {
 
     await page.getByRole('button', { name: 'Show Plugins' }).click();
     await expect.soft(pane).toBeVisible();
+
+    await page
+      .getByLabel('Expand flights-cors-mismatch')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+    const corsMismatchRequestRow = page.getByTestId('request-node-/flights-cors-mismatch').first();
+    await expect.soft(corsMismatchRequestRow).toBeVisible();
+    await corsMismatchRequestRow.click();
+    await expect.soft(page.getByText('http://127.0.0.1:4010/flights-cors-mismatch')).toBeVisible();
+    await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
+
+    await expect.soft(page.getByText('200 OK')).toBeVisible({ timeout: 30_000 });
+    await expect.soft(pane).toBeVisible();
+    await expect.soft(pane.getByText('Origin not matched (no Access-Control-Allow-Origin returned)')).toBeVisible();
+    await expect.soft(pane.getByText('Rate Limiting')).toBeHidden();
 
     await page
       .getByLabel('Expand flights-plain')

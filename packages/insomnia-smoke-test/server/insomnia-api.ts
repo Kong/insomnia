@@ -810,6 +810,14 @@ export default function setup(app: Application) {
   app.get('/flights', (_req, res) => {
     res.setHeader('X-RateLimit-Limit-Minute', '20');
     res.setHeader('X-RateLimit-Remaining-Minute', '16');
+    res.setHeader('Access-Control-Allow-Origin', 'https://app.example.com');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.json({ data: [{ flightNumber: 'TA18' }] });
+  });
+
+  // Gateway stub where CORS rejected the request origin (Kong clears Access-Control-Allow-Origin and leaves Vary: Origin).
+  app.get('/flights-cors-mismatch', (_req, res) => {
+    res.setHeader('Vary', 'Origin');
     res.json({ data: [{ flightNumber: 'TA18' }] });
   });
 
