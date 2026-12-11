@@ -313,7 +313,7 @@ test.describe('Konnect plugin info', () => {
     await expect.soft(page.getByText('Route', { exact: true })).toBeVisible();
   });
 
-  test('shows plugin evidence from a Konnect WebSocket handshake in the plugins pane', async ({ page, request }) => {
+  test('shows ACL evidence from a Konnect WebSocket handshake in the plugins pane', async ({ page, request }) => {
     test.setTimeout(120_000);
     // Environments without an OS credential store show a blocking first-run notice.
     await page.addLocatorHandler(
@@ -346,22 +346,21 @@ test.describe('Konnect plugin info', () => {
       .click({ timeout: 1000 })
       .catch(() => {});
 
-    const requestRow = page.getByTestId('request-node-/ws-plugins').first();
-    await expect.soft(requestRow).toBeVisible();
-    await requestRow.click();
+    const pane = page.getByTestId('konnect-plugins-pane');
+
+    // This stub handshake carries rate-limit and CORS headers Kong cannot emit on ws;
+    // the pane must ignore plugins that do not run on the protocol.
+    const pluginsRequestRow = page.getByTestId('request-node-/ws-plugins').first();
+    await expect.soft(pluginsRequestRow).toBeVisible();
+    await pluginsRequestRow.click();
     await dismissKonnectOnboarding(page);
     await expect.soft(page.getByText('ws://127.0.0.1:4010/ws-plugins')).toBeVisible();
-
     await page.getByRole('button', { name: 'Connect' }).click();
     await expect.soft(page.getByText('101 Switching Protocols')).toBeVisible({ timeout: 30_000 });
-
-    const pane = page.getByTestId('konnect-plugins-pane');
-    await expect.soft(pane).toBeVisible({ timeout: 30_000 });
-    await expect.soft(pane.getByText('16 of 20 left this minute')).toBeVisible();
-    await expect.soft(pane.getByText('Allows: https://app.example.com, credentials')).toBeVisible();
-
+    await expect.soft(pane).toBeHidden();
     await page.getByRole('button', { name: 'Disconnect' }).click();
 
+    // Kong's acl plugin rejects the upgrade with an HTTP 403 and the invariant message.
     await page
       .getByLabel('Expand ws-acl-denied')
       .click({ timeout: 1000 })
@@ -375,6 +374,8 @@ test.describe('Konnect plugin info', () => {
     await expect.soft(page.getByText('403 Forbidden')).toBeVisible({ timeout: 30_000 });
     await expect.soft(pane).toBeVisible();
     await expect.soft(pane.getByText('Access restricted: You cannot consume this service (HTTP 403)')).toBeVisible();
+    await pane.getByRole('button', { name: 'inferred' }).focus();
+    await expect.soft(page.getByRole('tooltip')).toContainText('Inferred from the response status and body.');
   });
 
   test('keeps cached plugins when a refresh fails', async ({ page, request, insomnia }) => {

@@ -21,12 +21,12 @@ export function startWebSocketServer(server: Server) {
       headers.push('Set-Cookie: insomnia-websocket-test-cookie=foo');
     }
     if (request.url === '/ws-plugins') {
-      // Mirrors the headers Kong adds to an upgrade response when rate-limiting and cors run on the route.
+      // Kong cannot emit these on a ws handshake (rate limiting and CORS do not support ws);
+      // the smoke test uses them to prove the ws pane ignores plugins that do not run there.
       headers.push(
         'X-RateLimit-Limit-Minute: 20',
         'X-RateLimit-Remaining-Minute: 16',
         'Access-Control-Allow-Origin: https://app.example.com',
-        'Access-Control-Allow-Credentials: true',
       );
     }
   });
