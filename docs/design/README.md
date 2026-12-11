@@ -8,7 +8,7 @@ Start here before planning or changing a module: find the domain on the map, ope
 - [Index](#index)
 - [How to read a design record](#how-to-read-a-design-record)
 - [Organization](#organization)
-- [Format](#format)
+- [What a record holds](#what-a-record-holds)
 - [When to write a record](#when-to-write-a-record)
 - [Workflow](#workflow)
 
@@ -155,91 +155,54 @@ docs/design/
 
 A record describes **components and how they interact** (the Component level of the C4 model). A component has its own responsibility and is called by other parts; it is not a function or a class.
 
-| Level                    | Where it goes                                   | Example                                                                                   |
-| ------------------------ | ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Domain                   | A subdirectory, a node on the map               | `data/`                                                                                   |
-| Capability               | One record                                      | `data/field-encryption.md`                                                                |
-| Component                | Sections and diagram nodes inside a record      | Serialization hooks, key provider, and their interaction with the NeDB datastore and inso |
-| Feature, function, class | Not in a record (code comments, PR description) | The decryption error dialog, the "export key" button in Preferences                       |
+| Level                    | Where it goes                                   | Example                                                                                 |
+| ------------------------ | ----------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Domain                   | A subdirectory, a node on the map               | `data/`                                                                                 |
+| Capability               | One record                                      | `data/field-encryption.md`                                                              |
+| Component                | Sections and diagram nodes inside a record      | The importers, the v5 YAML serializer, and their interaction with the database and inso |
+| Feature, function, class | Not in a record (code comments, PR description) | The import warnings dialog, a "copy as curl" button                                     |
 
-### Component ownership and splitting
+### Component ownership
 
-- **One owner per component.** A component is described in detail (responsibility, constraints, entry points) in exactly one record. Other records draw it as an external node, describe only their interaction with it, and list the owning record in `related`.
-- **Consider splitting when it grows.** More than 5 to 7 components, or a component that collects Decisions of its own, is a signal to consider moving that component into its own record and referencing it. It is a guideline, not a rule: judge whether the record still reads as one cohesive topic and whether readers would look the component up on its own, and give the reason when proposing a split.
+A component is described in detail (responsibility, constraints, entry points) in exactly one record. Other records draw it as an external node, describe only their interaction with it, and list the owning record in `related`. When a component grows big enough to deserve its own record is described in the template's Components section.
 
-## Format
+## What a record holds
 
-Copy [`_template.md`](_template.md). It explains every section in HTML comments.
-
-### Frontmatter
-
-| Field           | Purpose                                                                                                |
-| --------------- | ------------------------------------------------------------------------------------------------------ |
-| `title`         | Capability name. The record body has no H1 heading                                                     |
-| `status`        | `proposed`, `active`, `deprecated` or `rejected`                                                       |
-| `owners`        | GitHub handles of the people who confirm Decisions                                                     |
-| `paths`         | Boundary files of the components (IPC definitions, schemas, public entry points). Used to detect drift |
-| `related`       | Other records, relative to `docs/design/`                                                              |
-| `tickets`       | Jira tickets                                                                                           |
-| `last_verified` | Last date the living layer was checked against the code                                                |
-
-`paths` lists boundary files only, never a whole directory. Most changes inside a module have no architectural significance, and covering whole directories would turn drift warnings into noise. The cost is that an internal change with architectural impact is not flagged automatically; the agent rules and code review cover that case.
-
-### Sections
-
-1. **TL;DR**: 3 to 5 lines, enough to decide whether the record matters for the task.
-1. **Background and goals**: the problem, goals, non-goals.
-1. **Concepts**: terms that are ambiguous or easy to confuse.
-1. **Current design**: components and responsibilities; **Constraints**; cross-module contracts; code entry points.
-1. **Diagrams**: Mermaid only. A `flowchart` of the components is the default. Add a `sequenceDiagram` only for a multi-step flow across components (startup load, sync), and a `stateDiagram-v2` only for state that persists across sessions (key lifecycle, sync state).
-1. **Decisions**: append-only, D-001, D-002, ...
-1. **Limitations and out of scope**: what the design deliberately does not cover, and why. Open questions are allowed here only while the record is `proposed`.
-1. **Changelog**: append-only, newest first.
-
-**Constraints** are the most valuable part for agents and the hardest to infer from code: rules that must keep holding through any refactor and whose violation the type checker and tests do not reliably catch. Each starts with "Must" or "Must not" and names the consequence. For example: "Must buffer bulk writes with `bufferChangesIndefinitely()` and `flushChanges()`; otherwise every write triggers a UI revalidation and the app lags badly."
-
-### Content rules
-
-> If a behavior-preserving refactor would make a sentence wrong, the sentence does not belong in the record.
-
-- Write: why, constraints, rejected options and why they were rejected, cross-module contracts, entry files and symbols.
-- Do not write: feature lists, UI entry points, line numbers, step-by-step implementation, code snippets longer than about 10 lines, function internals, TODO lists, test plans.
-
-### Decisions and changelog
-
-|              | Decisions                                                      | Changelog                                                              |
-| ------------ | -------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Answers      | **Why** A and not B                                            | **When and how** the architecture changed                              |
-| Written when | There were real alternatives and a trade-off                   | A change has [architectural significance](#architectural-significance) |
-| Size         | A subsection: context, options, decision, consequences, status | One row                                                                |
-| Frequency    | Rare, mostly when a capability is created or reworked          | Low, a few rows per module per year                                    |
-
-The changelog is a history of the architecture, not of every pull request; `git log` on the `paths` already has that. A row has no PR column: it is added in the same PR as the change, so `git blame` on the row finds that PR.
-
-- A change with architectural significance updates the living layer and adds a changelog row.
-- **Reference maintenance** (a boundary file or entry symbol was renamed, a typo or wording fix) updates the reference only, without a changelog row.
-
-A decision that is implemented usually produces a changelog row that links it. The reverse is not true: many changes evolve the architecture within an existing decision (for example, the inso CLI becoming a second consumer of an existing key strategy). They change a contract but involve no new trade-off, so they get a changelog row only.
-
-## When to write a record
-
-What triggers a record is the change itself, not whether it was planned in plan mode or made by an agent.
-
-**A record holds only what cannot be learned from the code, or only at a high cost.** Imagine an agent that did not take part in the work and reads only the code. If it can answer these two questions correctly at a reasonable cost, no record is needed:
+**A record holds only what cannot be learned from the code, or only at a high cost.** Imagine an agent that did not take part in the work and reads only the code. If it can answer these two questions correctly at a reasonable cost, the knowledge does not belong in a record:
 
 - Why is it done this way?
 - What must not be done?
 
-A new feature is not a reason to write a record by itself.
+Every sentence, table row and diagram label must pass two tests:
+
+1. **Refactor test**: a behavior-preserving refactor, including a UI change, would not make it wrong.
+1. **Code test**: it spans components, processes or packages, or comes from outside the code (security, compatibility with old data, platform limits, product decisions). Knowledge that lives inside one file or one component is learned faster from the code, so it goes in a code comment there, even when it is true and important.
+
+**Stay at the level of the design.** A record shows the design thinking; the implementation is read from the code. Name things by their role ("the importer", "the sync IPC channel", "the settings file"), not by their code identifiers. Function, method, variable, type and field names, data structures, enum values and file-naming patterns do not appear in a record, except:
+
+- In **Code entry points**, which point to the files where a reader starts.
+- When the name is itself a contract with something outside the code, so that renaming it breaks users or stored data: a CLI flag, an environment variable, a marker written into users' files. Even then, describe the structure and its compatibility rule, not its fields.
+- The technologies a Decision chooses between (a storage engine, a sandbox runtime, a cipher).
+
+Names of domain entities that users and engineers share, such as Request, RequestVersion or Workspace, and the domain names of the [map](#subsystem-map), such as data or sync, are not code identifiers: write them as plain words, without backticks.
 
 Put knowledge at the lowest level that fits:
 
-| Knowledge                                                              | Where it goes                    |
-| ---------------------------------------------------------------------- | -------------------------------- |
-| What this change did                                                   | PR description, commit message   |
-| A "why" that affects one function or file (a workaround, an edge case) | A code comment, next to the code |
-| A feature inside a component                                           | The code and the PR description  |
-| A "why" or constraint across components, modules or processes          | A design record                  |
+| Knowledge                                                                                                     | Where it goes                    |
+| ------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| What this change did                                                                                          | PR description, commit message   |
+| A "why" or a rule that affects one function, file or component (a workaround, an edge case, a library choice) | A code comment, next to the code |
+| A feature inside a component                                                                                  | The code and the PR description  |
+| A "why" or constraint across components, modules or processes                                                 | A design record                  |
+
+- **Write**: why, constraints, rejected options and why they were rejected, cross-module contracts, entry files.
+- **Do not write**: feature lists, UI entry points, code identifiers outside the exceptions above, field lists and data structures, line numbers, step-by-step implementation, code snippets, function internals, TODO lists, test plans.
+
+To write a record, copy [`_template.md`](_template.md): it is the only template, and the comment in each section says how to write that section, with examples.
+
+## When to write a record
+
+What triggers a record is the change itself, not whether it was planned in plan mode or made by an agent. A new feature is not a reason to write a record by itself.
 
 ### Architectural significance
 
@@ -251,7 +214,9 @@ A change has architectural significance only if it changes at least one of:
 1. A constraint other modules must follow
 1. An existing Decision
 
-The same test decides whether a change goes into a record and whether it gets a changelog row. If none of these change, the record is not touched.
+If none of these change, the record is not touched. A change that has architectural significance updates the living sections it makes wrong, and adds a Decision only when there was a real trade-off that shapes the architecture.
+
+**The changelog test is narrower**: a row records a change to the shape of the design, that is criterion 1, 2, 3 or 5. In practice: would the component diagram, a contract or a Decision change? A new constraint (criterion 4 alone), a feature completed or a bug fixed within the existing shape updates the living sections without a row; `git blame` on the constraint's row shows when it was added. Many changes evolve the shape within an existing Decision (the inso CLI becoming a second reader of an existing export format) and get a row without a Decision. **Reference maintenance** (a boundary file or entry file was renamed, a wording fix) updates the reference only, without a row.
 
 ### Deciding
 
@@ -260,6 +225,7 @@ The same test decides whether a change goes into a record and whether it gets a 
    - It falls within an existing record: update that record.
    - No record covers it, and it matches two or more of the signals below: create a record.
    - No record covers it, and it matches at most one signal: do not create one yet. Explain it in the PR description; a record can be created when more changes accumulate in the same area.
+   - It overturns a core Decision, or changes a component's responsibility or boundary: major revision.
 
 Signals for a new record (the more, the stronger):
 
@@ -268,15 +234,23 @@ Signals for a new record (the more, the stronger):
 1. **Crossing boundaries**: the flow spans two or more processes or packages (main and renderer IPC, Web Worker, inso CLI, insomnia-data) and understanding it means reading many files.
 1. **Persistence or external contracts**: data models, migrations, file formats, cloud APIs. Mistakes are hard to roll back.
 
-| Result                           | When                                                                                                                                                   | Example                                                                                                                                                                              |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **No record** (most common)      | No architectural significance: completing a feature, a UI entry point, following an existing pattern, component internals                              | Reporting decryption failures; an "export key" button in Preferences; a copy button on the response pane                                                                             |
-| Update an existing record        | Architectural significance, within an existing record                                                                                                  | inso CLI decrypts with `--encryption-key`: the CLI becomes a second consumer and "the key can move between app and CLI" becomes a contract. Update the diagrams, add a changelog row |
-| **New record or major revision** | New: a new capability matching two or more signals. Major revision: a core Decision is overturned, or a component's responsibility or boundary changes | Field-level encryption of the local database: security, persisted format, spans data, main and inso, several rejected alternatives                                                   |
+Examples:
 
-The same change can land in different results depending on its details. Reporting decryption failures is feature work, but if it introduces a global rule ("a decryption failure must not block startup"), that rule is added to Constraints.
+| Change                                                                                        | Result                      | Why                                                                                                       |
+| --------------------------------------------------------------------------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Add a copy button to the response pane                                                        | None                        | UI entry point, no module boundary or contract changes                                                    |
+| Show import warnings in a dialog                                                              | None                        | Completes an existing feature                                                                             |
+| The same, but it introduces "an import writes nothing until the whole file has parsed"        | Update: one constraint      | A rule every caller of the importer relies on, and breaking it would not fail a test                      |
+| Fix a bug in how the YAML serializer handles empty arrays, rules unchanged                    | None                        | Component internals. If the fix is subtle, a code comment next to it                                      |
+| Replace the YAML library inside the serializer, output unchanged                              | None                        | A choice inside one component: its reason goes in a code comment, not in a Decision                       |
+| A new model type that follows the existing `models.<type>` CRUD pattern                       | None                        | Follows an existing pattern. The CI coverage reminder fires; it can be ignored                            |
+| The inso CLI starts reading a format the app already exports                                  | Update: diagrams, changelog | A new consumer of an existing contract. No new trade-off, no D-xxx                                        |
+| Rename a file listed in a record's `paths`                                                    | Update: reference only      | Reference maintenance: fix `paths` and entry points, no changelog row                                     |
+| Field-level encryption of the local database                                                  | New                         | Security, persisted format, spans insomnia-data, main and inso, several rejected alternatives             |
+| Replace NeDB with another storage engine                                                      | Major revision              | Overturns a core Decision: add a D-xxx and mark the old one `Superseded by D-xxx`                         |
+| A new capability that spans two processes but has one obvious design and no hidden constraint | None for now                | Only one signal. Explain the design in the PR description; create the record when more changes accumulate |
 
-**When in doubt, choose no record or a code comment.** Disputed cases are collected as examples to calibrate this guide.
+**When in doubt, choose no record or a code comment.** A missing record can be added later; an unnecessary one costs maintenance forever. Disputed cases are added to the table above to calibrate it.
 
 ## Workflow
 
@@ -291,38 +265,15 @@ Agents make the call, and how much they may do on their own depends on the risk.
 | New record, major revision, new or overturned Decision | **Agent proposes, a person confirms** | A new record has a maintenance cost, and the "why" of a Decision must come from people; agents must not make it up       |
 | Manual runs                                            | **People**                            | `/design-doc {mode}` at any time: backfill existing modules, fill gaps, audit                                            |
 
-If the developer does not respond to a proposal (for example, ends the session), the agent does not create the record. CI reminders and code review catch what was missed.
+If the developer does not respond to a proposal (for example, ends the session), the agent does not create the record. CI reminders and code review catch what was missed, including changes to hand-written code: the developer runs `/design-doc update` and the agent writes it.
 
 ### Three checkpoints
 
 All three happen in the conversation between the developer and the agent, not on GitHub.
 
-1. **When a plan is finalized** (the main checkpoint with plan mode)
-   - The plan ends with a "Design Record" section stating the result and the proposal, for example "new record `sync/{name}.md`, design first" or "add D-004 to `data/field-encryption.md`: ...".
-   - Approving the plan confirms it. There is no separate confirmation step.
-   - A new record or major revision goes **design first**: after the plan is approved, the first step is the record, not the code.
-     1. `/design-doc draft` turns the plan into a `proposed` record: background, concepts, target design, diagrams, decisions with the alternatives. No implementation details.
-     1. A **design PR** with the record only is reviewed by the team on GitHub. It is cheap to review and not buried in a code diff.
-     1. Once approved, it is merged into `develop`. `proposed` tells other agents that this is intent, not current state. If it is turned down, it is merged as `rejected`, so the reasons stay.
-     1. When the implementation is done, `/design-doc finalize` checks the living layer against the final code. Each deviation from the design either corrects the record or gets a D-xxx explaining it. Open questions become Decisions or Limitations, the status becomes `active`, a changelog row is added, and all of it goes into the implementation PR.
-1. **During implementation, when a trade-off comes up that the plan did not foresee**
-   - For example, a deviation from the plan, or two viable approaches.
-   - The agent stops and asks, listing the options with their pros and cons, and the developer chooses.
-   - That exchange is the material for a Decision. The agent writes it up as D-xxx when finishing, without asking again.
-1. **When the implementation is done, before the PR** (the main checkpoint without plan mode)
-   - The agent states the result.
-   - "Update an existing record": the agent runs `/design-doc update`, in the same PR as the code.
-   - "New record, major revision or new Decision": the agent lists the points it intends to write and marks where it needs the developer's "why". It writes the record once the developer confirms or fills them in.
-
-### Scenarios
-
-| Scenario                             | Update an existing record                                                              | New record, major revision or new Decision                  |
-| ------------------------------------ | -------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Agent, with plan mode                | Agent updates it                                                                       | Checkpoint 1: proposed in the plan, confirmed with the plan |
-| Agent, without plan mode             | Agent updates it                                                                       | Checkpoint 3: proposed at the end, confirmed in the reply   |
-| Hand-written code, no agent involved | A CI comment flags it; the developer runs `/design-doc update` and the agent writes it | Same                                                        |
-
-Only the last case needs a person to start it, and even then the agent writes the content and the person confirms.
+1. **When a plan is finalized** (the main checkpoint with plan mode). The plan ends with a "Design Record" section stating the result and the proposal. Approving the plan confirms it. A new record or major revision goes **design first**: the record is drafted as `proposed` and reviewed by the team in a **design PR** that contains only the record. It is merged into `develop` once approved, or merged as `rejected` if it is turned down, so the reasons stay. When the implementation is done, the record is reconciled with the final code and becomes `active` in the implementation PR.
+1. **During implementation, when a trade-off comes up that the plan did not foresee** (a deviation from the plan, two viable approaches). The agent stops and asks, listing the options with their pros and cons, and the developer chooses. That exchange is the material for a Decision, written up without asking again.
+1. **When the implementation is done, before the PR** (the main checkpoint without plan mode). The agent states the result. It updates an existing record in the same PR; for a new record, major revision or new Decision, it shows an outline first (what each section will hold, what it leaves out, where it needs the developer's "why") and writes once the developer confirms. Agreeing that a record is needed is not agreeing to its content.
 
 ### Overview
 
