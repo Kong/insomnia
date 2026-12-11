@@ -32,7 +32,7 @@ import { useRealtimeConnectionNotifications } from '~/ui/hooks/use-realtime-conn
 import { useStreamSummary } from '~/ui/hooks/use-stream-summary';
 
 import { getSetCookieHeaders } from '../../../common/misc';
-import { readResponsePluginEntries } from '../../../konnect/response-diagnostics';
+import { readResponsePluginEntries, RESPONSE_PLUGINS_BY_PROTOCOL } from '../../../konnect/response-diagnostics';
 import type { McpEvent } from '../../../main/mcp/types';
 import type { CurlEvent } from '../../../main/network/curl';
 import type { SocketIOEvent } from '../../../main/network/socket-io';
@@ -245,8 +245,8 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
     return response.type === 'WebSocketResponse' ? 'webSocket' : 'curl';
   }, [response]);
 
-  // Konnect routes for the `ws`/`wss` protocols sync to WebSocket requests; their handshake
-  // response carries the same Kong plugin evidence the HTTP response pane reads.
+  // Konnect routes for the `ws`/`wss` protocols sync to WebSocket requests; read only the
+  // plugins that can run on those protocols.
   const isKonnectWebSocketResponse =
     Boolean(isKonnectRequest) && models.webSocketResponse.isWebSocketResponse(response);
   const pluginEntries = isKonnectWebSocketResponse
@@ -254,6 +254,7 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
         response.headers,
         response.statusCode,
         readWebSocketErrorMessage(timeline, response.statusCode),
+        RESPONSE_PLUGINS_BY_PROTOCOL.ws,
       )
     : [];
   const pluginsPane = useKonnectPluginsPane(pluginEntries);
