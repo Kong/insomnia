@@ -80,7 +80,7 @@ npm -v
 `insomnia-test/` ← Shared Playwright page objects/components for E2E tests
 `insomnia-component-docs/` ← Component docs (not an npm workspace)
 
-Project skills are listed under [Skills](#skills). See also `DEVELOPMENT.md`.
+See also `DEVELOPMENT.md`.
 
 ## Skills
 
