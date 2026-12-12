@@ -16,6 +16,8 @@ import {
   GRANT_TYPE_REFRESH,
   hideOAuthAuthorizationModal,
   INVALID_CLIENT_ERROR,
+  INVALID_GRANT_ERROR,
+  INVALID_TOKEN_ERROR,
   PKCE_CHALLENGE_S256,
   showOAuthAuthorizationModal,
   transformNewAccessTokenToOauthModel,
@@ -29,7 +31,8 @@ export type KonnectOAuthErrorCode =
   | 'authorization_denied'
   | 'authorization_failed'
   | 'state_mismatch'
-  | 'token_exchange_failed';
+  | 'token_exchange_failed'
+  | 'refresh_failed';
 
 export class KonnectOAuthError extends Error {
   code: KonnectOAuthErrorCode;
@@ -44,10 +47,12 @@ export type KonnectOAuthLoginResult = { ok: true } | { ok: false; code: KonnectO
 
 const CLIENT_SECRET_STORAGE_KEY = 'konnectDynamicOAuthClient';
 const REQUEST_TIMEOUT_MS = 15_000;
-const EXPIRY_MS = 60_000;
+const EXPIRY_MS = 5000;
+const OIDC_CONFIGURATION_CACHE_TTL_MS = 60 * 60 * 1000;
 const REQUIRED_SCOPES = ['openid', 'konnect:read'];
 const OPTIONAL_SCOPES = ['konnect:write', 'offline_access'];
 const REQUIRED_GRANT_TYPES = [GRANT_TYPE_AUTHORIZATION_CODE, GRANT_TYPE_REFRESH];
+const REJECTED_REFRESH_CODES = [INVALID_GRANT_ERROR, INVALID_TOKEN_ERROR, INVALID_CLIENT_ERROR];
 const OAUTH_RESPONSE_TYPE: OAuth2ResponseType = 'code';
 const TOKEN_ENDPOINT_AUTH_METHODS = ['none', 'client_secret_basic', 'client_secret_post'];
 type TokenEndpointAuthMethod = (typeof TOKEN_ENDPOINT_AUTH_METHODS)[number];
@@ -160,7 +165,27 @@ async function request<T>(
 
 const supports = (supported: string[] | undefined, value: string) => !supported || supported.includes(value);
 
+// Cache the resolved configuration in memory per auth server so token refreshes don't refetch it every time.
+let cachedConfiguration: { value: ResolvedConfiguration; expiresAt: number } | null = null;
+
+export const clearOIDCConfigurationCache = () => {
+  cachedConfiguration = null;
+};
+
 export async function discoverOIDCConfiguration(): Promise<ResolvedConfiguration> {
+  if (
+    cachedConfiguration &&
+    cachedConfiguration.value.authServer === getKonnectGlobalAuthServer() &&
+    cachedConfiguration.expiresAt > Date.now()
+  ) {
+    return cachedConfiguration.value;
+  }
+  const value = await fetchOIDCConfiguration();
+  cachedConfiguration = { value, expiresAt: Date.now() + OIDC_CONFIGURATION_CACHE_TTL_MS };
+  return value;
+}
+
+async function fetchOIDCConfiguration(): Promise<ResolvedConfiguration> {
   const authServer = getKonnectGlobalAuthServer();
   let config: OIDCConfiguration;
   try {
@@ -441,4 +466,122 @@ export async function login(organizationId: string): Promise<KonnectOAuthLoginRe
     }
     return { ok: false, code: 'authorization_failed', message: err instanceof Error ? err.message : String(err) };
   }
+}
+
+const isFresh = (expiresAt: number | null | undefined) => !expiresAt || expiresAt - Date.now() > EXPIRY_MS;
+
+export interface KonnectOAuthAccessToken {
+  accessToken: string;
+  expiresAt: number | null;
+}
+
+async function refreshAccessToken(organizationId: string): Promise<KonnectOAuthAccessToken | null> {
+  const token = await services.oAuth2Token.getByParentId(organizationId);
+  if (!token) {
+    return null;
+  }
+  // Access token is still valid, return it
+  if (token.accessToken && isFresh(token.expiresAt)) {
+    return { accessToken: token.accessToken, expiresAt: token.expiresAt };
+  }
+  if (!token.refreshToken) {
+    return null;
+  }
+  const client = await readStoredClient();
+  if (!client) {
+    return null;
+  }
+  // Try to refresh the access token using the refresh token
+  let tokenResponse: Record<string, any>;
+  try {
+    const config = await discoverOIDCConfiguration();
+    tokenResponse = await requestToken(config, client, {
+      grant_type: GRANT_TYPE_REFRESH,
+      refresh_token: token.refreshToken,
+    });
+  } catch (err) {
+    let isTokenRejected = false;
+    if (err instanceof OAuthRequestError) {
+      const isSuccessful = err.status >= 200 && err.status < 300;
+      const oauthError = err.oauthError;
+      const isRejectedOAuthError =
+        !isSuccessful &&
+        oauthError !== undefined &&
+        (REJECTED_REFRESH_CODES.includes(oauthError) ||
+          REJECTED_REFRESH_CODES.some(code => err.responseText.includes(code)));
+      isTokenRejected = isRejectedOAuthError;
+    }
+    if (isTokenRejected) {
+      console.log('[Konnect OAuth]Refresh token rejected, performing login again.');
+      if (isInvalidClientError(err)) {
+        // The client itself is gone: re-running login with it would end on the browser's "unable to retrieve client" page.
+        console.log('[Konnect OAuth] Stored client is no longer valid, forgetting stored client.');
+        await forgetStoredClient();
+      }
+      // The refresh token is no longer valid: drop the stored token and re-run the browser authorization flow.
+      await services.oAuth2Token.remove(token);
+      await performLogin(organizationId);
+      const renewed = await services.oAuth2Token.getByParentId(organizationId);
+      return renewed?.accessToken ? { accessToken: renewed.accessToken, expiresAt: renewed.expiresAt } : null;
+    }
+    // Network or server trouble is transient: keep the stored token so a later attempt can succeed.
+    throw err instanceof KonnectOAuthError
+      ? err
+      : new KonnectOAuthError(
+          'refresh_failed',
+          `Failed to refresh the Konnect token: ${err instanceof Error ? err.message : String(err)}`,
+        );
+  }
+
+  if (!tokenResponse?.access_token) {
+    throw new KonnectOAuthError('refresh_failed', 'Konnect did not return an access token when refreshing.');
+  }
+  const currentToken = await services.oAuth2Token.getByParentId(organizationId);
+  if (!currentToken) {
+    // No current token found like in-flight refresh after logout.
+    return null;
+  }
+  const updated = await services.oAuth2Token.update(
+    currentToken,
+    toTokenPatch(tokenResponse, currentToken.refreshToken),
+  );
+  return updated.accessToken ? { accessToken: updated.accessToken, expiresAt: updated.expiresAt } : null;
+}
+
+const inflightRefreshes = new Map<string, Promise<KonnectOAuthAccessToken | null>>();
+
+export function getAccessToken(organizationId: string): Promise<KonnectOAuthAccessToken | null> {
+  const inflight = inflightRefreshes.get(organizationId);
+  if (inflight) {
+    return inflight;
+  }
+  const promise = refreshAccessToken(organizationId).finally(() => inflightRefreshes.delete(organizationId));
+  inflightRefreshes.set(organizationId, promise);
+  return promise;
+}
+
+export type KonnectOAuthTokenState = 'none' | 'valid' | 'expired';
+
+export async function getTokenStatus(
+  organizationId: string,
+): Promise<{ state: KonnectOAuthTokenState; expiresAt: number | null }> {
+  const token = await services.oAuth2Token.getByParentId(organizationId);
+  let state: KonnectOAuthTokenState = 'none';
+  let expiresAt: number | null = null;
+  if (token) {
+    expiresAt = token.expiresAt ?? null;
+    state = token.refreshToken || isFresh(token.expiresAt) ? 'valid' : 'expired';
+  }
+  return {
+    state,
+    expiresAt,
+  };
+}
+
+export async function logout(organizationId: string): Promise<void> {
+  const token = await services.oAuth2Token.getByParentId(organizationId);
+  if (token) {
+    await services.oAuth2Token.remove(token);
+  }
+  await forgetStoredClient();
 }

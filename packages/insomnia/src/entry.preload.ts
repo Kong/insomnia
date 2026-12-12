@@ -140,6 +140,9 @@ const grpc: gRPCBridgeAPI = {
 
 const konnectOAuth: konnectOAuthBridgeAPI = {
   login: organizationId => invokeWithNormalizedError('konnectOAuth.login', organizationId),
+  getAccessToken: organizationId => invokeWithNormalizedError('konnectOAuth.getAccessToken', organizationId),
+  getTokenStatus: organizationId => invokeWithNormalizedError('konnectOAuth.getTokenStatus', organizationId),
+  logout: organizationId => invokeWithNormalizedError('konnectOAuth.logout', organizationId),
 };
 
 const secretStorage: secretStorageBridgeAPI = {
