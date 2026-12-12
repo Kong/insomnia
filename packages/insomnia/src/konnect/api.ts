@@ -1,4 +1,5 @@
 import { getKonnectApiRegions, getKonnectApiUrl } from '../common/constants';
+import type { TokenSource } from './auth';
 
 export type KonnectRegion = string;
 
@@ -102,17 +103,66 @@ function normalizeRoute(r: KonnectRoute): KonnectRoute {
   };
 }
 
-async function fetchWithRetry(url: string, pat: string, signal?: AbortSignal): Promise<Response> {
-  let attempt = 0;
-  while (true) {
-    const response = await fetch(url, {
-      headers: { Authorization: `Bearer ${pat}` },
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
-        : AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+export interface KonnectFetchOptions {
+  method?: 'GET' | 'POST';
+  /** Sent as JSON. */
+  body?: unknown;
+  /** Per-attempt timeout. */
+  timeoutMs?: number;
+  /** How often a 429 is backed off and retried. Interactive callers pass 0 and handle it themselves. */
+  maxRateLimitRetries?: number;
+}
+
+// The single entrance for Konnect API calls: resolves the token on every attempt, replaces it once on a 401 for oauth token and backs off on a 429.
+export async function fetchWithRetry(
+  url: string,
+  tokenSource: TokenSource,
+  signal?: AbortSignal,
+  { method, body, timeoutMs = REQUEST_TIMEOUT_MS, maxRateLimitRetries = MAX_RETRY_ATTEMPTS }: KonnectFetchOptions = {},
+): Promise<Response> {
+  // Determine if the request body should be sent as raw data (URLSearchParams, FormData, Blob, ArrayBuffer) or JSON body.
+  const isRawBody =
+    body instanceof URLSearchParams || body instanceof FormData || body instanceof Blob || body instanceof ArrayBuffer;
+
+  const send = (token: string) =>
+    fetch(url, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(body && !isRawBody ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(body ? { body: isRawBody ? (body as BodyInit) : JSON.stringify(body) } : {}),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
 
-    if (response.status !== 429 || attempt >= MAX_RETRY_ATTEMPTS) {
+  let attempt = 0;
+  let retriedAfter401 = false;
+  while (true) {
+    const credential =
+      // A fixed token is treated as a PAT
+      typeof tokenSource === 'string' ? { token: tokenSource, source: 'pat', expiresAt: null } : await tokenSource();
+    if (!credential?.token) {
+      throw new Error('No Konnect credentials found.');
+    }
+    let response = await send(credential.token);
+
+    // An OAuth access token may have expired or been revoked: refresh it once and re-send.
+    // A PAT neither expires nor refreshes, so its 401 is final.
+    if (
+      response.status === 401 &&
+      credential.source === 'oauth' &&
+      !retriedAfter401 &&
+      typeof tokenSource === 'function'
+    ) {
+      retriedAfter401 = true;
+      console.log('[konnect] Received 401 for OAuth access token, attempting to refresh token.');
+      const renewed = await tokenSource(credential.token);
+      if (renewed?.token && renewed.token !== credential.token) {
+        response = await send(renewed.token);
+      }
+    }
+
+    if (response.status !== 429 || attempt >= maxRateLimitRetries) {
       return response;
     }
 
@@ -122,7 +172,7 @@ async function fetchWithRetry(url: string, pat: string, signal?: AbortSignal): P
     const delay =
       Number.isFinite(parsed) && parsed > 0 ? parsed * 1000 : Math.min(BASE_DELAY_MS * 2 ** attempt, MAX_DELAY_MS);
 
-    console.log(`[konnect] Rate limited. Retrying in ${delay}ms (attempt ${attempt + 1}/${MAX_RETRY_ATTEMPTS})`);
+    console.log(`[konnect] Rate limited. Retrying in ${delay}ms (attempt ${attempt + 1}/${maxRateLimitRetries})`);
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(resolve, delay);
       signal?.addEventListener(
@@ -177,7 +227,7 @@ export async function fetchKonnectOrganizationId(pat: string, signal?: AbortSign
 }
 
 export async function* fetchAllControlPlanes(
-  pat: string,
+  pat: TokenSource,
   region: KonnectRegion,
   signal?: AbortSignal,
 ): AsyncGenerator<KonnectControlPlane[]> {
@@ -203,7 +253,7 @@ export async function* fetchAllControlPlanes(
 
 async function fetchAllOffsetPaginated<T>(
   baseUrl: string,
-  pat: string,
+  pat: TokenSource,
   errorContext: string,
   signal?: AbortSignal,
 ): Promise<T[]> {
@@ -227,7 +277,7 @@ async function fetchAllOffsetPaginated<T>(
 }
 
 export async function fetchAllServices(
-  pat: string,
+  pat: TokenSource,
   cpId: string,
   region: string,
   signal?: AbortSignal,
@@ -242,7 +292,7 @@ export async function fetchAllServices(
 }
 
 export async function fetchRoutesForService(
-  pat: string,
+  pat: TokenSource,
   cpId: string,
   serviceId: string,
   region: string,
@@ -258,7 +308,7 @@ export async function fetchRoutesForService(
 }
 
 export async function fetchAllPlugins(
-  pat: string,
+  pat: TokenSource,
   cpId: string,
   region: string,
   signal?: AbortSignal,
@@ -273,7 +323,7 @@ export async function fetchAllPlugins(
 }
 
 export async function fetchAvailablePluginNames(
-  pat: string,
+  pat: TokenSource,
   cpId: string,
   region: string,
   signal?: AbortSignal,

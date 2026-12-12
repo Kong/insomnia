@@ -1,4 +1,10 @@
-import { models, services } from 'insomnia-data';
+import { models } from 'insomnia-data';
+
+// Resolves the current credential. Given a token the API just rejected (401), resolves a replacement. null means no credential.
+export type AccessTokenProvider = (rejectedToken?: string) => Promise<KonnectCredential | null>;
+
+// PAT or a provider that hands out fresh tokens for long-running work.
+export type TokenSource = string | AccessTokenProvider;
 
 export interface KonnectCredential {
   token: string;
@@ -10,11 +16,18 @@ export interface KonnectCredential {
 export const getKonnectOrganizationIdForAccount = (accountId: string) =>
   models.organization.getKonnectOrganizationId(accountId);
 
-// Use OAuth token if available, otherwise fall back to PAT
-export async function getKonnectCredential(accountId: string): Promise<KonnectCredential | null> {
+// Use OAuth token if available, otherwise fall back to PAT.
+// `rejectedToken` is a token the API just rejected (401): a replacement is fetched even if it has not expired.
+export async function getKonnectCredential(
+  accountId: string,
+  rejectedToken?: string,
+): Promise<KonnectCredential | null> {
   let oauthError: unknown;
   try {
-    const oauth = await window.main.konnectOAuth.getAccessToken(getKonnectOrganizationIdForAccount(accountId));
+    const oauth = await window.main.konnectOAuth.getOrRefreshAccessToken(
+      getKonnectOrganizationIdForAccount(accountId),
+      rejectedToken,
+    );
     if (oauth) {
       return { token: oauth.accessToken, source: 'oauth', expiresAt: oauth.expiresAt };
     }
@@ -22,12 +35,10 @@ export async function getKonnectCredential(accountId: string): Promise<KonnectCr
     oauthError = err;
   }
 
-  const settings = await services.settings.get();
-  if (settings.hasKonnectPat) {
-    const pat = await window.main.secretStorage.getSecret('konnectPat');
-    if (pat) {
-      return { token: pat, source: 'pat', expiresAt: null };
-    }
+  // Use PAT if OAuth token is not available
+  const pat = await window.main.secretStorage.getSecret('konnectPat');
+  if (pat) {
+    return { token: pat, source: 'pat', expiresAt: null };
   }
 
   if (oauthError) {
@@ -35,3 +46,8 @@ export async function getKonnectCredential(accountId: string): Promise<KonnectCr
   }
   return null;
 }
+
+export const createKonnectTokenProvider =
+  (accountId: string): AccessTokenProvider =>
+  rejectedToken =>
+    getKonnectCredential(accountId, rejectedToken);
