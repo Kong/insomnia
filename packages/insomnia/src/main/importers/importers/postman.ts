@@ -1046,7 +1046,7 @@ export class ImportPostman {
         state: this.findValueByKey(oauth2, 'state'),
         scope: this.findValueByKey(oauth2, 'scope'),
         tokenPrefix: this.findValueByKey(oauth2, 'headerPrefix'),
-        credentialsInBody: this.findValueByKey(oauth2, 'addTokenTo') !== 'header',
+        credentialsInBody: this.findValueByKey(oauth2, 'client_authentication') === 'body',
         accessTokenUrl: this.findValueByKey(oauth2, 'accessTokenUrl'),
         authorizationUrl: this.findValueByKey(oauth2, 'authUrl'),
         grantType,
