@@ -66,7 +66,7 @@ const getFeature: handleUnaryCall<RouteGuidePoint, unknown> = (call, callback) =
   if (call.metadata.get('x-smoke-acl').length > 0) {
     // Kong rejects with a trailers-only response: the plugin headers arrive as trailers.
     callback(
-      { code: grpc.status.PERMISSION_DENIED, details: 'You cannot consume this service' },
+      { code: grpc.status.PERMISSION_DENIED, details: 'PermissionDenied' },
       null,
       kongMetadata(),
     );

@@ -14,9 +14,12 @@ import { buildRateLimitPluginEntry } from './rate-limiting';
  *   - A failed group check calls `kong.response.error(403, "You cannot consume this service")`.
  *   - A request with no consumer or credential calls `kong.response.error(401)`.
  * - https://github.com/Kong/kong/blob/master/kong/pdk/response.lua
- *   - `send()` keeps the HTTP status and, for `application/grpc` over HTTP/2, sets
- *     `grpc-status` from `HTTP_TO_GRPC_STATUS` (403 → 7, 401 → 16, 429 → 8) and
- *     writes the message into `grpc-message`.
+ *   - For `application/grpc` over HTTP/2, `_RESPONSE.error` leaves the body empty and
+ *     `send()` sets `grpc-status` from `HTTP_TO_GRPC_STATUS` (403 → 7, 401 → 16, 429 → 8)
+ *     and `grpc-message` from `GRPC_MESSAGES`, i.e. `"PermissionDenied"` /
+ *     `"Unauthenticated"`. The HTTP body message never reaches a gRPC client.
+ *   - Custom gateways may still use the HTTP messages as the gRPC message, so those are
+ *     accepted as well.
  *   - grpc-js surfaces that pair as `StatusObject.code` / `StatusObject.details`, so
  *     the client never sees the HTTP status of a rejected upgrade call.
  * - Authentication plugins (`key-auth`, `basic-auth`, `jwt`, `hmac-auth`, `ldap-auth`)
@@ -26,6 +29,10 @@ import { buildRateLimitPluginEntry } from './rate-limiting';
 export const GRPC_PERMISSION_DENIED = 7 as const;
 export const GRPC_RESOURCE_EXHAUSTED = 8 as const;
 export const GRPC_UNAUTHENTICATED = 16 as const;
+
+/** `grpc-message` Kong writes for its own gRPC errors (`GRPC_MESSAGES` in kong/pdk/response.lua). */
+export const GRPC_PERMISSION_DENIED_MESSAGE = 'PermissionDenied';
+export const GRPC_UNAUTHENTICATED_MESSAGE = 'Unauthenticated';
 
 const ACL_PLUGINS = ['acl'];
 
@@ -42,17 +49,20 @@ export function readGrpcAclObservation(
 ): GrpcAclObservation | null {
   const message = details?.trim() ?? '';
 
-  if (code === GRPC_PERMISSION_DENIED && message === ACL_RESTRICTED_MESSAGE) {
+  if (
+    code === GRPC_PERMISSION_DENIED &&
+    (message === GRPC_PERMISSION_DENIED_MESSAGE || message === ACL_RESTRICTED_MESSAGE)
+  ) {
     return {
       code: GRPC_PERMISSION_DENIED,
       message: ACL_RESTRICTED_MESSAGE,
-      headersUsed: ['gRPC status 7 (PERMISSION_DENIED)', `gRPC message ("${ACL_RESTRICTED_MESSAGE}")`],
+      headersUsed: ['gRPC status 7 (PERMISSION_DENIED)', `gRPC message ("${message}")`],
     };
   }
 
   if (
     code === GRPC_UNAUTHENTICATED &&
-    message === ACL_UNAUTHORIZED_MESSAGE &&
+    (message === GRPC_UNAUTHENTICATED_MESSAGE || message === ACL_UNAUTHORIZED_MESSAGE) &&
     readRawHeader(headers, 'WWW-Authenticate') === null
   ) {
     return {
@@ -60,7 +70,7 @@ export function readGrpcAclObservation(
       message: ACL_UNAUTHORIZED_MESSAGE,
       headersUsed: [
         'gRPC status 16 (UNAUTHENTICATED, no WWW-Authenticate header)',
-        `gRPC message ("${ACL_UNAUTHORIZED_MESSAGE}")`,
+        `gRPC message ("${message}")`,
       ],
     };
   }
