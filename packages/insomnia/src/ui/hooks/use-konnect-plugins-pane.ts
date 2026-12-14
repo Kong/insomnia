@@ -14,12 +14,12 @@ export function useKonnectPluginsPane(entries: ResponsePluginEntry[]) {
   const available = entries.length > 0;
   const hidden = storedHidden === true;
   const show = available && !hidden;
-  const setVisibility = (nextHidden: boolean) => {
+  const setHidden = (nextHidden: boolean) => {
     window.main.trackAnalyticsEvent({
       event: AnalyticsEvent.konnectPluginsPaneToggled,
       properties: { hidden: nextHidden },
     });
     setStoredHidden(nextHidden);
   };
-  return { available, hidden, show, setVisibility };
+  return { available, hidden, show, setHidden };
 }

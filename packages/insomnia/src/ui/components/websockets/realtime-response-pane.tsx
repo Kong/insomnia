@@ -402,7 +402,7 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
           {pluginsPane.available && (
             <Button
               className="inline-flex items-center justify-center gap-2 rounded-xs border border-transparent px-(--padding-sm) py-(--padding-xs) align-middle leading-[1em] text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
-              onPress={() => pluginsPane.setVisibility(!pluginsPane.hidden)}
+              onPress={() => pluginsPane.setHidden(!pluginsPane.hidden)}
             >
               <KongLogo width="1em" height="1em" />
               {pluginsPane.show ? 'Hide Plugins' : 'Show Plugins'}
@@ -611,7 +611,7 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
         </TabPanel>
       </Tabs>
       {pluginsPane.show && (
-        <KonnectPluginsPane entries={pluginEntries} onHide={() => pluginsPane.setVisibility(true)} />
+        <KonnectPluginsPane entries={pluginEntries} onHide={() => pluginsPane.setHidden(true)} />
       )}
     </Pane>
   );

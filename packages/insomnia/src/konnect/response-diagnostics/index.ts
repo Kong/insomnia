@@ -2,11 +2,11 @@ import type { ResponseHeader } from 'insomnia-data';
 
 import { buildAclPluginEntry, MAX_ACL_ERROR_BODY_BYTES } from './acl';
 import { buildCorsPluginEntry } from './cors';
-import type { ResponsePluginEntry, ResponsePluginEntryId, ResponsePluginEntrySource } from './headers';
+import type { ResponsePluginEntry, ResponsePluginEntryId } from './headers';
 import { buildRateLimitPluginEntry } from './rate-limiting';
 
 export { MAX_ACL_ERROR_BODY_BYTES };
-export type { ResponsePluginEntry, ResponsePluginEntrySource };
+export type { ResponsePluginEntry };
 
 /** Plugin ids the pane can detect, in display order. */
 export const RESPONSE_PLUGIN_IDS: readonly ResponsePluginEntryId[] = ['rate-limiting', 'cors', 'acl'];
