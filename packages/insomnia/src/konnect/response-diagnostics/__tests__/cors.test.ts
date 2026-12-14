@@ -62,7 +62,7 @@ describe('readCorsObservation and formatCorsObservation', () => {
     );
 
     expect(formatCorsObservation(observation!)).toBe(
-      'Origin not matched (no Access-Control-Allow-Origin returned); Allows: expose: X-Request-Id',
+      'Origin not matched (no Access-Control-Allow-Origin returned); also returned: expose: X-Request-Id',
     );
   });
 

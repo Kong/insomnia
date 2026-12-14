@@ -141,7 +141,7 @@ export function formatCorsObservation(observation: CorsObservation): string {
 
   if (observation.allowOrigin === null) {
     const mismatch = 'Origin not matched (no Access-Control-Allow-Origin returned)';
-    return allowed.length > 0 ? `${mismatch}; Allows: ${allowed.join(', ')}` : mismatch;
+    return allowed.length > 0 ? `${mismatch}; also returned: ${allowed.join(', ')}` : mismatch;
   }
 
   return `Allows: ${allowed.join(', ')}`;
