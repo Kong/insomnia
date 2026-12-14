@@ -390,11 +390,11 @@ async function requestToken(
   return request<Record<string, any>>('POST', config.tokenEndpoint, { data: body, headers });
 }
 
-const toTokenPatch = (body: Record<string, any>) =>
+const toTokenPatch = (body: Record<string, any>, fallbackRefreshToken = '') =>
   transformNewAccessTokenToOauthModel({
     ...(body as Partial<Record<AuthKeys, string | null>>),
     expires_in: body.expires_in == null ? undefined : String(body.expires_in),
-    refresh_token: body.refresh_token || '',
+    refresh_token: body.refresh_token || fallbackRefreshToken,
   });
 
 async function authorizeInDefaultBrowser(authorizationUrl: string): Promise<string> {
@@ -566,7 +566,10 @@ async function refreshAccessToken(organizationId: string): Promise<KonnectOAuthA
     // No current token found like in-flight refresh after logout.
     return null;
   }
-  const updated = await services.oAuth2Token.update(currentToken, toTokenPatch(tokenResponse));
+  const updated = await services.oAuth2Token.update(
+    currentToken,
+    toTokenPatch(tokenResponse, currentToken.refreshToken),
+  );
   return updated.accessToken ? { accessToken: updated.accessToken, expiresAt: updated.expiresAt } : null;
 }
 
