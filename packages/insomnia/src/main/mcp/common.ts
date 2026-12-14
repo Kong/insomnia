@@ -12,6 +12,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import electron from 'electron';
 import { BrowserWindow } from 'electron';
+import { HTTPSnippet } from 'httpsnippet';
 import { models, services } from 'insomnia-data';
 import { Agent } from 'undici';
 import { v4 as uuidV4 } from 'uuid';
@@ -30,11 +31,13 @@ import {
 import { generateId } from '~/common/misc';
 import { redactConfidentialText, redactDeep } from '~/common/network/sensitive-value-collector';
 import { invariant } from '~/common/utils/invariant';
+import { convertHarRequestKeepingMask } from '~/common/utils/url/confidential-mask';
 import type {
   CommonMcpOptions,
   McpClient,
   McpEvent,
   McpEventDirection,
+  McpEventHttpInfo,
   McpEventWithoutBase,
   McpNotificationEvent,
   McpReadyState,
@@ -67,6 +70,13 @@ export interface NotReadyConnectionContext {
  * Connection Context - Encapsulates all state for a single MCP connection
  * This ensures connections don't interfere with each other
  */
+export interface HttpResponseInfo {
+  /** filled in once the HTTP response arrives */
+  statusCode?: number;
+  statusMessage?: string;
+  responseHeaders?: { name: string; value: string }[];
+}
+
 export type ConnectionContext = {
   // Unique identifier for this connection attempt
   connectionId: string;
@@ -80,6 +90,9 @@ export type ConnectionContext = {
   eventLogStream: fs.WriteStream;
   timelineStream: fs.WriteStream;
   pendingEventIds: { jsonRPCId: string; eventId: string; direction: McpEventDirection }[];
+  // The HTTP response of each client request, keyed by its JSON-RPC id, so the server's response to it
+  // can show the headers of the HTTP response that carried it. Streamable HTTP only.
+  httpResponsesByJsonRpcId: Map<string | number, HttpResponseInfo>;
   mcpServerElicitationRequests: Map<
     string | number,
     { resolve: (value: ElicitResult) => void; reject: (reason?: any) => void }
@@ -128,6 +141,7 @@ export const createConnectionContext = async (
   const timelineStream = fs.createWriteStream(timelinePath);
 
   const pendingEventIds: { jsonRPCId: string; eventId: string; direction: McpEventDirection }[] = [];
+  const httpResponsesByJsonRpcId = new Map<string | number, HttpResponseInfo>();
   const mcpServerElicitationRequests = new Map();
   const mcpServerSamplingRequests = new Map();
 
@@ -154,6 +168,7 @@ export const createConnectionContext = async (
     eventLogStream,
     timelineStream,
     pendingEventIds,
+    httpResponsesByJsonRpcId,
     abortController,
     environmentId,
     mcpServerElicitationRequests,
@@ -329,7 +344,7 @@ const _notifyMcpClientChange = (channel: string, value?: McpReadyState) => {
   }
 };
 
-export const parseAndLogMcpRequest = (context: ConnectionContext, message: any) => {
+export const parseAndLogMcpRequest = (context: ConnectionContext, message: any, httpInfo?: McpEventHttpInfo) => {
   if (message) {
     // Add request event
     let requestMethod = message?.method;
@@ -351,6 +366,7 @@ export const parseAndLogMcpRequest = (context: ConnectionContext, message: any) 
       type: 'message',
       direction: 'OUTGOING',
       data: message,
+      ...(httpInfo ? { httpInfo } : {}),
     };
     writeEventLogAndNotify(context, requestEvent);
   }
@@ -461,6 +477,60 @@ export const cancelRequest = async (options: { messageId: string } & CommonMcpOp
     abortController.abort();
     mcpRequestAbortControllers.delete(messageId);
   }
+};
+
+/**
+ * Builds a curl command for a logged outgoing JSON-RPC message, reusing the HAR -> httpsnippet generator
+ * of "Copy as cURL". Uses the method/url/headers recorded on the event when available, otherwise falls back
+ * to the response url with the standard MCP headers. The event was redacted when logged, and the
+ * confidential mask is kept in the command.
+ */
+export const buildMcpRequestCurl = async (options: {
+  data: unknown;
+  httpInfo?: McpEventHttpInfo;
+  fallbackUrl: string;
+}) => {
+  const { data, httpInfo, fallbackUrl } = options;
+  const body = JSON.stringify(data);
+  const headers = httpInfo?.headers || [
+    { name: 'content-type', value: 'application/json' },
+    { name: 'accept', value: 'application/json, text/event-stream' },
+  ];
+  const harRequest = {
+    method: httpInfo?.method || 'POST',
+    url: httpInfo?.url || fallbackUrl,
+    httpVersion: 'HTTP/1.1',
+    headers,
+    queryString: [],
+    cookies: [],
+    postData: { mimeType: 'application/json', text: body },
+    headersSize: -1,
+    bodySize: -1,
+  };
+  return convertHarRequestKeepingMask(harRequest, har => new HTTPSnippet(har).convert('shell', 'curl') || '');
+};
+
+/**
+ * HTTP headers that carried an incoming message: the response headers of the HTTP response of its request.
+ * Only a response (no `method`) to a client request has one. Server requests and notifications are left out:
+ * which HTTP response stream carried them is unknown, and their ids are numbered by the server, so they
+ * could match an unrelated client request. Attached to the event so they persist with the event log.
+ */
+export const getIncomingMessageHttpInfo = (
+  context: ConnectionContext,
+  message: { id?: string | number | null; method?: string },
+): McpEventHttpInfo | undefined => {
+  if ('method' in message || message.id === undefined || message.id === null) {
+    return undefined;
+  }
+  const exchange = context.httpResponsesByJsonRpcId.get(message.id);
+  if (!exchange?.responseHeaders) {
+    return undefined;
+  }
+  return {
+    summary: `${exchange.statusCode ?? ''} ${exchange.statusMessage ?? ''}`.trim(),
+    headers: exchange.responseHeaders,
+  };
 };
 
 // To support MCP requests with custom CA certificates

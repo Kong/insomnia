@@ -4,7 +4,7 @@ import {
   ElicitRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { type RJSFSchema } from '@rjsf/utils';
-import { services } from 'insomnia-data';
+import { models, services } from 'insomnia-data';
 import {
   getPreviewModeName,
   PREVIEW_MODE_FRIENDLY,
@@ -26,14 +26,23 @@ import { CodeEditor, type CodeEditorHandle } from '../../components/.client/code
 import { useRequestMetaPatcher } from '../../hooks/use-request';
 import { Dropdown, DropdownItem, DropdownSection, ItemContent } from '../base/dropdown';
 import { ElicitationForm } from './elicitation-form';
+import type { McpCallStatus } from './mcp-calls';
+import { getEventMetadata } from './mcp-calls';
 import { SamplingForm } from './sampling-form';
 
 interface Props {
   event: McpEvent;
+  /** status of the call this event belongs to, shown in the Metadata tab */
+  status?: McpCallStatus;
 }
 
-export const MessageEventView = ({ event }: Props) => {
-  const { activeRequestMeta, activeResponse } = useRequestLoaderData() as McpRequestLoaderData;
+interface MessageEventViewProps extends Props {
+  /** rendered at the start of the toolbar row, before the preview mode dropdown */
+  toolbarPrefix?: React.ReactNode;
+}
+
+export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventViewProps) => {
+  const { activeRequest, activeRequestMeta, activeResponse } = useRequestLoaderData() as McpRequestLoaderData;
   const filterHistory = activeRequestMeta.responseFilterHistory || [];
   const filter = activeRequestMeta.responseFilter || '';
   const [isServerRequestResponded, setIsServerRequestResponded] = useState(true);
@@ -69,6 +78,52 @@ export const MessageEventView = ({ event }: Props) => {
   }, [raw]);
 
   const patchRequestMeta = useRequestMetaPatcher();
+
+  const isHttpMessage =
+    event.type === 'message' &&
+    event.method !== 'MCP Auth' &&
+    !!activeResponse &&
+    'transportType' in activeResponse &&
+    activeResponse.transportType === models.mcpRequest.TRANSPORT_TYPES.HTTP;
+  const [infoPanel, setInfoPanel] = useState<'headers' | 'metadata' | null>(null);
+  // HTTP headers of the request / response that carried this event, when they were recorded
+  const httpInfo = isHttpMessage && 'httpInfo' in event ? event.httpInfo : undefined;
+
+  // Only client requests sent over HTTP can be replayed with curl
+  const canCopyCurl = isHttpMessage && event.direction === 'OUTGOING';
+  const [curlCopied, setCurlCopied] = useState(false);
+
+  const handleCopyCurl = useCallback(async () => {
+    if (!activeResponse) {
+      return;
+    }
+    const cmd = await window.main.mcp.client.buildRequestCurl({
+      data: eventData,
+      httpInfo,
+      fallbackUrl: activeResponse.url,
+    });
+    window.clipboard.writeText(cmd);
+    setCurlCopied(true);
+    setTimeout(() => setCurlCopied(false), 1500);
+  }, [activeResponse, eventData, httpInfo]);
+
+  const metadata = getEventMetadata(event);
+  const metadataRows: [string, string | undefined][] = [
+    ['Type', metadata.type],
+    ['Direction', metadata.direction],
+    [
+      'Protocol',
+      activeResponse && 'transportType' in activeResponse
+        ? activeResponse.transportType === models.mcpRequest.TRANSPORT_TYPES.STDIO
+          ? 'mcp-stdio'
+          : 'mcp-http'
+        : undefined,
+    ],
+    ['Correlation', metadata.correlation === undefined ? undefined : String(metadata.correlation)],
+    ['Timestamp', new Date(event.timestamp).toISOString()],
+    ['Status', status],
+    ['Server', activeRequest?.name],
+  ];
 
   const handleSetFilter = async (responseFilter: string) => {
     if (!activeResponse) {
@@ -163,11 +218,16 @@ export const MessageEventView = ({ event }: Props) => {
   return (
     <div className="flex h-full flex-col">
       <div className="box-border flex h-8 flex-row items-center border-b border-(--hl-md)">
+        {toolbarPrefix}
         <Dropdown
           aria-label="Websocket Preview Mode Dropdown"
-          className="p-2"
+          className="h-full"
           triggerButton={
-            <Button className="tall">
+            <Button
+              className={`tall h-full px-2 transition-colors hover:bg-(--hl-sm) focus-visible:bg-(--hl-sm) ${
+                !infoPanel ? 'bg-(--hl-xs)' : ''
+              }`}
+            >
               {getPreviewModeName(previewMode)}
               <i className="fa fa-caret-down space-left" />
             </Button>
@@ -181,6 +241,7 @@ export const MessageEventView = ({ event }: Props) => {
                   label={getPreviewModeName(mode, true)}
                   onClick={() => {
                     patchRequestMeta(requestId, { previewMode: mode });
+                    setInfoPanel(null);
                     setViewMode('raw');
                     editorRef.current?.setValue(mode === PREVIEW_MODE_FRIENDLY ? pretty : raw);
                   }}
@@ -197,6 +258,32 @@ export const MessageEventView = ({ event }: Props) => {
             </DropdownItem>
           </DropdownSection>
         </Dropdown>
+        {httpInfo && (
+          <Button
+            aria-label="Toggle HTTP headers"
+            aria-pressed={infoPanel === 'headers'}
+            className={`h-full px-2 text-(--color-font) outline-hidden transition-colors hover:bg-(--hl-sm) focus-visible:bg-(--hl-sm) ${
+              infoPanel === 'headers' ? 'bg-(--hl-xs)' : ''
+            }`}
+            onPress={() => {
+              setInfoPanel('headers');
+            }}
+          >
+            Headers
+          </Button>
+        )}
+        <Button
+          aria-label="Toggle metadata"
+          aria-pressed={infoPanel === 'metadata'}
+          className={`h-full px-2 text-(--color-font) outline-hidden transition-colors hover:bg-(--hl-sm) focus-visible:bg-(--hl-sm) ${
+            infoPanel === 'metadata' ? 'bg-(--hl-xs)' : ''
+          }`}
+          onPress={() => {
+            setInfoPanel('metadata');
+          }}
+        >
+          Metadata
+        </Button>
         {!isServerRequestResponded && (
           <Button
             className={`px-2 text-(--color-font) outline-hidden transition-colors duration-300 hover:bg-(--hl-sm) hover:text-(--color-font) focus:bg-(--hl-sm) ${
@@ -207,8 +294,47 @@ export const MessageEventView = ({ event }: Props) => {
             {isElicitationRequest ? 'Elicitation Form' : 'Sampling Form'}
           </Button>
         )}
+        {canCopyCurl && (
+          <Button
+            aria-label="Copy as cURL"
+            className="ml-auto h-full px-3 text-sm text-(--color-font) outline-hidden transition-colors hover:bg-(--hl-sm) focus:bg-(--hl-sm)"
+            onPress={handleCopyCurl}
+          >
+            <i className={`fa ${curlCopied ? 'fa-check' : 'fa-copy'} space-right`} />
+            {curlCopied ? 'Copied' : 'Copy cURL'}
+          </Button>
+        )}
       </div>
-      {viewMode === 'raw' && (
+      {infoPanel === 'headers' && httpInfo && (
+        <div className="h-full grow overflow-y-auto p-3 text-sm select-text">
+          {httpInfo.summary && <div className="mb-2 font-semibold break-all">{httpInfo.summary}</div>}
+          <table className="w-full table-fixed border-collapse text-left">
+            <tbody>
+              {httpInfo.headers.map(({ name, value }) => (
+                <tr key={`${name}:${value}`} className="border-b border-solid border-(--hl-sm) align-top">
+                  <td className="w-1/3 py-1 pr-3 font-medium break-all">{name}</td>
+                  <td className="py-1 break-all">{value}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {infoPanel === 'metadata' && (
+        <div className="h-full grow overflow-y-auto p-3 text-sm select-text">
+          <div className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 font-mono text-xs">
+            {metadataRows
+              .filter(([, value]) => value !== undefined)
+              .map(([label, value]) => (
+                <React.Fragment key={label}>
+                  <span className="text-(--hl)">{label}:</span>
+                  <span className="font-medium break-all">{value}</span>
+                </React.Fragment>
+              ))}
+          </div>
+        </div>
+      )}
+      {!infoPanel && viewMode === 'raw' && (
         <div className="h-full grow">
           <CodeEditor
             id="mcp-data-preview"
@@ -226,10 +352,10 @@ export const MessageEventView = ({ event }: Props) => {
           />
         </div>
       )}
-      {viewMode === 'form' && isElicitationRequest && (
+      {!infoPanel && viewMode === 'form' && isElicitationRequest && (
         <ElicitationForm schema={getElicitationFormSchema()} requestId={requestId} serverRequestId={eventData?.id} />
       )}
-      {viewMode === 'form' && isSamplingRequest && (
+      {!infoPanel && viewMode === 'form' && isSamplingRequest && (
         <SamplingForm
           requestId={requestId}
           serverRequestId={eventData?.id}
@@ -240,9 +366,9 @@ export const MessageEventView = ({ event }: Props) => {
   );
 };
 
-export const McpEventView = ({ event }: Props) => {
+export const McpEventView = ({ event, status }: Props) => {
   if (event.type === 'message' || event.type === 'notification' || event.type === 'error') {
-    return <MessageEventView event={event} />;
+    return <MessageEventView event={event} status={status} />;
   }
   return null;
 };

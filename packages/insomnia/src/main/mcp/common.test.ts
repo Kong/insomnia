@@ -9,7 +9,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { CONFIDENTIAL_MASK_VALUE } from '~/common/templating/confidential-value-policy';
 
-import { type ConnectionContext, getFetchDispatcher, writeEventLogAndNotify, writeTimeline } from './common';
+import {
+  buildMcpRequestCurl,
+  type ConnectionContext,
+  getFetchDispatcher,
+  getIncomingMessageHttpInfo,
+  writeEventLogAndNotify,
+  writeTimeline,
+} from './common';
 
 const makeContext = (sensitiveValues: string[]) => {
   const timelineWrites: string[] = [];
@@ -68,6 +75,73 @@ describe('MCP timeline and event-log redaction', () => {
 
     expect(timelineWrites[0]).toContain('s3cr3t');
     expect(eventLogWrites[0]).toContain('s3cr3t');
+  });
+});
+
+describe('getIncomingMessageHttpInfo', () => {
+  const makeHttpContext = () =>
+    ({
+      httpResponsesByJsonRpcId: new Map([
+        [3, { statusCode: 200, statusMessage: 'OK', responseHeaders: [{ name: 'x-exchange', value: 'tools/list' }] }],
+      ]),
+    }) as unknown as ConnectionContext;
+
+  it('returns the HTTP response of the client request a response answers', () => {
+    expect(getIncomingMessageHttpInfo(makeHttpContext(), { id: 3 })).toEqual({
+      summary: '200 OK',
+      headers: [{ name: 'x-exchange', value: 'tools/list' }],
+    });
+  });
+
+  it('ignores a server request whose id equals a client request id', () => {
+    expect(getIncomingMessageHttpInfo(makeHttpContext(), { id: 3, method: 'ping' })).toBeUndefined();
+  });
+
+  it('ignores notifications', () => {
+    expect(getIncomingMessageHttpInfo(makeHttpContext(), { method: 'notifications/progress' })).toBeUndefined();
+  });
+});
+
+describe('buildMcpRequestCurl', () => {
+  const data = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+
+  it('rebuilds the request from the method, url and headers recorded on the event', async () => {
+    const cmd = await buildMcpRequestCurl({
+      data,
+      httpInfo: {
+        summary: 'POST https://mcp.example.com/mcp',
+        method: 'POST',
+        url: 'https://mcp.example.com/mcp',
+        headers: [
+          { name: 'content-type', value: 'application/json' },
+          { name: 'mcp-session-id', value: 'session-1' },
+        ],
+      },
+      fallbackUrl: 'https://fallback.example.com/mcp',
+    });
+
+    expect(cmd).toContain('https://mcp.example.com/mcp');
+    expect(cmd).not.toContain('fallback.example.com');
+    expect(cmd).toContain('mcp-session-id: session-1');
+    expect(cmd).toContain('"method":"tools/list"');
+  });
+
+  it('falls back to the response url and the standard MCP headers without recorded HTTP info', async () => {
+    const cmd = await buildMcpRequestCurl({ data, fallbackUrl: 'https://fallback.example.com/mcp' });
+
+    expect(cmd).toContain('--request POST');
+    expect(cmd).toContain('https://fallback.example.com/mcp');
+    expect(cmd).toContain('accept: application/json, text/event-stream');
+    expect(cmd).not.toContain('mcp-session-id');
+  });
+
+  it('keeps the confidential mask of a redacted event', async () => {
+    const cmd = await buildMcpRequestCurl({
+      data: { ...data, params: { token: CONFIDENTIAL_MASK_VALUE } },
+      fallbackUrl: 'https://fallback.example.com/mcp',
+    });
+
+    expect(cmd).toContain(CONFIDENTIAL_MASK_VALUE);
   });
 });
 
