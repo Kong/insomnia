@@ -16,6 +16,16 @@ export interface McpRequestOptions {
   signal?: AbortSignal;
 }
 
+/** HTTP request (OUTGOING) or response (INCOMING) that carried an event, HTTP transport only */
+export interface McpEventHttpInfo {
+  /** e.g. `POST https://host/mcp` for requests, `200 OK` for responses */
+  summary: string;
+  headers: { name: string; value: string }[];
+  /** the HTTP method and url a request was sent with, used to rebuild it as curl */
+  method?: string;
+  url?: string;
+}
+
 export interface McpEventBase {
   _id: string;
   requestId: string;
@@ -30,6 +40,7 @@ export interface McpMessageEventWithoutBase {
   direction: 'INCOMING';
   data: JSONRPCResponse | {};
   method: string;
+  httpInfo?: McpEventHttpInfo;
 }
 export type McpMessageEvent = McpEventBase & McpMessageEventWithoutBase;
 export interface McpErrorEventWithoutBase {
@@ -42,12 +53,14 @@ export interface McpRequestEventWithoutBase {
   direction: 'OUTGOING';
   method: string;
   data: any;
+  httpInfo?: McpEventHttpInfo;
 }
 export interface McpNotificationEventWithoutBase {
   type: 'notification';
   method: string;
   direction: 'INCOMING';
   data: Notification;
+  httpInfo?: McpEventHttpInfo;
 }
 export interface McpAuthEventWithoutBase {
   type: 'message';

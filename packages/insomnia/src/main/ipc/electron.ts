@@ -119,6 +119,7 @@ export type HandleChannels =
   | 'llm.setActiveBackend'
   | 'llm.setAIFeatureEnabled'
   | 'llm.updateBackendConfig'
+  | 'mcp.client.buildRequestCurl'
   | 'mcp.client.cancelRequest'
   | 'mcp.client.hasRequestResponded'
   | 'mcp.close'

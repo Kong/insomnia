@@ -12,7 +12,13 @@ import { models, services } from 'insomnia-data';
 import { type Dispatcher, fetch as undiciFetch } from 'undici';
 
 import { redactConfidentialText } from '~/common/network/sensitive-value-collector';
-import { type ConnectionContext, getFetchDispatcher, writeEventLogAndNotify, writeTimeline } from '~/main/mcp/common';
+import {
+  type ConnectionContext,
+  getFetchDispatcher,
+  parseAndLogMcpRequest,
+  writeEventLogAndNotify,
+  writeTimeline,
+} from '~/main/mcp/common';
 import { MCPAuthError, type McpOAuthClientProvider } from '~/main/mcp/oauth-client-provider';
 import type { McpAuthEventWithoutBase, OpenMcpHTTPClientConnectionOptions } from '~/main/mcp/types';
 
@@ -112,6 +118,18 @@ const wrappedFetch = async (
     name,
     value,
   }));
+  const isJsonRpcMessage = isJsonRequest && requestBody && typeof requestBody === 'object';
+  // Log the outgoing event here rather than in transport.send, so it carries the final request headers
+  // (incl. Mcp-Session-Id), which "Copy as cURL" rebuilds the request from.
+  // Skip the retry after auth, which resends the same message.
+  if (isJsonRpcMessage && !calledByAuth) {
+    parseAndLogMcpRequest(context, requestBody, {
+      summary: `${method.toUpperCase()} ${url.toString()}`,
+      headers: requestHeaders,
+      method: method.toUpperCase(),
+      url: url.toString(),
+    });
+  }
   const requestMethodLine = `${method.toUpperCase()} ${url} ${isJsonRequest && requestBody?.method ? `\nJSON-RPC Method: ${requestBody.method}` : ''}`;
   const headersOut = requestHeaders.map(({ name, value }) => `${name}: ${value}`).join('\n');
   const start = performance.now();
@@ -124,6 +142,12 @@ const wrappedFetch = async (
     response,
   );
   timeline.map(t => writeTimeline(context, t));
+  // Keyed by JSON-RPC id, so the server's response to this request can show the HTTP response that carried it.
+  // Only for client requests: a client response carries the id of a server request, which can equal a client
+  // request id. Recorded before returning, so before the SDK reads the body and delivers the response message.
+  if (isJsonRpcMessage && 'method' in requestBody && requestBody.id !== undefined && requestBody.id !== null) {
+    context.httpResponsesByJsonRpcId.set(requestBody.id, { statusCode, statusMessage, responseHeaders });
+  }
 
   if (isMcpInitializeRequest) {
     // Create response model only for initialize response
