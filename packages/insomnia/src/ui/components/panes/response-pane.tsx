@@ -65,17 +65,17 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
   const openKonnectDebuggerTab = useOpenKonnectDebuggerTab();
   const previewMode = activeRequestMeta.previewMode || PREVIEW_MODE_SOURCE;
   const isKonnectRequest = 'konnectRouteKey' in activeRequest && !!activeRequest.konnectRouteKey;
-  const [pluginsPaneHidden, setPluginsPaneHidden] = reactUse.useLocalStorage('konnect-plugins-pane-hidden', false);
+  const [pluginsPaneHidden, _setPluginsPaneHidden] = reactUse.useLocalStorage('konnect-plugins-pane-hidden', false);
   const rateLimitObservation =
     isKonnectRequest && activeResponse ? readRateLimitObservation(activeResponse.headers) : null;
   const pluginsPaneAvailable = rateLimitObservation !== null;
   const showPluginsPane = pluginsPaneAvailable && !pluginsPaneHidden;
-  const setPluginsPaneVisibility = (hidden: boolean) => {
+  const setPluginsPaneHidden = (hidden: boolean) => {
     window.main.trackAnalyticsEvent({
       event: AnalyticsEvent.konnectPluginsPaneToggled,
       properties: { hidden },
     });
-    setPluginsPaneHidden(hidden);
+    _setPluginsPaneHidden(hidden);
   };
   const handleSetFilter = async (responseFilter: string) => {
     if (!activeResponse) {
@@ -290,7 +290,7 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
             {pluginsPaneAvailable && (
               <Button
                 className="inline-flex items-center justify-center gap-2 rounded-xs border border-transparent px-(--padding-sm) py-(--padding-xs) align-middle leading-[1em] text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
-                onPress={() => setPluginsPaneVisibility(!pluginsPaneHidden)}
+                onPress={() => setPluginsPaneHidden(!pluginsPaneHidden)}
               >
                 <KongLogo width="1em" height="1em" />
                 {showPluginsPane ? 'Hide Plugins' : 'Show Plugins'}
@@ -454,7 +454,7 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
         <KonnectPluginsPane
           observation={rateLimitObservation}
           statusCode={activeResponse.statusCode}
-          onHide={() => setPluginsPaneVisibility(true)}
+          onHide={() => setPluginsPaneHidden(true)}
         />
       )}
       <ErrorBoundary errorClassName="font-error pad text-center">
