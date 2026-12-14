@@ -230,6 +230,9 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
 }) => {
   const [selectedEvent, setSelectedEvent] = useState<EventType | null>(null);
   const [timeline, setTimeline] = useState<ResponseTimelineEntry[]>([]);
+  // The timeline is read from disk asynchronously; tag it so a response switch can never
+  // evaluate the previous response's body against the new response's status.
+  const [timelineResponseId, setTimelineResponseId] = useState('');
   const [clearEventsBefore, setClearEventsBefore] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [eventType, setEventType] = useState<CurlEvent['type']>();
@@ -249,11 +252,12 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
   // plugins that can run on those protocols.
   const isKonnectWebSocketResponse =
     Boolean(isKonnectRequest) && models.webSocketResponse.isWebSocketResponse(response);
+  const responseTimeline = timelineResponseId === response._id ? timeline : [];
   const pluginEntries = isKonnectWebSocketResponse
     ? readResponsePluginEntries(
         response.headers,
         response.statusCode,
-        readWebSocketErrorMessage(timeline, response.statusCode),
+        readWebSocketErrorMessage(responseTimeline, response.statusCode),
         RESPONSE_PLUGINS_BY_PROTOCOL.ws,
       )
     : [];
@@ -336,8 +340,9 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
     setSelectedEvent(null);
     setSearchQuery('');
     setClearEventsBefore(null);
-    // The timeline belongs to the previous response; clear it before the new one is read.
+    // The timeline belongs to the previous response; drop it until the read below completes.
     setTimeline([]);
+    setTimelineResponseId('');
   }, [response._id]);
 
   useEffect(() => {
@@ -350,13 +355,14 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
       const timelineParsed = deserializeNDJSON(content);
       if (isMounted) {
         setTimeline(timelineParsed);
+        setTimelineResponseId(response._id);
       }
     };
     fn();
     return () => {
       isMounted = false;
     };
-  }, [response.timelinePath, events.length]);
+  }, [response._id, response.timelinePath, events.length]);
 
   const isLongRunning =
     models.socketIOResponse.isSocketIOResponse(response) || models.mcpResponse.isMcpResponse(response);
@@ -601,7 +607,7 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
           </>
         )}
         <TabPanel className="flex w-full flex-1 flex-col overflow-hidden" id="timeline">
-          <ResponseTimelineViewer key={response._id} timeline={timeline} pinToBottom={true} />
+          <ResponseTimelineViewer key={response._id} timeline={responseTimeline} pinToBottom={true} />
         </TabPanel>
       </Tabs>
       {pluginsPane.show && (

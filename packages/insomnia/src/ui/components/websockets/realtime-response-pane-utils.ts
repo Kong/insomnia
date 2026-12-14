@@ -11,11 +11,20 @@ export function readWebSocketErrorMessage(timeline: ResponseTimelineEntry[], sta
   if (statusCode !== 401 && statusCode !== 403) {
     return null;
   }
-  const body = timeline
-    .filter(entry => entry.name === 'DataOut')
-    .map(entry => entry.value)
-    .join('');
-  if (!body.trim() || new TextEncoder().encode(body).byteLength > MAX_ACL_ERROR_BODY_BYTES) {
+  const encoder = new TextEncoder();
+  let body = '';
+  let bytes = 0;
+  for (const entry of timeline) {
+    if (entry.name !== 'DataOut') {
+      continue;
+    }
+    bytes += encoder.encode(entry.value).byteLength;
+    if (bytes > MAX_ACL_ERROR_BODY_BYTES) {
+      return null;
+    }
+    body += entry.value;
+  }
+  if (!body.trim()) {
     return null;
   }
   return body;

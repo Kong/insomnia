@@ -426,6 +426,9 @@ const openWebSocketConnection = async (
       const settings = await services.settings.get();
       const res = await services.webSocketResponse.create(responsePatch, settings.maxHistoryResponses);
       services.requestMeta.updateOrCreateByParentId(request._id, { activeResponseId: res._id });
+      // A rejected upgrade's body may still be streaming; chunks arriving after this point
+      // are dropped. ACL bodies are small and normally flushed before the response is
+      // created, so a missing body is treated as no evidence instead of delaying the response.
       deleteRequestMaps(request._id, `Unexpected response ${incomingMessage.statusCode}`);
     });
 
