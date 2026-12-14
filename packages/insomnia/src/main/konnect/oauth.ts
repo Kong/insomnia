@@ -28,6 +28,7 @@ export type KonnectOAuthErrorCode =
   | 'cancelled'
   | 'authorization_denied'
   | 'authorization_failed'
+  | 'secret_storage_failed'
   | 'state_mismatch'
   | 'token_exchange_failed';
 
@@ -74,6 +75,8 @@ interface ResolvedConfiguration {
 
 interface StoredClient {
   authServer: string;
+  redirectUri: string;
+  scope: string;
   clientId: string;
   tokenEndpointAuthMethod: TokenEndpointAuthMethod;
   // Not set for public clients (`none`)
@@ -120,13 +123,16 @@ async function toOAuthRequestError(err: unknown, url: string): Promise<OAuthRequ
         if (typeof json?.error === 'string') {
           oauthError = json.error;
         }
-        if (typeof json?.message === 'string') {
+        if (typeof json?.error_description === 'string') {
+          errorMsg = json.error_description;
+        } else if (typeof json?.message === 'string') {
           errorMsg = json.message;
         }
         return new OAuthRequestError('http', errorMsg, response.status, JSON.stringify(json), oauthError);
       } catch {}
     }
-    const responseText = await response.text();
+    // Avoid reading the response body if it has already been used (like json parse error), as it would throw an error.
+    const responseText = response.bodyUsed ? err.message : await response.text();
     return new OAuthRequestError('http', response.statusText, response.status, responseText);
   }
   const reason = err instanceof Error ? err.message : String(err);
@@ -230,7 +236,15 @@ export async function discoverOIDCConfiguration(): Promise<ResolvedConfiguration
 }
 
 const readStoredClient = async (): Promise<StoredClient | null> => {
-  const raw = await getSecret(CLIENT_SECRET_STORAGE_KEY);
+  let raw: string | null | undefined;
+  try {
+    raw = await getSecret(CLIENT_SECRET_STORAGE_KEY);
+  } catch (err) {
+    throw new KonnectOAuthError(
+      'secret_storage_failed',
+      `Could not read the Konnect client credentials in secure storage: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
   if (!raw) {
     return null;
   }
@@ -248,6 +262,8 @@ const readStoredClient = async (): Promise<StoredClient | null> => {
 // Check if the stored client is still usable with the current configuration.
 const isStoredClientUsable = (client: StoredClient, config: ResolvedConfiguration) =>
   client.authServer === config.authServer &&
+  client.redirectUri === getOauthRedirectUrl() &&
+  client.scope === config.scope &&
   client.tokenEndpointAuthMethod === config.tokenEndpointAuthMethod &&
   (!client.clientSecretExpiresAt || client.clientSecretExpiresAt * 1000 - Date.now() > EXPIRY_MS);
 
@@ -289,6 +305,8 @@ async function registerOAuthClient(config: ResolvedConfiguration): Promise<Store
   }
   const client: StoredClient = {
     authServer: config.authServer,
+    redirectUri,
+    scope: config.scope,
     clientId: registration.client_id,
     tokenEndpointAuthMethod: config.tokenEndpointAuthMethod,
     ...(isPublicClient
@@ -298,7 +316,14 @@ async function registerOAuthClient(config: ResolvedConfiguration): Promise<Store
           clientSecretExpiresAt: registration.client_secret_expires_at || 0,
         }),
   };
-  await setSecret(CLIENT_SECRET_STORAGE_KEY, JSON.stringify(client));
+  try {
+    await setSecret(CLIENT_SECRET_STORAGE_KEY, JSON.stringify(client));
+  } catch (err) {
+    throw new KonnectOAuthError(
+      'secret_storage_failed',
+      `Could not save the Konnect client credentials in secure storage: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
   return client;
 }
 
@@ -340,11 +365,11 @@ async function requestToken(
   return request<Record<string, any>>('POST', config.tokenEndpoint, { data: body, headers });
 }
 
-const toTokenPatch = (body: Record<string, any>, fallbackRefreshToken?: string) =>
+const toTokenPatch = (body: Record<string, any>) =>
   transformNewAccessTokenToOauthModel({
     ...(body as Partial<Record<AuthKeys, string | null>>),
     expires_in: body.expires_in == null ? undefined : String(body.expires_in),
-    refresh_token: body.refresh_token || fallbackRefreshToken,
+    refresh_token: body.refresh_token || '',
   });
 
 async function authorizeInDefaultBrowser(authorizationUrl: string): Promise<string> {
@@ -428,7 +453,7 @@ async function performLogin(organizationId: string) {
   }
 
   const existing = await services.oAuth2Token.getOrCreateByParentId(organizationId);
-  await services.oAuth2Token.update(existing, toTokenPatch(tokenResponse, existing.refreshToken));
+  await services.oAuth2Token.update(existing, toTokenPatch(tokenResponse));
 }
 
 export async function login(organizationId: string): Promise<KonnectOAuthLoginResult> {

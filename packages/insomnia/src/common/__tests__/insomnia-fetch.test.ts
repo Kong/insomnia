@@ -58,6 +58,52 @@ describe('insomniaFetch', () => {
     expect(init.headers).not.toHaveProperty('Content-Type');
   });
 
+  it.each([
+    ['FormData', () => new FormData()],
+    ['Blob', () => new Blob(['hello'])],
+    ['ArrayBuffer', () => new ArrayBuffer(8)],
+  ])('treats %s as a raw body', async (_name, create) => {
+    const impl = vi.fn().mockResolvedValue(jsonResponse({}));
+    setFetchImplementation(impl);
+    const data = create();
+
+    await insomniaFetch({ method: 'POST', path: '/upload', sessionId: null, origin: 'https://api.test', data });
+
+    const [, init] = impl.mock.calls[0];
+    expect(init.body).toBe(data);
+    expect(init.headers).not.toHaveProperty('Content-Type');
+  });
+
+  it('keeps the caller-provided content type for a raw body', async () => {
+    const impl = vi.fn().mockResolvedValue(jsonResponse({}));
+    setFetchImplementation(impl);
+    const data = new URLSearchParams({ a: '1' });
+
+    await insomniaFetch({
+      method: 'POST',
+      path: '/token',
+      sessionId: null,
+      origin: 'https://auth.test',
+      data,
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    });
+
+    const [, init] = impl.mock.calls[0];
+    expect(init.body).toBe(data);
+    expect(init.headers['Content-Type']).toBe('application/x-www-form-urlencoded');
+  });
+
+  it('does not send a body or content type when there is no data', async () => {
+    const impl = vi.fn().mockResolvedValue(jsonResponse({}));
+    setFetchImplementation(impl);
+
+    await insomniaFetch({ method: 'GET', path: '/v1/test', sessionId: null, origin: 'https://api.test' });
+
+    const [, init] = impl.mock.calls[0];
+    expect(init).not.toHaveProperty('body');
+    expect(init.headers).not.toHaveProperty('Content-Type');
+  });
+
   it('keeps a caller-provided content type', async () => {
     const impl = vi.fn().mockResolvedValue(jsonResponse({}));
     setFetchImplementation(impl);
@@ -74,6 +120,69 @@ describe('insomniaFetch', () => {
     const [, init] = impl.mock.calls[0];
     expect(init.headers['content-type']).toBe('application/vnd.api+json');
     expect(init.headers).not.toHaveProperty('Content-Type');
+  });
+
+  describe('parseErrorBody', () => {
+    const errorResponse = () =>
+      new Response(JSON.stringify({ error: 'invalid_grant', message: 'The grant is expired' }), {
+        status: 400,
+        statusText: 'Bad Request',
+        headers: { 'content-type': 'application/json' },
+      });
+
+    it('uses the error and message from a JSON error body by default', async () => {
+      setFetchImplementation(() => Promise.resolve(errorResponse()));
+
+      await expect(
+        insomniaFetch({ method: 'GET', path: '/v1/test', sessionId: null, origin: 'https://api.test' }),
+      ).rejects.toMatchObject({ name: 'invalid_grant', message: 'The grant is expired' });
+    });
+
+    it('uses the error and message from a JSON error body when enabled explicitly', async () => {
+      setFetchImplementation(() => Promise.resolve(errorResponse()));
+
+      await expect(
+        insomniaFetch({
+          method: 'GET',
+          path: '/v1/test',
+          sessionId: null,
+          origin: 'https://api.test',
+          parseErrorBody: true,
+        }),
+      ).rejects.toMatchObject({ name: 'invalid_grant', message: 'The grant is expired' });
+    });
+
+    it('falls back to the status code and text and leaves the body unread when disabled', async () => {
+      const response = errorResponse();
+      setFetchImplementation(() => Promise.resolve(response));
+
+      await expect(
+        insomniaFetch({
+          method: 'GET',
+          path: '/v1/test',
+          sessionId: null,
+          origin: 'https://api.test',
+          parseErrorBody: false,
+        }),
+      ).rejects.toMatchObject({ name: 'CODE-400', message: 'Bad Request', response });
+      expect(response.bodyUsed).toBe(false);
+    });
+
+    it('falls back to the status code and text when the JSON error body is invalid', async () => {
+      setFetchImplementation(() =>
+        Promise.resolve(
+          new Response('not json', {
+            status: 500,
+            statusText: 'Internal Server Error',
+            headers: { 'content-type': 'application/json' },
+          }),
+        ),
+      );
+
+      await expect(
+        insomniaFetch({ method: 'GET', path: '/v1/test', sessionId: null, origin: 'https://api.test' }),
+      ).rejects.toMatchObject({ name: 'CODE-500', message: 'Internal Server Error' });
+    });
   });
 
   it('appends the error cause to opaque fetch failures', async () => {

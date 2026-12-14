@@ -4,13 +4,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mainDatabase } from '../../database.main';
 import { discoverOIDCConfiguration, getDiscoveryUrl, login } from '../oauth';
 
-const { secrets, browser } = vi.hoisted(() => ({
+const { secrets, browser, secretFailure } = vi.hoisted(() => ({
   secrets: new Map<string, string>(),
+  secretFailure: { get: false },
   browser: { respond: undefined as undefined | ((authorizationUrl: URL) => string | Error) },
 }));
 
 vi.mock('../../ipc/secret-storage', () => ({
-  getSecret: async (key: string) => secrets.get(key) ?? null,
+  getSecret: async (key: string) => {
+    if (secretFailure.get) {
+      throw new Error('keychain unavailable');
+    }
+    return secrets.get(key) ?? null;
+  },
   setSecret: async (key: string, value: string) => void secrets.set(key, value),
   deleteSecret: async (key: string) => void secrets.delete(key),
 }));
@@ -243,6 +249,8 @@ describe('login', () => {
       'konnectDynamicOAuthClient',
       JSON.stringify({
         authServer: AUTH_SERVER,
+        redirectUri: REDIRECT_URI,
+        scope: 'openid konnect:read konnect:write offline_access',
         clientId: 'old',
         clientSecret: 's',
         tokenEndpointAuthMethod: 'client_secret_post',
@@ -260,6 +268,36 @@ describe('login', () => {
     await login(ORG_ID);
     await login(ORG_ID);
     expect(callsTo(discoveryDocument.registration_endpoint)).toHaveLength(1);
+  });
+
+  it('saves the redirect uri and scope with the registered client', async () => {
+    await login(ORG_ID);
+    expect(JSON.parse(secrets.get('konnectDynamicOAuthClient')!)).toMatchObject({
+      redirectUri: REDIRECT_URI,
+      scope: 'openid konnect:read konnect:write offline_access',
+    });
+  });
+
+  it.each([
+    ['redirect uri', { redirectUri: 'https://other.example/oauth/redirect' }],
+    ['scope', { scope: 'openid konnect:read' }],
+    ['redirect uri (missing)', { redirectUri: undefined }],
+    ['scope (missing)', { scope: undefined }],
+  ])('registers again when the stored client has a different %s', async (_name, override) => {
+    secrets.set(
+      'konnectDynamicOAuthClient',
+      JSON.stringify({
+        authServer: AUTH_SERVER,
+        redirectUri: REDIRECT_URI,
+        scope: 'openid konnect:read konnect:write offline_access',
+        clientId: 'old',
+        tokenEndpointAuthMethod: 'none',
+        ...override,
+      }),
+    );
+    await login(ORG_ID);
+    expect(callsTo(discoveryDocument.registration_endpoint)).toHaveLength(1);
+    expect(JSON.parse(secrets.get('konnectDynamicOAuthClient')!).clientId).toBe('client-1');
   });
 
   it('registers again once the stored client secret has expired', async () => {
@@ -306,6 +344,15 @@ describe('login', () => {
       return redirect.toString();
     };
     expect(await login(ORG_ID)).toMatchObject({ ok: false, code: 'authorization_denied' });
+  });
+
+  it('reports a secret storage failure separately from authorization failures', async () => {
+    secretFailure.get = true;
+    try {
+      expect(await login(ORG_ID)).toMatchObject({ ok: false, code: 'secret_storage_failed' });
+    } finally {
+      secretFailure.get = false;
+    }
   });
 
   it('rejects a redirect with a mismatched state', async () => {
