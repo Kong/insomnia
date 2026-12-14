@@ -7,26 +7,21 @@ import { readRawHeader, type ResponsePluginEntry } from './headers';
  *
  * Sources & evidence:
  * - https://github.com/Kong/kong/blob/master/kong/plugins/acl/handler.lua
- *   - Lines 60, 96, 117: when a credential or consumer is present but its groups do not
- *     satisfy `config.allow` / `config.deny`, the plugin calls:
- *     `return kong.response.error(403, "You cannot consume this service")`
- *   - Lines 63, 99: when no consumer, no `authenticated_groups`, and no credential exist on
- *     the request (for example when `acl` is enabled on a route without an authentication
- *     plugin, or an anonymous consumer has no groups), the plugin calls:
- *     `return kong.response.error(401)`
- *     In Kong PDK (`kong/pdk/response.lua` lines 113, 1140–1142), `kong.response.error(401)`
- *     with no message argument defaults to `HTTP_ERROR_MESSAGES[401] = "Unauthorized"` (e.g.
- *     `{"message":"Unauthorized","request_id":"..."}`) and sets no `WWW-Authenticate` header,
- *     whereas Kong authentication plugins (`key-auth`, `basic-auth`, `jwt`, `hmac-auth`,
- *     `ldap-auth`) always include a `WWW-Authenticate` response header on `401` responses.
- *   - Lines 120–125: when access is allowed, `kong.service.request.set_header` writes
- *     `X-Consumer-Groups` or `X-Authenticated-Groups` to the upstream request only;
- *     the plugin writes zero headers to the client response.
+ *   - When a credential or consumer is present but its groups do not satisfy `config.allow` /
+ *     `config.deny`, the plugin calls
+ *     `kong.response.error(403, "You cannot consume this service")`.
+ *   - When no consumer, no `authenticated_groups`, and no credential exist on the request
+ *     (for example `acl` on a route without an authentication plugin, or an anonymous consumer
+ *     with no groups), it calls `kong.response.error(401)`. With no message that defaults to
+ *     `HTTP_ERROR_MESSAGES[401] = "Unauthorized"` (e.g. `{"message":"Unauthorized","request_id":"..."}`)
+ *     and sets no `WWW-Authenticate` header, whereas Kong authentication plugins (`key-auth`,
+ *     `basic-auth`, `jwt`, `hmac-auth`, `ldap-auth`) include one on 401 responses.
+ *   - When access is allowed, `kong.service.request.set_header` writes `X-Consumer-Groups` or
+ *     `X-Authenticated-Groups` to the upstream request only; the plugin adds no client headers.
  * - https://github.com/Kong/kong/blob/master/kong/plugins/acl/schema.lua
- *   - `config` only defines `allow`, `deny`, `hide_groups_header`, and
- *     `always_use_authenticated_groups` (plus `include_consumer_groups`, `allow_when`,
- *     and `deny_when` in Kong Enterprise / 3.16+); the ACL plugin schema provides no
- *     custom error status or message field.
+ *   - `config` defines only `allow`, `deny`, `hide_groups_header` and
+ *     `always_use_authenticated_groups` (plus Enterprise-only fields); there is no custom
+ *     error status or message field.
  * - https://developer.konghq.com/plugins/acl/
  */
 export const ACL_RESTRICTED_MESSAGE = 'You cannot consume this service';
