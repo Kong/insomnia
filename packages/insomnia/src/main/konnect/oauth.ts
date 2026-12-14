@@ -578,10 +578,7 @@ async function _getOrRefreshAccessToken(
     // No current token found like in-flight refresh after logout.
     return null;
   }
-  const updated = await services.oAuth2Token.update(
-    currentToken,
-    toTokenPatch(tokenResponse, currentToken.refreshToken),
-  );
+  const updated = await services.oAuth2Token.update(currentToken, toTokenPatch(tokenResponse));
   return updated.accessToken ? { accessToken: updated.accessToken, expiresAt: updated.expiresAt } : null;
 }
 

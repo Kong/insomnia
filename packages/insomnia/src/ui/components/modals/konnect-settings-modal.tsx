@@ -64,6 +64,7 @@ export const KonnectSettingsModal = ({
   // Controls whether the disconnect confirmation screen is shown
   const [showDisconnectConfirm, setShowDisconnectConfirm] = useState(false);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
+  const [disconnectError, setDisconnectError] = useState<string | null>(null);
 
   const hasStoredPat = settings.hasKonnectPat && patStatus !== 'invalid';
   const isPatShadowedByOAuth = hasStoredPat && oauthState === 'valid';
@@ -95,7 +96,11 @@ export const KonnectSettingsModal = ({
     if (!result.valid) {
       return { valid: false, error: result.error };
     }
-    await persist?.();
+    try {
+      await persist?.();
+    } catch (err) {
+      return { valid: false, error: err instanceof Error ? err.message : String(err) };
+    }
     patchSettings({ ...extraSettings, konnectOrganizationId: orgId ?? null });
     uiEventBus.emit(KONNECT_AUTH_CHANGE, accessToken);
     if (!onlyUpdateKonnectAuth) {
@@ -192,6 +197,7 @@ export const KonnectSettingsModal = ({
 
   const handleDisconnect = async () => {
     setIsDisconnecting(true);
+    setDisconnectError(null);
     try {
       const allProjects = await services.project.list();
       const konnectProjects = allProjects.filter(p => p.konnectControlPlaneId != null);
@@ -203,15 +209,34 @@ export const KonnectSettingsModal = ({
       } finally {
         await database.flushChanges(bufferId);
       }
-      // Delete the Konnect OAuth credential and PAT from secure storage if exists
-      await window.main.konnectOAuth.logout(konnectOrganizationId);
-      setOauthState('none');
-      await window.main.secretStorage.deleteSecret('konnectPat');
-      patchSettings({ hasKonnectPat: false, konnectOrganizationId: null });
+      // Clear the OAuth credential and the PAT independently so one failing doesn't skip the other.
+      const [oauthResult, patResult] = await Promise.allSettled([
+        window.main.konnectOAuth.logout(konnectOrganizationId),
+        window.main.secretStorage.deleteSecret('konnectPat'),
+      ]);
+      if (oauthResult.status === 'fulfilled') {
+        setOauthState('none');
+      }
+      patchSettings({
+        konnectOrganizationId: null,
+        ...(patResult.status === 'fulfilled' ? { hasKonnectPat: false } : {}),
+      });
       // Emit an event to notify that the Konnect authentication state has changed
       uiEventBus.emit(KONNECT_AUTH_CHANGE, '');
+      const failures = [
+        oauthResult.status === 'rejected' && 'OAuth sign-out',
+        patResult.status === 'rejected' && 'PAT removal',
+      ].filter(Boolean);
+      if (failures.length > 0) {
+        setDisconnectError(
+          `Synced projects were deleted, but ${failures.join(' and ')} failed. Click again to retry, otherwise the next sync may re-import them.`,
+        );
+        return;
+      }
       onDisconnect?.();
       onClose();
+    } catch (err) {
+      setDisconnectError(err instanceof Error ? err.message : 'Failed to disconnect.');
     } finally {
       setIsDisconnecting(false);
     }
@@ -277,6 +302,7 @@ export const KonnectSettingsModal = ({
                     Disconnecting will remove your Konnect credentials and delete related project data. This action
                     cannot be undone. Are you sure?
                   </p>
+                  {disconnectError && <p className="text-sm text-(--color-danger)">{disconnectError}</p>}
                   <div className="flex items-center justify-end gap-3 pt-2">
                     <Button
                       className="rounded-xs border border-solid border-(--hl-sm) px-4 py-2 text-sm text-(--color-font) hover:bg-(--hl-xs)"
