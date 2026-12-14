@@ -21,6 +21,19 @@ describe('readRateLimitObservation', () => {
     ]);
   });
 
+  it('ignores inherited object keys in the window suffix', () => {
+    const observation = readRateLimitObservation(
+      headers(
+        ['X-RateLimit-Limit-Constructor', '20'],
+        ['X-RateLimit-Limit-Hour', '300'],
+        ['X-RateLimit-Remaining-Hour', '295'],
+      ),
+    );
+
+    expect(observation?.windows).toEqual([{ unit: 'hour', limit: 300, remaining: 295 }]);
+    expect(observation?.headersUsed).toEqual(['X-RateLimit-Limit-Hour', 'X-RateLimit-Remaining-Hour']);
+  });
+
   it('reads custom numeric window sizes from rate-limiting-advanced and orders windows by duration', () => {
     const observation = readRateLimitObservation(
       headers(

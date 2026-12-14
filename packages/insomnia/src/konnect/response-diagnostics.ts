@@ -83,7 +83,9 @@ function collectWindows(headers: ResponseHeader[]): WindowDescriptor[] {
       continue;
     }
     const rawSuffix = match[1];
-    const named = NAMED_WINDOWS[rawSuffix.toLowerCase()];
+    const suffix = rawSuffix.toLowerCase();
+    // Own keys only: `Object.prototype.constructor` would otherwise masquerade as a window.
+    const named = Object.hasOwn(NAMED_WINDOWS, suffix) ? NAMED_WINDOWS[suffix] : undefined;
     if (named) {
       byUnit.set(named.unit, named);
       continue;
