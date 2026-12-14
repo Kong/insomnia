@@ -140,7 +140,10 @@ export function formatCorsObservation(observation: CorsObservation): string {
   }
 
   if (observation.allowOrigin === null) {
-    const mismatch = 'Origin not matched (no Access-Control-Allow-Origin returned)';
+    // Only claim a rejected origin when Kong's Vary: Origin signature is present.
+    const mismatch = observation.varyOrigin
+      ? 'Origin not matched (no Access-Control-Allow-Origin returned)'
+      : 'No Access-Control-Allow-Origin returned';
     return allowed.length > 0 ? `${mismatch}; also returned: ${allowed.join(', ')}` : mismatch;
   }
 

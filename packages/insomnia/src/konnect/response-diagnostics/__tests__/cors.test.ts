@@ -66,6 +66,14 @@ describe('readCorsObservation and formatCorsObservation', () => {
     );
   });
 
+  it('does not claim a rejected origin without the Vary: Origin signature', () => {
+    const observation = readCorsObservation(headers(['Access-Control-Expose-Headers', 'X-Request-Id']));
+
+    expect(formatCorsObservation(observation!)).toBe(
+      'No Access-Control-Allow-Origin returned; also returned: expose: X-Request-Id',
+    );
+  });
+
   it('returns null when no CORS or Vary: Origin headers exist', () => {
     expect(readCorsObservation(headers(['Vary', 'Accept-Encoding'], ['Content-Type', 'application/json']))).toBeNull();
   });
