@@ -277,6 +277,12 @@ describe('login', () => {
     expect(secrets.has('konnectDynamicOAuthClient')).toBe(false);
   });
 
+  it('reports expired when the access token is stale and no refresh token is stored', async () => {
+    const token = await services.oAuth2Token.getOrCreateByParentId(ORG_ID);
+    await services.oAuth2Token.update(token, { accessToken: 'stale', expiresAt: Date.now() - 1000 });
+    expect((await getTokenStatus(ORG_ID)).state).toBe('expired');
+  });
+
   it('registers again when the stored client uses a different auth method than the server now prefers', async () => {
     secrets.set(
       'konnectDynamicOAuthClient',
