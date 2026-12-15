@@ -77,7 +77,7 @@ export const runScriptInQuickJs = async ({
   let requestTestResults: RequestContext['requestTestResults'];
 
   try {
-    vm.runtime.setMemoryLimit(32 * 1024 * 1024);
+    vm.runtime.setMemoryLimit(SCRIPT_MEMORY_LIMIT_BYTES);
     // Without an explicit cap, unbounded guest recursion overflows the *host* WASM call stack
     // before QuickJS's own bytecode-level depth check can catch it — that surfaces as an uncatchable
     // host RangeError instead of a normal script error, and leaves the runtime's GC state
@@ -340,6 +340,15 @@ const installConsole = (vm: QuickJSContext, scriptConsole: Console): void => {
   consoleHandle.dispose();
 };
 
+// The QuickJS runtime's memory limit. It is not an effective cap on large host-pushed strings (a
+// script retained 8 x 10 MB response bodies under it, while one 40 MB body was rejected), so the
+// sendRequest bridge enforces the explicit response limits below before pushing anything into the VM.
+const SCRIPT_MEMORY_LIMIT_BYTES = 32 * 1024 * 1024;
+// Largest single response envelope (the JSON string handed to the guest) the bridge will push.
+const MAX_RESPONSE_ENVELOPE_CHARS = SCRIPT_MEMORY_LIMIT_BYTES / 4;
+// Total envelope size the bridge will push across all sendRequest calls of one script run.
+const MAX_RESPONSE_TOTAL_CHARS = SCRIPT_MEMORY_LIMIT_BYTES / 2;
+
 // Using one of these as a bracket-assignment key on a plain object rewires its prototype or
 // shadows the name instead of setting an ordinary property.
 const DANGEROUS_BRIDGE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -582,6 +591,7 @@ const createBridgeCalls = () => {
 
 /** Registers the async `__sendRequest(bodyJson)` bridge backing `insomnia.sendRequest()` in BOOTSTRAP. */
 const installSendRequestBridge = (vm: QuickJSContext, calls: BridgeCalls, authToken?: string): void => {
+  let totalResponseChars = 0;
   const fn = vm.newFunction('__sendRequest', bodyHandle => {
     const bodyJson = vm.getString(bodyHandle);
     const call: BridgeCall = { deferred: vm.newPromise(), controller: new AbortController() };
@@ -592,8 +602,23 @@ const installSendRequestBridge = (vm: QuickJSContext, calls: BridgeCalls, authTo
     // installHostBridge, the proven-working equivalent for the template-tag sandbox.
     Promise.resolve()
       .then(() => sendRequestViaFetch(bodyJson, call.controller.signal, authToken))
+      .then(value => {
+        // Checked before anything is pushed into the VM; an over-limit response rejects the script's
+        // promise instead, via the same `{ ok: false, error }` envelope as any other failure.
+        const envelope = JSON.stringify({ ok: true, value });
+        if (envelope.length > MAX_RESPONSE_ENVELOPE_CHARS) {
+          throw new Error(`sendRequest: response is too large (limit ${MAX_RESPONSE_ENVELOPE_CHARS} characters)`);
+        }
+        if (totalResponseChars + envelope.length > MAX_RESPONSE_TOTAL_CHARS) {
+          throw new Error(
+            `sendRequest: the script's total response size exceeds the limit (${MAX_RESPONSE_TOTAL_CHARS} characters)`,
+          );
+        }
+        totalResponseChars += envelope.length;
+        return envelope;
+      })
       .then(
-        value => settleCall(vm, calls, call, JSON.stringify({ ok: true, value })),
+        envelope => settleCall(vm, calls, call, envelope),
         err =>
           settleCall(
             vm,
