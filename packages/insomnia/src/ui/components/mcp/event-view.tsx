@@ -306,8 +306,12 @@ export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventV
         )}
       </div>
       {infoPanel === 'headers' && httpInfo && (
-        <div className="h-full grow overflow-y-auto p-3 text-sm select-text">
-          {httpInfo.summary && <div className="mb-2 font-semibold break-all">{httpInfo.summary}</div>}
+        <div data-testid="mcp-event-headers" className="h-full grow overflow-y-auto p-3 text-sm select-text">
+          {httpInfo.summary && (
+            <div data-testid="mcp-event-headers-summary" className="mb-2 font-semibold break-all">
+              {httpInfo.summary}
+            </div>
+          )}
           <table className="w-full table-fixed border-collapse text-left">
             <tbody>
               {httpInfo.headers.map(({ name, value }) => (
@@ -322,7 +326,10 @@ export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventV
       )}
       {infoPanel === 'metadata' && (
         <div className="h-full grow overflow-y-auto p-3 text-sm select-text">
-          <div className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 font-mono text-xs">
+          <div
+            data-testid="mcp-event-metadata"
+            className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 font-mono text-xs"
+          >
             {metadataRows
               .filter(([, value]) => value !== undefined)
               .map(([label, value]) => (
