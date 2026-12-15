@@ -28,7 +28,9 @@ export const UpgradePlanModal = () => {
   const [open, setOpen] = useState(false);
   const [showTrialConfirmation, setShowTrialConfirmation] = useState(false);
   const [shouldCheckEligibility, setShouldCheckEligibility] = useState(false);
-  const { data: checkerData } = useTrialEligibility({ enabled: shouldCheckEligibility });
+  const { data: eligibilityData } = useTrialEligibility({ enabled: shouldCheckEligibility });
+  // A disabled query can still return cached eligibility data. Only use the data when the eligibility check is enabled.
+  const checkerData = shouldCheckEligibility ? eligibilityData : undefined;
   const startTrial = useStartTrial();
 
   const handleUpgrade = () => {
