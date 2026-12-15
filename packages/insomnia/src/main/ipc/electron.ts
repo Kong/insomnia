@@ -168,6 +168,7 @@ export type HandleChannels =
   | 'restoreBackup'
   | 'electronStorage.getItem'
   | 'electronStorage.setItem'
+  | 'konnectOAuth.login'
   | 'secretStorage.decryptString'
   | 'secretStorage.deleteSecret'
   | 'secretStorage.encryptString'

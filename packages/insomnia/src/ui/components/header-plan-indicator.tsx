@@ -1,17 +1,16 @@
 import classNames from 'classnames';
 import type { CurrentPlan } from 'insomnia-api';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Dialog, DialogTrigger, Link, Popover, Separator } from 'react-aria-components';
 
 import { Progress } from '~/basic-components/progress';
 import { getAppWebsiteBaseURL } from '~/common/constants';
-import { useResourceUsageFetcher } from '~/routes/resource.usage';
-import { useTrialStartActionFetcher } from '~/routes/trial.start';
 import { Icon } from '~/ui/components/icon';
 import { TrialConfirmationModal } from '~/ui/components/modals/trial-confirmation-modal';
 import { Tooltip } from '~/ui/components/tooltip';
-import { useRefreshAfterTrialStart } from '~/ui/hooks/data/use-organization-server-data';
 import { usePlanData } from '~/ui/hooks/use-plan';
+import { useResourceUsage } from '~/ui/hooks/use-resource-usage';
+import { useStartTrial } from '~/ui/hooks/use-trial';
 import { useUserService } from '~/ui/hooks/use-user-service';
 import { formatNumber } from '~/ui/utils';
 
@@ -29,50 +28,31 @@ export const HeaderPlanIndicator = ({ isMinimal }: Props) => {
   const [showTrialModal, setShowTrialModal] = useState(false);
   const planName = `${planDisplayName} Plan`;
 
-  const startFetcher = useTrialStartActionFetcher();
-  const refreshAfterTrialStart = useRefreshAfterTrialStart();
-  const { load: usageLoad, state: usageState, data: usageData } = useResourceUsageFetcher();
+  const startTrial = useStartTrial();
+  const { data: usageData, isLoading: isUsageLoading } = useResourceUsage({ enabled: open });
 
-  function handleStartTrial() {
-    if (startFetcher.state === 'idle') {
-      startFetcher.submit();
+  async function handleStartTrial() {
+    if (!startTrial.isPending) {
+      const result = await startTrial.mutateAsync();
+      if (result.success) {
+        setCanTrial(false);
+      }
     }
     setShowTrialModal(false);
   }
 
-  const checked = useRef(false);
   const setOpen = (value: boolean) => {
     if (!value) {
-      checked.current = false;
       setShowTrialModal(false);
     }
     _setOpen(value);
   };
 
   useEffect(() => {
-    if (!open) {
-      return;
-    }
-    if (usageState === 'idle' && !checked.current) {
-      checked.current = true;
-      usageLoad();
-    }
-  }, [usageLoad, usageState, open]);
-
-  useEffect(() => {
     if (typeof usageData?.isEligible === 'boolean') {
       setCanTrial(usageData.isEligible);
     }
   }, [usageData?.isEligible]);
-
-  useEffect(() => {
-    if (startFetcher.data?.success) {
-      setCanTrial(false);
-      // The trial changes the plan, the organizations and their features, and the server sends no
-      // event for it; refresh them so every consumer (this indicator included) reflects the upgrade.
-      refreshAfterTrialStart();
-    }
-  }, [startFetcher.data?.success, refreshAfterTrialStart]);
 
   const isUnlimited = isEnterpriseLike;
 
@@ -100,10 +80,10 @@ export const HeaderPlanIndicator = ({ isMinimal }: Props) => {
 
   return (
     <DialogTrigger isOpen={open} onOpenChange={setOpen}>
-      <Button className="flex h-[30px] shrink-0 items-center justify-center gap-2 rounded-md px-2 text-sm text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm) data-pressed:bg-(--hl-sm)">
+      <Button className="flex h-7.5 shrink-0 items-center justify-center gap-2 rounded-md px-2 text-sm text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm) data-pressed:bg-(--hl-sm)">
         <span>{planName}</span>
         {isTrailing && (
-          <span className="flex h-[20px] items-center rounded-sm bg-(--color-surprise) px-[4px] text-(--color-font-surprise)">
+          <span className="flex h-5 items-center rounded-sm bg-(--color-surprise) px-1 text-(--color-font-surprise)">
             Trial
           </span>
         )}
@@ -114,13 +94,13 @@ export const HeaderPlanIndicator = ({ isMinimal }: Props) => {
         placement="bottom end"
       >
         <Dialog className="focus:outline-hidden">
-          <div className="mt-[8px] flex w-[250px] flex-col text-(--color-font)">
-            <div className="flex items-center justify-between px-[12px]">
+          <div className="mt-2 flex w-[250px] flex-col text-(--color-font)">
+            <div className="flex items-center justify-between px-3">
               <div className="flex flex-col gap-1">
-                <span className="text[--color-font-surprise] flex items-center gap-[4px] font-semibold">
+                <span className="text[--color-font-surprise] flex items-center gap-1 font-semibold">
                   {planName}
                   {isTrailing && (
-                    <span className="flex h-[20px] items-center rounded-sm bg-(--color-surprise) px-[4px] text-(--color-font-surprise)">
+                    <span className="flex h-5 items-center rounded-sm bg-(--color-surprise) px-1 text-(--color-font-surprise)">
                       Trial
                     </span>
                   )}
@@ -141,9 +121,16 @@ export const HeaderPlanIndicator = ({ isMinimal }: Props) => {
               )}
             </div>
 
-            <Separator className="mt-[12px] border border-solid border-(--hl-sm)" />
+            <Separator className="mt-3 border border-solid border-(--hl-sm)" />
 
-            <div className="my-[8px] flex flex-col gap-[18px] px-[12px]">
+            {isUsageLoading && (
+              <div className="my-2 flex items-center justify-center gap-2 px-3 py-6">
+                <Icon icon="spinner" className="animate-spin" />
+                <span>Loading usage...</span>
+              </div>
+            )}
+
+            <div className={classNames('my-2 flex flex-col gap-4.5 px-3', isUsageLoading && 'hidden')}>
               {!isEnterpriseMember && (
                 <div>
                   <div className="flex items-center">
@@ -197,7 +184,7 @@ export const HeaderPlanIndicator = ({ isMinimal }: Props) => {
             </div>
 
             {!isEnterpriseMember && (
-              <div className="my-[8px] px-[12px]">
+              <div className="my-2 px-3">
                 <Icon icon="gear" className="text-(--color-font)" />
                 <a
                   href={getAppWebsiteBaseURL() + '/app/home'}
@@ -208,9 +195,9 @@ export const HeaderPlanIndicator = ({ isMinimal }: Props) => {
               </div>
             )}
             {canTrial && (
-              <div className="my-[8px] px-[12px]">
+              <div className="my-2 px-3">
                 <Button
-                  className="h-[22px] rounded-sm bg-(--color-surprise) px-[12px] text-center text-sm text-(--color-font-surprise)"
+                  className="h-5.5 rounded-sm bg-(--color-surprise) px-3 text-center text-sm text-(--color-font-surprise)"
                   onPress={() => {
                     _setOpen(false);
                     setShowTrialModal(true);
@@ -227,7 +214,7 @@ export const HeaderPlanIndicator = ({ isMinimal }: Props) => {
         isOpen={showTrialModal}
         onClose={() => setShowTrialModal(false)}
         onStartTrial={handleStartTrial}
-        isLoading={startFetcher.state !== 'idle'}
+        isLoading={startTrial.isPending}
       />
     </DialogTrigger>
   );

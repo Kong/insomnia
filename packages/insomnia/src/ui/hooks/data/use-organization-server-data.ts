@@ -1,11 +1,9 @@
 import { services } from 'insomnia-data';
-import { useCallback, useLayoutEffect } from 'react';
-import { useParams } from 'react-router';
-import { useLatest, usePrevious } from 'react-use';
+import { useLayoutEffect } from 'react';
+import { usePrevious } from 'react-use';
 
 import { useServerDataQueryClient } from '~/ui/context/app/server-data-context';
 import { organizationServerKeys } from '~/ui/hooks/data/organization-server-keys';
-import { useInvalidateAccountData } from '~/ui/hooks/use-account-server-data';
 
 /**
  * On an actual organization switch, marks the organization being left as stale: both the features
@@ -39,36 +37,4 @@ export function useInvalidateLeftOrganizationServerData(organizationId: string):
       refetchType: 'none',
     });
   }, [queryClient, organizationId, previousOrganizationId]);
-}
-
-/**
- * Refreshes the server data that starting a trial changes. The server sends no event for it.
- *
- * Starting a trial changes the account's current plan and organizations, and the features of the
- * organizations it owns. This refreshes the account data and the current organization's features.
- * Other organizations need nothing: the ones the user left were marked on leaving, and the rest
- * have no cache yet.
- *
- * Deliberately not refreshed: the main-process features cache and the hide-secret-values query
- * that reads it. The enforcement follows when that cache expires, consistently for the editors and
- * the send path.
- *
- * Call it from every place that starts a trial.
- */
-export function useRefreshAfterTrialStart() {
-  const queryClient = useServerDataQueryClient();
-  const invalidateAccountData = useInvalidateAccountData();
-  const { organizationId } = useParams() as { organizationId?: string };
-  // Read through a ref so the callback stays stable across organization switches; callers run it
-  // from an effect that would otherwise fire again on every switch.
-  const latestOrganizationId = useLatest(organizationId);
-
-  return useCallback(() => {
-    const currentOrganizationId = latestOrganizationId.current;
-    return Promise.all([
-      invalidateAccountData(),
-      currentOrganizationId &&
-        queryClient.invalidateQueries({ queryKey: organizationServerKeys.features(currentOrganizationId) }),
-    ]);
-  }, [queryClient, invalidateAccountData, latestOrganizationId]);
 }
