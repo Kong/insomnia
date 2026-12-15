@@ -1,15 +1,93 @@
+import { getUserFiles, type Organization, type RemoteFile } from 'insomnia-api';
 import type { Project } from 'insomnia-data';
-import { models } from 'insomnia-data';
+import { models, services } from 'insomnia-data';
 import { useEffect, useMemo } from 'react';
+import { href } from 'react-router';
 
 import { type InsomniaFile } from '~/common/project';
 import { useServerDataQueryClient } from '~/ui/context/app/server-data-context';
 import uiEventBus, { CLOUD_SYNC_FILE_CHANGE } from '~/ui/event-bus';
 import { useOrganizationData } from '~/ui/hooks/use-organization-data';
 import { useServerQuery } from '~/ui/hooks/use-query';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { getAllRemoteBackendProjectsOfOrg, groupRemoteFilesByProjectId } from '~/ui/utils/remote-projects';
 
 const remoteBackendProjectsKey = (organizationId: string) => ['remote-backend-projects', organizationId] as const;
+
+const remoteFilesKey = (accountId: string) => ['remote-files', accountId] as const;
+
+interface CommandRemoteItem<TItem> {
+  id: string;
+  workspaceId: string;
+  url: string;
+  pullUrl: string;
+  name: string;
+  organizationName: string;
+  projectName: string;
+  item: TItem;
+}
+
+async function fetchRemoteFiles() {
+  const { id: sessionId, accountId } = await services.userSession.get();
+
+  if (!sessionId) {
+    return { files: [] };
+  }
+
+  try {
+    const remoteFiles = await getUserFiles({ sessionId });
+
+    const allOrganizations = JSON.parse(localStorage.getItem(`${accountId}:spaces`) || '[]') as Organization[];
+
+    const allRemoteFilesOrganizationIds = remoteFiles.map(file => file.organizationId);
+    const allRemoteFilesProjectIds = remoteFiles.map(file => file.teamProjectId);
+
+    const organizations = allOrganizations.filter(org => allRemoteFilesOrganizationIds.includes(org.id));
+
+    const projects = await services.project.list({
+      remoteId: {
+        $in: allRemoteFilesProjectIds,
+      },
+    });
+
+    const files: CommandRemoteItem<RemoteFile & { teamProjectLocalId: string; scope: 'unsynced' }>[] = remoteFiles.map(
+      file => {
+        const parentProject = projects.find(project => project.remoteId === file.teamProjectId);
+        return {
+          // Use a composite ID to ensure uniqueness. Otherwise, some dirty remote files might collide with each other or with local db.
+          id: `${file.teamProjectId}:${file.id}`,
+          workspaceId: file.id,
+          url: href('/organization/:organizationId', {
+            organizationId: file.organizationId,
+          }),
+          pullUrl: parentProject
+            ? `/organization/${file.organizationId}/project/${file.teamProjectId}/remote-collections/pull`
+            : '',
+          name: file.name,
+          item: { ...file, teamProjectLocalId: parentProject?._id || '', scope: 'unsynced' as const },
+          organizationName: organizations.find(org => org.id === file.organizationId)?.name || '',
+          projectName: parentProject?.name || '',
+        };
+      },
+    );
+
+    return { files };
+  } catch {
+    return { files: [] };
+  }
+}
+
+export function useRemoteFiles() {
+  const { userSession } = useRootLoaderData()!;
+  const accountId = userSession.accountId;
+
+  return useServerQuery({
+    queryKey: remoteFilesKey(accountId),
+    queryFn: fetchRemoteFiles,
+    // Re-fetch each time the palette opens.
+    staleTime: 0,
+  });
+}
 
 /**
  * Installs the one and only CLOUD_SYNC_FILE_CHANGE -> invalidate subscription for an organization's
