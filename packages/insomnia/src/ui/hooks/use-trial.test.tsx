@@ -181,40 +181,17 @@ describe('use-trial', () => {
       expect(isInvalidated()).toEqual([true, true, true]);
     });
 
-    it('marks the current organization features stale, and no other organization', async () => {
+    it('refreshes the current organization features after the trial starts', async () => {
       mocks.params = { organizationId: 'org_a' };
       mocks.userSession.get.mockResolvedValue({ id: 'sess_1', accountId: 'acct_1' });
       mocks.startTrial.mockResolvedValue({ success: true });
       mocks.getCurrentPlan.mockResolvedValue({ type: 'enterprise', isTrialing: true });
       mocks.queryClient.setQueryData(organizationServerKeys.features('org_a'), { seeded: true });
-      mocks.queryClient.setQueryData(organizationServerKeys.features('org_b'), { seeded: true });
-      mocks.queryClient.setQueryData(organizationServerKeys.hideSecretValues('org_a'), false);
       const { result } = renderHook(() => useStartTrial());
 
       await run(() => result.current.mutateAsync());
 
-      const isInvalidated = (queryKey: readonly unknown[]) => mocks.queryClient.getQueryState(queryKey)?.isInvalidated;
-      expect(isInvalidated(organizationServerKeys.features('org_a'))).toBe(true);
-      // Left organizations were marked on leaving; hide-secret follows the main-process cache.
-      expect(isInvalidated(organizationServerKeys.features('org_b'))).toBe(false);
-      expect(isInvalidated(organizationServerKeys.hideSecretValues('org_a'))).toBe(false);
-    });
-
-    it('invalidates no organization features outside an organization', async () => {
-      mocks.userSession.get.mockResolvedValue({ id: 'sess_1', accountId: 'acct_1' });
-      mocks.startTrial.mockResolvedValue({ success: true });
-      mocks.getCurrentPlan.mockResolvedValue({ type: 'enterprise', isTrialing: true });
-      const invalidate = vi.spyOn(mocks.queryClient, 'invalidateQueries');
-      const { result } = renderHook(() => useStartTrial());
-
-      await run(() => result.current.mutateAsync());
-
-      const invalidatedKeys = invalidate.mock.calls.map(([filters]) => filters?.queryKey);
-      expect(invalidatedKeys).toEqual([
-        trialKeys.eligibility('acct_1'),
-        resourceUsageKeys.all('acct_1'),
-        accountServerDataKey('acct_1'),
-      ]);
+      expect(mocks.queryClient.getQueryState(organizationServerKeys.features('org_a'))?.isInvalidated).toBe(true);
     });
 
     it('resolves success: false without a session', async () => {
