@@ -366,6 +366,9 @@ const SEND_REQUEST_UNSUPPORTED_BODY_MIME_TYPES = ['multipart/form-data', 'applic
 // RFC 7230 token, used for methods and header names.
 const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const CONTROL_CHARS = /[\r\n\0]/;
+// C0 controls, DEL, C1 controls and the Unicode line/paragraph separators.
+// eslint-disable-next-line no-control-regex
+const URL_FORBIDDEN_CHARS = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/;
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -378,7 +381,7 @@ const assertOnlyKeys = (value: Record<string, unknown>, allowed: string[], what:
 };
 
 const validateSendRequestUrl = (url: unknown): string => {
-  if (typeof url !== 'string' || CONTROL_CHARS.test(url) || url.includes('\t')) {
+  if (typeof url !== 'string' || URL_FORBIDDEN_CHARS.test(url)) {
     throw new Error('sendRequest: url must be a string without control characters');
   }
   // A scheme without "//" (e.g. `file:/x`) would get a default protocol prepended and read as a host.

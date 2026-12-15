@@ -227,6 +227,38 @@ describe('sendRequest bridge validation', () => {
     });
   });
 
+  describe('control characters in the url', () => {
+    const CONTROL_CHARS = [
+      ...Array.from({ length: 0x20 }, (_, i) => String.fromCodePoint(i)),
+      '\u007F',
+      ...Array.from({ length: 0x20 }, (_, i) => String.fromCodePoint(0x80 + i)),
+      '\u2028',
+      '\u2029',
+    ];
+    const urls = CONTROL_CHARS.flatMap(c => {
+      const label = `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`;
+      return [
+        [`${label} at the start`, `${c}http://x/`],
+        [`${label} in the middle`, `http://x/a${c}b`],
+        [`${label} at the end`, `http://x/${c}`],
+      ] as const;
+    });
+
+    it.each(urls)('rejects %s through the wrapper with no fetch', async (_name, url) => {
+      // A script could slip a control character into a url by calling insomnia.sendRequest with it, the host could forward it to libcurl unchecked, resulting in a url parsed differently than the validator saw.
+      const { env, fetchMock } = await run(wrapperScript(`insomnia.sendRequest(${JSON.stringify(url)})`));
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(env.error).toMatch(/control characters/);
+    });
+
+    it.each(urls)('rejects %s in the exported validator', (_name, url) => {
+      // A caller could slip a control character into a url by handing the validator a hand-built payload, the url could be rebuilt and forwarded, resulting in a url parsed differently than the validator saw.
+      expect(() => (engine as any).validateSendRequestPayload(JSON.stringify(wrap(request({ url }))))).toThrow(
+        /control characters/,
+      );
+    });
+  });
+
   describe('CR/LF in request parts', () => {
     it.each([
       ['method', `insomnia.sendRequest({ url: 'https://example.com', method: 'GET\\r\\nX-Evil: 1' })`],
