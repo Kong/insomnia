@@ -170,7 +170,6 @@ describe('runScriptInQuickJs', () => {
       '__envSet',
       '__varGet',
       '__varSet',
-      '__sendRequest',
       '__requestJSON',
       '__task',
       'insomnia',
@@ -305,7 +304,6 @@ describe('runScriptInQuickJs sendRequest bridge', () => {
           headers: [{ name: 'Content-Type', value: 'application/json' }],
           body: { mimeType: 'text/plain', text: '{"a":1}' },
         },
-        caCertficatePath: null,
       },
     });
   });

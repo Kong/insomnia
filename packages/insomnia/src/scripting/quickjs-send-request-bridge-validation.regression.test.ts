@@ -1,0 +1,255 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { RequestContext } from '../../../insomnia-scripting-environment/src/objects/interfaces';
+import * as engine from './quickjs-script-engine';
+
+const { runScriptInQuickJs } = engine;
+
+const baseContext = (): RequestContext => ({
+  request: { _id: 'req_1', name: 'Test request', url: 'https://example.com' } as any,
+  timelinePath: '',
+  environment: { id: 'env_1', name: 'Base Environment', data: {} },
+  baseEnvironment: { id: 'env_1', name: 'Base Environment', data: {} },
+  timeout: 30_000,
+  settings: { timeout: 30_000 } as any,
+  clientCertificates: [],
+  cookieJar: { cookies: [] } as any,
+  requestInfo: {} as any,
+  execution: {} as any,
+  logs: [],
+  transientVariables: { name: 'transientVariables', data: {} },
+  parentFolders: [],
+});
+
+const OK_RESPONSE = { code: 200, status: 'OK', headers: [], body: 'ok', responseTime: 1 };
+
+const stubFetch = () => {
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true,
+    status: 200,
+    text: () => Promise.resolve(JSON.stringify(OK_RESPONSE)),
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+};
+
+const posted = (fetchMock: ReturnType<typeof stubFetch>) =>
+  fetchMock.mock.calls.map(call => JSON.parse(call[1].body as string));
+
+// What the bridge is allowed to forward: exactly this shape, an http(s) url and no CR/LF/NUL.
+const expectSafePost = (body: any) => {
+  expect(Object.keys(body)).toEqual(['options']);
+  expect(Object.keys(body.options)).toEqual(['request']);
+  const request = body.options.request;
+  expect(Object.keys(request).filter(k => !['url', 'method', 'headers', 'body'].includes(k))).toEqual([]);
+  expect(request.url).toMatch(/^https?:\/\//i);
+  expect(request.method).toMatch(/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
+  for (const h of request.headers) {
+    expect(`${h.name}${h.value}`).not.toMatch(/[\r\n\0]/);
+  }
+};
+
+const run = async (script: string) => {
+  const fetchMock = stubFetch();
+  const result = await runScriptInQuickJs({ script, context: baseContext() });
+  return { fetchMock, env: result.environment.data as Record<string, unknown> };
+};
+
+// Calls the raw bridge global when a script can see it, else records that it is gone.
+const rawCallScript = (payload: unknown) => `
+  insomnia.environment.set('rawType', typeof __sendRequest);
+  if (typeof __sendRequest === 'function') {
+    await __sendRequest(${JSON.stringify(JSON.stringify(payload))});
+  }
+`;
+
+// Runs insomnia.sendRequest and records the error message the script observes, if any.
+const wrapperScript = (callExpr: string) => `
+  try {
+    await ${callExpr};
+    insomnia.environment.set('error', '');
+  } catch (e) {
+    insomnia.environment.set('error', String(e.message));
+  }
+`;
+
+const request = (over: Record<string, unknown>) => ({
+  url: 'https://example.com',
+  method: 'GET',
+  headers: [],
+  ...over,
+});
+const wrap = (req: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+  options: { request: req, ...extra },
+});
+
+describe('sendRequest bridge validation', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  describe('raw bridge global', () => {
+    it('is not reachable by name (control: insomnia.sendRequest still works)', async () => {
+      // A script could skip the insomnia.sendRequest wrapper by doing a direct call to the __sendRequest global, a request of any shape could occur, resulting in the wrapper's limits not applying.
+      const { env, fetchMock } = await run(`
+        insomnia.environment.set('rawType', typeof __sendRequest);
+        await insomnia.sendRequest('https://example.com');
+      `);
+      expect(env.rawType).toBe('undefined');
+      expect(posted(fetchMock)).toHaveLength(1);
+    });
+
+    it.each([
+      [
+        'extra request fields',
+        wrap(
+          request({
+            cookies: [{ key: 'a', value: 'b' }],
+            cookieJar: { cookies: [] },
+            settingFollowRedirects: 'on',
+            settingRebuildPath: false,
+            settingSendCookies: false,
+            suppressUserAgent: true,
+          }),
+        ),
+      ],
+      ['file url', wrap(request({ url: 'file:///etc/hosts' }))],
+      ['CR/LF in method', wrap(request({ method: 'GET\r\nX-Evil: 1' }))],
+      ['CR/LF in header value', wrap(request({ headers: [{ name: 'X-A', value: 'a\r\nX-Evil: 1' }] }))],
+      ['CR/LF in cookie value', wrap(request({ cookies: [{ key: 'a', value: 'b\r\nX-Evil: 1' }] }))],
+      ['caCertficatePath', wrap(request({}), { caCertficatePath: '/etc/ssl/some.pem' })],
+      ['extra top-level keys', { options: { request: request({}) }, other: 1 }],
+      [
+        'multipart file body',
+        wrap(
+          request({
+            method: 'POST',
+            body: { mimeType: 'multipart/form-data', params: [{ name: 'f', type: 'file', fileName: '/etc/hosts' }] },
+          }),
+        ),
+      ],
+    ])('cannot be used to post %s to the network layer', async (_name, payload) => {
+      // A script could send an unchecked request by doing a direct call to the raw __sendRequest global with a hand-built payload, the network layer could receive fields the wrapper never sets, resulting in host-controlled options being overridden.
+      const { env, fetchMock } = await run(rawCallScript(payload));
+      expect(env.rawType).toBe('undefined');
+      posted(fetchMock).forEach(expectSafePost);
+    });
+  });
+
+  describe('url scheme', () => {
+    it.each([
+      'file:///etc/hosts',
+      'FILE:///etc/hosts',
+      'File:///etc/hosts',
+      'file:/etc/hosts',
+      'gopher://example.com/',
+      'dict://example.com/d:x',
+      'ftp://example.com/x',
+      'sftp://example.com/x',
+      'ldap://example.com/',
+      'smtp://example.com/',
+    ])('rejects %s with no fetch', async url => {
+      // A script could read a local file or reach a non-HTTP service by calling insomnia.sendRequest with a non-http(s) url, which libcurl would open, resulting in the file contents or service reply returned as the response body.
+      const { env, fetchMock } = await run(wrapperScript(`insomnia.sendRequest(${JSON.stringify(url)})`));
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(env.error).toMatch(/http/i);
+    });
+
+    it('never lets libcurl guess a protocol for a scheme-less ftp.* host', async () => {
+      // A script could reach an FTP server by calling insomnia.sendRequest with the scheme-less url ftp.example.com, which libcurl would guess as ftp from the host prefix, resulting in a non-HTTP request leaving the app.
+      const { fetchMock } = await run(wrapperScript(`insomnia.sendRequest('ftp.example.com')`));
+      posted(fetchMock).forEach(expectSafePost);
+    });
+
+    it('accepts http and https urls (control)', async () => {
+      // A script could be blocked from ordinary requests by doing an over-broad url check, legitimate http(s) calls could fail, resulting in broken scripts.
+      const { fetchMock } = await run(`
+        await insomnia.sendRequest('http://example.com/a');
+        await insomnia.sendRequest('HTTPS://example.com/b');
+      `);
+      expect(posted(fetchMock)).toHaveLength(2);
+    });
+  });
+
+  describe('CR/LF in request parts', () => {
+    it.each([
+      ['method', `insomnia.sendRequest({ url: 'https://example.com', method: 'GET\\r\\nX-Evil: 1' })`],
+      ['header name', `insomnia.sendRequest({ url: 'https://example.com', headers: { 'X-A\\r\\nX-Evil': '1' } })`],
+      ['header value', `insomnia.sendRequest({ url: 'https://example.com', headers: { 'X-A': 'a\\r\\nX-Evil: 1' } })`],
+      [
+        'header value (array form)',
+        `insomnia.sendRequest({ url: 'https://example.com', header: [{ key: 'X-A', value: 'a\\nb' }] })`,
+      ],
+    ])('rejects CR/LF in %s with no fetch', async (_name, call) => {
+      // A script could inject extra HTTP headers by doing a insomnia.sendRequest call with CR/LF inside a method or header, libcurl could write it onto the wire, resulting in forged headers or a smuggled second request.
+      const { env, fetchMock } = await run(wrapperScript(call));
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(env.error).not.toBe('');
+    });
+  });
+
+  describe('validator allowlist', () => {
+    const validate = (payload: unknown) => (engine as any).validateSendRequestPayload(JSON.stringify(payload));
+
+    it.each([
+      ['extra request fields', wrap(request({ cookieJar: { cookies: [] } }))],
+      ['settingFollowRedirects', wrap(request({ settingFollowRedirects: 'on' }))],
+      ['cookies with CR/LF', wrap(request({ cookies: [{ key: 'a', value: 'b\r\nX: 1' }] }))],
+      ['guest-supplied caCertficatePath', wrap(request({}), { caCertficatePath: '/etc/ssl/some.pem' })],
+      ['extra top-level keys', { options: { request: request({}) }, other: 1 }],
+      ['non-string url', wrap(request({ url: { href: 'https://example.com' } }))],
+      ['method with a space', wrap(request({ method: 'GE T' }))],
+      ['header name with a colon', wrap(request({ headers: [{ name: 'X:A', value: '1' }] }))],
+      ['NUL in header value', wrap(request({ headers: [{ name: 'X-A', value: 'a\0b' }] }))],
+      ['file body part', wrap(request({ method: 'POST', body: { fileName: '/etc/hosts' } }))],
+      ['multipart body', wrap(request({ method: 'POST', body: { mimeType: 'multipart/form-data', text: 'x' } }))],
+      [
+        'urlencoded params body',
+        wrap(
+          request({
+            method: 'POST',
+            body: { mimeType: 'application/x-www-form-urlencoded', params: [{ name: 'a', value: 'b' }] },
+          }),
+        ),
+      ],
+      ['extra body keys', wrap(request({ method: 'POST', body: { text: 'x', params: [] } }))],
+      ['non-string body text', wrap(request({ method: 'POST', body: { text: 5 } }))],
+    ])('rejects %s', (_name, payload) => {
+      // A caller could smuggle host-controlled options or unsupported body parts through the bridge by doing a hand-built payload, the shared handler could spread them over its defaults, resulting in cookies, settings, certificates or local files being used.
+      expect(() => validate(payload)).toThrow(/sendRequest/);
+    });
+
+    it('rebuilds the request from the allowlist only', () => {
+      // A valid payload could carry unknown properties along by doing a plain pass-through, they could reach the network layer, resulting in unvalidated fields being forwarded.
+      const out = JSON.parse(validate(wrap(request({ method: 'POST', body: { text: 'x' } }))));
+      expect(out).toEqual({
+        options: { request: { url: 'https://example.com', method: 'POST', headers: [], body: { text: 'x' } } },
+      });
+    });
+
+    it('still supports the documented shapes (control)', async () => {
+      // A script could lose working requests by doing an over-strict shape check, supported calls could be refused, resulting in broken scripts.
+      const { fetchMock } = await run(`
+        await insomnia.sendRequest('https://example.com/get');
+        await insomnia.sendRequest({ url: 'https://example.com/post', method: 'POST', body: 'hello' });
+        await insomnia.sendRequest({ url: 'https://example.com/purge', method: 'PURGE' });
+        await insomnia.sendRequest({ url: 'https://example.com/h1', headers: { 'X-A': '1' } });
+        await insomnia.sendRequest({ url: 'https://example.com/h2', headers: [{ name: 'X-A', value: '1' }] });
+      `);
+      const bodies = posted(fetchMock);
+      expect(bodies.map(b => b.options.request.method)).toEqual(['GET', 'POST', 'PURGE', 'GET', 'GET']);
+      expect(bodies[1].options.request.body).toEqual({ mimeType: 'text/plain', text: 'hello' });
+      expect(bodies[3].options.request.headers).toEqual([{ name: 'X-A', value: '1' }]);
+      expect(bodies[4].options.request.headers).toEqual([{ name: 'X-A', value: '1' }]);
+      bodies.forEach(expectSafePost);
+    });
+
+    it('accepts a JSON body with its mimeType (control)', () => {
+      // A host caller could lose JSON requests by doing a text/plain-only body check, JSON bodies could be refused, resulting in broken API calls.
+      const out = JSON.parse(
+        validate(wrap(request({ method: 'POST', body: { mimeType: 'application/json', text: '{"a":1}' } }))),
+      );
+      expect(out.options.request.body).toEqual({ mimeType: 'application/json', text: '{"a":1}' });
+    });
+  });
+});
