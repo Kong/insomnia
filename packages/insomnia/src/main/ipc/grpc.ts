@@ -1,3 +1,5 @@
+import './grpc-struct-json';
+
 import { createFileRegistry, type DescMethodUnary, fromJson, toBinary } from '@bufbuild/protobuf';
 import {
   file_google_protobuf_descriptor,
