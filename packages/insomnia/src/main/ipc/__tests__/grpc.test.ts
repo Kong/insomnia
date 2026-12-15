@@ -8,7 +8,7 @@ import { services } from 'insomnia-data';
 import protobuf from 'protobufjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { loadMethodsFromReflection, metadataToResponseHeaders, relayStatus, writeProtoFileById } from '../grpc';
+import { loadMethodsFromReflection, relayStatus, writeProtoFileById } from '../grpc';
 
 vi.mock('grpc-reflection-js');
 vi.mock('@connectrpc/connect-node');
@@ -247,23 +247,6 @@ describe('loadMethodsFromReflection', () => {
   });
 });
 
-describe('metadataToResponseHeaders', () => {
-  it('flattens repeated values and keeps binary metadata as base64', () => {
-    const metadata = new Metadata();
-    metadata.set('x-ratelimit-limit-minute', '20');
-    metadata.add('multi', 'a');
-    metadata.add('multi', 'b');
-    metadata.add('x-bin', Buffer.from('hi'));
-
-    expect(metadataToResponseHeaders(metadata)).toEqual([
-      { name: 'x-ratelimit-limit-minute', value: '20' },
-      { name: 'multi', value: 'a' },
-      { name: 'multi', value: 'b' },
-      { name: 'x-bin', value: Buffer.from('hi').toString('base64') },
-    ]);
-  });
-});
-
 describe('relayStatus', () => {
   it('emits the converted trailers before status so the renderer sees the ACL headers first', () => {
     const calls: { channel: string; payload?: unknown }[] = [];
@@ -272,12 +255,20 @@ describe('relayStatus', () => {
     };
     const metadata = new Metadata();
     metadata.set('www-authenticate', 'Basic realm="kong"');
+    metadata.add('multi', 'a');
+    metadata.add('multi', 'b');
+    metadata.add('x-bin', Buffer.from('hi'));
     const status = { code: 16, details: 'Unauthorized', metadata };
 
     relayStatus(event, 'req-1', status);
 
     expect(calls.map(({ channel }) => channel)).toEqual(['grpc.trailers', 'grpc.status']);
-    expect(calls[0].payload).toEqual([{ name: 'www-authenticate', value: 'Basic realm="kong"' }]);
+    expect(calls[0].payload).toEqual([
+      { name: 'www-authenticate', value: 'Basic realm="kong"' },
+      { name: 'multi', value: 'a' },
+      { name: 'multi', value: 'b' },
+      { name: 'x-bin', value: 'aGk=' },
+    ]);
     expect(calls[1].payload).toBe(status);
   });
 });
