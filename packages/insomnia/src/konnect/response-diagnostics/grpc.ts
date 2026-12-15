@@ -20,25 +20,32 @@ import { buildRateLimitPluginEntry } from './rate-limiting';
  *     `"Unauthenticated"`. The HTTP body message never reaches a gRPC client.
  *   - Custom gateways may still use the HTTP messages as the gRPC message, so those are
  *     accepted as well.
+ *   - Kong's generic messages are not plugin-specific: any access plugin, or the upstream
+ *     service itself, can put the same pair on the wire. The pane therefore reports those
+ *     as an access restriction with candidate producers instead of naming one plugin.
  *   - grpc-js surfaces that pair as `StatusObject.code` / `StatusObject.details`, so
  *     the client never sees the HTTP status of a rejected upgrade call.
  * - Authentication plugins (`key-auth`, `basic-auth`, `jwt`, `hmac-auth`, `ldap-auth`)
  *   also answer 401 → 16, but always with a `WWW-Authenticate` response header.
  */
 
-export const GRPC_PERMISSION_DENIED = 7 as const;
-export const GRPC_RESOURCE_EXHAUSTED = 8 as const;
-export const GRPC_UNAUTHENTICATED = 16 as const;
+const GRPC_PERMISSION_DENIED = 7;
+const GRPC_RESOURCE_EXHAUSTED = 8;
+const GRPC_UNAUTHENTICATED = 16;
 
-/** `grpc-message` Kong writes for its own gRPC errors (`GRPC_MESSAGES` in kong/pdk/response.lua). */
-export const GRPC_PERMISSION_DENIED_MESSAGE = 'PermissionDenied';
-export const GRPC_UNAUTHENTICATED_MESSAGE = 'Unauthenticated';
+/** `grpc-message` Kong writes for every 403/401 it generates (`GRPC_MESSAGES` in kong/pdk/response.lua). */
+const GRPC_PERMISSION_DENIED_MESSAGE = 'PermissionDenied';
+const GRPC_UNAUTHENTICATED_MESSAGE = 'Unauthenticated';
 
 const ACL_PLUGINS = ['acl'];
+const ACCESS_PLUGIN_CANDIDATES = ['acl', 'other access plugins'];
 
-export interface GrpcAclObservation {
-  code: typeof GRPC_PERMISSION_DENIED | typeof GRPC_UNAUTHENTICATED;
+interface GrpcAclObservation {
+  code: number;
+  /** The `grpc-message` exactly as the response carried it. */
   message: string;
+  /** True for Kong's generic message; any access plugin or the upstream can produce it. */
+  genericMessage: boolean;
   headersUsed: string[];
 }
 
@@ -54,8 +61,9 @@ export function readGrpcAclObservation(
     (message === GRPC_PERMISSION_DENIED_MESSAGE || message === ACL_RESTRICTED_MESSAGE)
   ) {
     return {
-      code: GRPC_PERMISSION_DENIED,
-      message: ACL_RESTRICTED_MESSAGE,
+      code,
+      message,
+      genericMessage: message === GRPC_PERMISSION_DENIED_MESSAGE,
       headersUsed: ['gRPC status 7 (PERMISSION_DENIED)', `gRPC message ("${message}")`],
     };
   }
@@ -66,8 +74,9 @@ export function readGrpcAclObservation(
     readRawHeader(headers, 'WWW-Authenticate') === null
   ) {
     return {
-      code: GRPC_UNAUTHENTICATED,
-      message: ACL_UNAUTHORIZED_MESSAGE,
+      code,
+      message,
+      genericMessage: message === GRPC_UNAUTHENTICATED_MESSAGE,
       headersUsed: [
         'gRPC status 16 (UNAUTHENTICATED, no WWW-Authenticate header)',
         `gRPC message ("${message}")`,
@@ -78,14 +87,19 @@ export function readGrpcAclObservation(
   return null;
 }
 
-export function formatGrpcAclObservation(observation: GrpcAclObservation): string {
+function formatGrpcAclObservation(observation: GrpcAclObservation): string {
+  if (observation.genericMessage) {
+    const status =
+      observation.code === GRPC_UNAUTHENTICATED ? 'gRPC status 16, no WWW-Authenticate' : 'gRPC status 7';
+    return `Access restricted: ${observation.message} (${status}) — acl, another plugin, or the upstream service may have produced it`;
+  }
   if (observation.code === GRPC_UNAUTHENTICATED) {
     return 'Access restricted: Unauthorized — ACL requires an authenticated consumer (gRPC status 16)';
   }
   return `Access restricted: ${observation.message} (gRPC status 7)`;
 }
 
-export function buildGrpcAclPluginEntry(
+function buildGrpcAclPluginEntry(
   code: number,
   details?: string,
   headers: ResponseHeader[] = [],
@@ -96,11 +110,11 @@ export function buildGrpcAclPluginEntry(
   }
   return {
     id: 'acl',
-    title: 'ACL',
+    title: observation.genericMessage ? 'Access restriction' : 'ACL',
     detail: formatGrpcAclObservation(observation),
     source: 'status-and-trailers',
     headersUsed: observation.headersUsed,
-    supportedPlugins: ACL_PLUGINS,
+    supportedPlugins: observation.genericMessage ? ACCESS_PLUGIN_CANDIDATES : ACL_PLUGINS,
   };
 }
 
@@ -113,7 +127,6 @@ export function readGrpcResponsePluginEntries(
   code: number,
   details?: string,
   headers: ResponseHeader[] = [],
-  plugins: readonly ResponsePluginEntryId[] = RESPONSE_PLUGINS_BY_PROTOCOL.grpc,
 ): ResponsePluginEntry[] {
   const detectors: Record<ResponsePluginEntryId, () => ResponsePluginEntry | null> = {
     'rate-limiting': () => buildRateLimitPluginEntry(headers, code === GRPC_RESOURCE_EXHAUSTED ? 429 : 200),
@@ -123,9 +136,6 @@ export function readGrpcResponsePluginEntries(
 
   const entries: ResponsePluginEntry[] = [];
   for (const id of RESPONSE_PLUGINS_BY_PROTOCOL.grpc) {
-    if (!plugins.includes(id)) {
-      continue;
-    }
     const entry = detectors[id]();
     if (entry !== null) {
       entries.push(entry);

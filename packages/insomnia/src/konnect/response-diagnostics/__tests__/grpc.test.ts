@@ -59,7 +59,7 @@ describe('readGrpcResponsePluginEntries', () => {
     });
   });
 
-  it('includes the ACL entry for the PERMISSION_DENIED rejection message', () => {
+  it('reports the PERMISSION_DENIED rejection as an access restriction with candidates', () => {
     const entries = readGrpcResponsePluginEntries(
       7,
       'PermissionDenied',
@@ -78,60 +78,65 @@ describe('readGrpcResponsePluginEntries', () => {
       },
       {
         id: 'acl',
-        title: 'ACL',
-        detail: 'Access restricted: You cannot consume this service (gRPC status 7)',
+        title: 'Access restriction',
+        detail:
+          'Access restricted: PermissionDenied (gRPC status 7) — acl, another plugin, or the upstream service may have produced it',
         source: 'status-and-trailers',
         headersUsed: ['gRPC status 7 (PERMISSION_DENIED)', 'gRPC message ("PermissionDenied")'],
-        supportedPlugins: ['acl'],
+        supportedPlugins: ['acl', 'other access plugins'],
       },
     ]);
   });
 
-  it('includes the ACL entry for an UNAUTHENTICATED rejection without WWW-Authenticate', () => {
+  it('reports an UNAUTHENTICATED rejection without WWW-Authenticate as an access restriction', () => {
     const entries = readGrpcResponsePluginEntries(16, 'Unauthenticated');
 
     expect(entries).toEqual([
       {
         id: 'acl',
-        title: 'ACL',
-        detail: 'Access restricted: Unauthorized — ACL requires an authenticated consumer (gRPC status 16)',
+        title: 'Access restriction',
+        detail:
+          'Access restricted: Unauthenticated (gRPC status 16, no WWW-Authenticate) — acl, another plugin, or the upstream service may have produced it',
         source: 'status-and-trailers',
         headersUsed: [
           'gRPC status 16 (UNAUTHENTICATED, no WWW-Authenticate header)',
           'gRPC message ("Unauthenticated")',
         ],
-        supportedPlugins: ['acl'],
+        supportedPlugins: ['acl', 'other access plugins'],
       },
     ]);
   });
 });
 
 describe('readGrpcAclObservation legacy messages', () => {
-  it('still accepts the HTTP messages used by custom gateways', () => {
-    expect(readGrpcAclObservation(7, 'You cannot consume this service')?.code).toBe(7);
-    expect(readGrpcAclObservation(16, 'Unauthorized')?.code).toBe(16);
+  it('still accepts the HTTP messages used by custom gateways and keeps the ACL claim', () => {
+    expect(readGrpcAclObservation(7, 'You cannot consume this service')).toMatchObject({
+      code: 7,
+      message: 'You cannot consume this service',
+      genericMessage: false,
+    });
+    expect(readGrpcAclObservation(16, 'Unauthorized')).toMatchObject({
+      code: 16,
+      message: 'Unauthorized',
+      genericMessage: false,
+    });
+  });
+
+  it('keeps the message Kong actually sent, marked as generic', () => {
+    expect(readGrpcAclObservation(7, 'PermissionDenied')).toMatchObject({
+      message: 'PermissionDenied',
+      genericMessage: true,
+    });
+    expect(readGrpcAclObservation(16, 'Unauthenticated')).toMatchObject({
+      message: 'Unauthenticated',
+      genericMessage: true,
+    });
   });
 
   it('ignores UNAUTHENTICATED responses with WWW-Authenticate for the canonical message too', () => {
     expect(
       readGrpcAclObservation(16, 'Unauthenticated', headers(['WWW-Authenticate', 'Key realm="kong"'])),
     ).toBeNull();
-  });
-});
-
-describe('readGrpcResponsePluginEntries protocol gating', () => {
-  it('only reads the plugins allowed for the request protocol', () => {
-    const entries = readGrpcResponsePluginEntries(
-      7,
-      'PermissionDenied',
-      headers(
-        ['X-RateLimit-Limit-Minute', '20'],
-        ['Access-Control-Allow-Origin', 'https://app.example.com'],
-      ),
-      ['acl'],
-    );
-
-    expect(entries.map(entry => entry.id)).toEqual(['acl']);
   });
 });
 

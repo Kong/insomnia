@@ -265,14 +265,19 @@ describe('metadataToResponseHeaders', () => {
 });
 
 describe('relayStatus', () => {
-  it('emits trailers before status so the renderer sees the ACL headers first', () => {
-    const channels: string[] = [];
-    const event = { reply: (channel: string) => channels.push(channel) };
+  it('emits the converted trailers before status so the renderer sees the ACL headers first', () => {
+    const calls: { channel: string; payload?: unknown }[] = [];
+    const event = {
+      reply: (channel: string, _requestId: string, payload?: unknown) => calls.push({ channel, payload }),
+    };
     const metadata = new Metadata();
     metadata.set('www-authenticate', 'Basic realm="kong"');
+    const status = { code: 16, details: 'Unauthorized', metadata };
 
-    relayStatus(event, 'req-1', { code: 16, details: 'Unauthorized', metadata });
+    relayStatus(event, 'req-1', status);
 
-    expect(channels).toEqual(['grpc.trailers', 'grpc.status']);
+    expect(calls.map(({ channel }) => channel)).toEqual(['grpc.trailers', 'grpc.status']);
+    expect(calls[0].payload).toEqual([{ name: 'www-authenticate', value: 'Basic realm="kong"' }]);
+    expect(calls[1].payload).toBe(status);
   });
 });

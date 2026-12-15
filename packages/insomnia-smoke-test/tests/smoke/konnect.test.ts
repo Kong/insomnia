@@ -390,12 +390,6 @@ test.describe('Konnect plugin info', () => {
       page.getByRole('dialog', { name: 'The local encryption key is not available' }),
       async () => page.getByTestId('field-encryption-continue').click(),
     );
-    // A rejected gRPC call raises the existing app error dialog; dismiss it whenever it
-    // blocks an action so the response pane underneath stays reachable.
-    await page.addLocatorHandler(
-      page.getByRole('dialog').filter({ hasText: 'PERMISSION_DENIED' }),
-      async dialog => dialog.getByRole('button', { name: 'Ok' }).click(),
-    );
     const grpcPluginsRoute = {
       ...grpcRoute,
       id: 'route-grpc-plugins-e2e',
@@ -440,7 +434,9 @@ test.describe('Konnect plugin info', () => {
     await expect.soft(pane).toBeVisible({ timeout: 30_000 });
     await expect.soft(pane.getByText('16 of 20 left this minute')).toBeVisible();
     await expect.soft(pane.getByText('Allows: https://app.example.com')).toBeVisible();
-    await expect.soft(pane.getByText('Access restricted: You cannot consume this service (gRPC status 7)')).toBeVisible();
+    await expect
+      .soft(pane.getByText('Access restricted: PermissionDenied (gRPC status 7)'))
+      .toBeVisible();
     await pane.getByRole('button', { name: 'inferred' }).nth(2).focus();
     await expect.soft(page.getByRole('tooltip')).toContainText('Inferred from the gRPC status and trailers.');
   });
