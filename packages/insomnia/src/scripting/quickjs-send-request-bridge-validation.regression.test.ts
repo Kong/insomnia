@@ -114,6 +114,8 @@ describe('sendRequest bridge validation', () => {
         ),
       ],
       ['file url', wrap(request({ url: 'file:///etc/hosts' }))],
+      ['uppercase FILE url', wrap(request({ url: 'FILE:///etc/hosts' }))],
+      ['single-slash file url', wrap(request({ url: 'file:/etc/hosts' }))],
       ['CR/LF in method', wrap(request({ method: 'GET\r\nX-Evil: 1' }))],
       ['CR/LF in header value', wrap(request({ headers: [{ name: 'X-A', value: 'a\r\nX-Evil: 1' }] }))],
       ['CR/LF in cookie value', wrap(request({ cookies: [{ key: 'a', value: 'b\r\nX-Evil: 1' }] }))],
@@ -153,6 +155,33 @@ describe('sendRequest bridge validation', () => {
       const { env, fetchMock } = await run(wrapperScript(`insomnia.sendRequest(${JSON.stringify(url)})`));
       expect(fetchMock).not.toHaveBeenCalled();
       expect(env.error).toMatch(/http/i);
+    });
+
+    it.each([
+      'file:///etc/hosts',
+      'FILE:///etc/hosts',
+      'file:/etc/hosts',
+      'gopher://example.com/',
+      'ftp://example.com/x',
+    ])('rejects %s in the object form and the callback form with no fetch', async url => {
+      // A script could read a local file by doing an insomnia.sendRequest({ url }) or callback call with a file or other non-http(s) url, libcurl could open it, resulting in the file contents returned to the script.
+      const { env, fetchMock } = await run(`
+          try {
+            await insomnia.sendRequest({ url: ${JSON.stringify(url)} });
+            insomnia.environment.set('error', '');
+          } catch (e) {
+            insomnia.environment.set('error', String(e.message));
+          }
+          await new Promise(resolve => {
+            insomnia.sendRequest(${JSON.stringify(url)}, err => {
+              insomnia.environment.set('cbError', String(err));
+              resolve();
+            });
+          });
+        `);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(env.error).toMatch(/http/i);
+      expect(env.cbError).toMatch(/http/i);
     });
 
     it('never lets libcurl guess a protocol for a scheme-less ftp.* host', async () => {
