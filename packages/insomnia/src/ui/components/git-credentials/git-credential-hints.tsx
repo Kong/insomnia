@@ -9,7 +9,7 @@ import { isAzureDevOpsUrl } from '~/sync/git/url-utils';
  * Rendered as the Select's description slot so it is announced with the field.
  */
 export const NativeCredentialHint = () => (
-  <Text slot="description" className="mt-1 text-xs text-(--color-font-muted)">
+  <Text slot="description" className="mt-1 text-xs text-(--hl)">
     Uses local git. Git Credential Manager recommended.{' '}
     <LearnMoreLink href={docsGitCredentialManager} className="text-xs" />
   </Text>
@@ -24,7 +24,7 @@ export const AzureDevOpsUrlHint = ({ uri }: { uri: string }) => {
   }
 
   return (
-    <p className="mt-1 text-xs text-(--color-font-muted)">
+    <p className="mt-1 text-xs text-(--hl)">
       Azure DevOps: use the HTTPS clone URL. <LearnMoreLink href={docsGitAzureDevOps} className="text-xs" />
     </p>
   );
