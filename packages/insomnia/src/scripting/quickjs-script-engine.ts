@@ -6,6 +6,24 @@ import type { RequestContext } from '../../../insomnia-scripting-environment/src
 import { getQuickJSModule } from '../templating/sandbox/quickjs-runtime';
 import { CHAI_FACTORY_SOURCE } from '../templating/sandbox/vendored/chai.generated';
 
+// The QuickJS runtime's memory limit. It is not an effective cap on large host-pushed strings (a
+// script retained 8 x 10 MB response bodies under it, while one 40 MB body was rejected), so the
+// sendRequest bridge enforces the explicit response limits below before pushing anything into the VM.
+const SCRIPT_MEMORY_LIMIT_BYTES = 32 * 1024 * 1024;
+// The runtime's stack cap (see the comment where it is applied). Measured: lowering it to 64 KB makes
+// QuickJS's own overflow check win for a deeply nested JSON.parse, but cuts plain guest recursion
+// from ~1480 to ~370 frames, so the nesting guard below is what protects `response.json()` instead.
+const SCRIPT_MAX_STACK_BYTES = 256 * 1024;
+// Deepest JSON nesting `response.json()` will hand to the native parser. Past roughly 8000 levels the
+// native parse overflows the host WASM stack and can neither be interrupted by the script timeout
+// nor fail cleanly, so deeper bodies are rejected by an iterative scan before any recursive parse.
+const MAX_JSON_NESTING_DEPTH = 1000;
+
+// Largest single response envelope (the JSON string handed to the guest) the bridge will push.
+const MAX_RESPONSE_ENVELOPE_CHARS = SCRIPT_MEMORY_LIMIT_BYTES / 4;
+// Total envelope size the bridge will push across all sendRequest calls of one script run.
+const MAX_RESPONSE_TOTAL_CHARS = SCRIPT_MEMORY_LIMIT_BYTES / 2;
+
 /**
  * The actual QuickJS execution engine — creates a fresh VM, bridges in the minimal API surface, runs
  * the script, and tears the VM down. Runs wherever it's called from (today: inside
@@ -77,14 +95,14 @@ export const runScriptInQuickJs = async ({
   let requestTestResults: RequestContext['requestTestResults'];
 
   try {
-    vm.runtime.setMemoryLimit(32 * 1024 * 1024);
+    vm.runtime.setMemoryLimit(SCRIPT_MEMORY_LIMIT_BYTES);
     // Without an explicit cap, unbounded guest recursion overflows the *host* WASM call stack
     // before QuickJS's own bytecode-level depth check can catch it — that surfaces as an uncatchable
     // host RangeError instead of a normal script error, and leaves the runtime's GC state
     // inconsistent enough that the `vm.dispose()` below then aborts on a fatal internal assertion.
     // 256KB reliably lets QuickJS's own check win first (verified empirically) while still allowing
     // several hundred levels of legitimate recursion.
-    vm.runtime.setMaxStackSize(256 * 1024);
+    vm.runtime.setMaxStackSize(SCRIPT_MAX_STACK_BYTES);
 
     installConsole(vm, scriptConsole);
     installKeyValueBridge(vm, '__envGet', '__envSet', environmentData);
@@ -196,6 +214,25 @@ globalThis.insomnia = {
           headers: normalizeHeaders(request.headers ?? request.header),
           body: request.body !== undefined ? { mimeType: 'text/plain', text: String(request.body) } : undefined,
         };
+    // Iterative (no recursion) scan of a JSON text's bracket nesting, skipping string contents.
+    const assertJsonNestingWithinLimit = (text) => {
+      let depth = 0;
+      let inString = false;
+      for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        if (inString) {
+          if (c === 92) { i++; } else if (c === 34) { inString = false; }
+        } else if (c === 34) {
+          inString = true;
+        } else if (c === 91 || c === 123) {
+          if (++depth > ${MAX_JSON_NESTING_DEPTH}) {
+            throw new Error('Response JSON is nested too deeply (limit ${MAX_JSON_NESTING_DEPTH} levels)');
+          }
+        } else if (c === 93 || c === 125) {
+          depth--;
+        }
+      }
+    };
     const bodyJson = JSON.stringify({ options: { request: normalized } });
     const promise = rawSendRequest(bodyJson).then((envelopeJson) => {
       const envelope = JSON.parse(envelopeJson);
@@ -209,7 +246,10 @@ globalThis.insomnia = {
         headers: result.headers,
         body: result.body,
         responseTime: result.responseTime,
-        json: () => JSON.parse(result.body),
+        json: () => {
+          assertJsonNestingWithinLimit(result.body);
+          return JSON.parse(result.body);
+        },
         text: () => result.body,
       };
     });
@@ -582,6 +622,7 @@ const createBridgeCalls = () => {
 
 /** Registers the async `__sendRequest(bodyJson)` bridge backing `insomnia.sendRequest()` in BOOTSTRAP. */
 const installSendRequestBridge = (vm: QuickJSContext, calls: BridgeCalls, authToken?: string): void => {
+  let totalResponseChars = 0;
   const fn = vm.newFunction('__sendRequest', bodyHandle => {
     const bodyJson = vm.getString(bodyHandle);
     const call: BridgeCall = { deferred: vm.newPromise(), controller: new AbortController() };
@@ -592,8 +633,23 @@ const installSendRequestBridge = (vm: QuickJSContext, calls: BridgeCalls, authTo
     // installHostBridge, the proven-working equivalent for the template-tag sandbox.
     Promise.resolve()
       .then(() => sendRequestViaFetch(bodyJson, call.controller.signal, authToken))
+      .then(value => {
+        // Checked before anything is pushed into the VM; an over-limit response rejects the script's
+        // promise instead, via the same `{ ok: false, error }` envelope as any other failure.
+        const envelope = JSON.stringify({ ok: true, value });
+        if (envelope.length > MAX_RESPONSE_ENVELOPE_CHARS) {
+          throw new Error(`sendRequest: response is too large (limit ${MAX_RESPONSE_ENVELOPE_CHARS} characters)`);
+        }
+        if (totalResponseChars + envelope.length > MAX_RESPONSE_TOTAL_CHARS) {
+          throw new Error(
+            `sendRequest: the script's total response size exceeds the limit (${MAX_RESPONSE_TOTAL_CHARS} characters)`,
+          );
+        }
+        totalResponseChars += envelope.length;
+        return envelope;
+      })
       .then(
-        value => settleCall(vm, calls, call, JSON.stringify({ ok: true, value })),
+        envelope => settleCall(vm, calls, call, envelope),
         err =>
           settleCall(
             vm,
