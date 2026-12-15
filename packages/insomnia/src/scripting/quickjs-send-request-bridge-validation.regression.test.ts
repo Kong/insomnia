@@ -73,6 +73,44 @@ const wrapperScript = (callExpr: string) => `
   }
 `;
 
+// Every protocol the bundled libcurl speaks, plus case/format variants, and non-HTTP lookalikes.
+const NON_HTTP_URLS = [
+  'file:///etc/hosts',
+  'FILE:///etc/hosts',
+  'File:///etc/hosts',
+  'file:/etc/hosts',
+  'gopher://example.com/',
+  'GoPher://example.com/',
+  'gophers://example.com/',
+  'dict://example.com/d:x',
+  'ftp://example.com/x',
+  'FTP://example.com/x',
+  ' ftp://example.com/x',
+  '\tftp://example.com/x',
+  'ftp://user:pw@example.com/',
+  'ftps://example.com/x',
+  'sftp://example.com/x',
+  'scp://example.com/x',
+  'ldap://example.com/',
+  'ldaps://example.com/',
+  'smtp://example.com/',
+  'smtps://example.com/',
+  'imap://example.com/',
+  'imaps://example.com/',
+  'pop3://example.com/',
+  'pop3s://example.com/',
+  'rtsp://example.com/',
+  'mqtt://example.com/',
+  'smb://example.com/share',
+  'smbs://example.com/share',
+  'telnet://example.com/',
+  'tftp://example.com/x',
+  'ws://example.com/',
+  'wss://example.com/',
+  'data:text/plain,x',
+  'about:blank',
+];
+
 const request = (over: Record<string, unknown>) => ({
   url: 'https://example.com',
   method: 'GET',
@@ -113,9 +151,7 @@ describe('sendRequest bridge validation', () => {
           }),
         ),
       ],
-      ['file url', wrap(request({ url: 'file:///etc/hosts' }))],
-      ['uppercase FILE url', wrap(request({ url: 'FILE:///etc/hosts' }))],
-      ['single-slash file url', wrap(request({ url: 'file:/etc/hosts' }))],
+      ...NON_HTTP_URLS.map(url => [`non-http url ${JSON.stringify(url)}`, wrap(request({ url }))] as const),
       ['CR/LF in method', wrap(request({ method: 'GET\r\nX-Evil: 1' }))],
       ['CR/LF in header value', wrap(request({ headers: [{ name: 'X-A', value: 'a\r\nX-Evil: 1' }] }))],
       ['CR/LF in cookie value', wrap(request({ cookies: [{ key: 'a', value: 'b\r\nX-Evil: 1' }] }))],
@@ -139,31 +175,14 @@ describe('sendRequest bridge validation', () => {
   });
 
   describe('url scheme', () => {
-    it.each([
-      'file:///etc/hosts',
-      'FILE:///etc/hosts',
-      'File:///etc/hosts',
-      'file:/etc/hosts',
-      'gopher://example.com/',
-      'dict://example.com/d:x',
-      'ftp://example.com/x',
-      'sftp://example.com/x',
-      'ldap://example.com/',
-      'smtp://example.com/',
-    ])('rejects %s with no fetch', async url => {
+    it.each(NON_HTTP_URLS)('rejects %s with no fetch', async url => {
       // A script could read a local file or reach a non-HTTP service by calling insomnia.sendRequest with a non-http(s) url, which libcurl would open, resulting in the file contents or service reply returned as the response body.
       const { env, fetchMock } = await run(wrapperScript(`insomnia.sendRequest(${JSON.stringify(url)})`));
       expect(fetchMock).not.toHaveBeenCalled();
       expect(env.error).toMatch(/http/i);
     });
 
-    it.each([
-      'file:///etc/hosts',
-      'FILE:///etc/hosts',
-      'file:/etc/hosts',
-      'gopher://example.com/',
-      'ftp://example.com/x',
-    ])('rejects %s in the object form and the callback form with no fetch', async url => {
+    it.each(NON_HTTP_URLS)('rejects %s in the object form and the callback form with no fetch', async url => {
       // A script could read a local file by doing an insomnia.sendRequest({ url }) or callback call with a file or other non-http(s) url, libcurl could open it, resulting in the file contents returned to the script.
       const { env, fetchMock } = await run(`
           try {
@@ -190,13 +209,21 @@ describe('sendRequest bridge validation', () => {
       posted(fetchMock).forEach(expectSafePost);
     });
 
+    it('never lets javascript:1 leave as a non-http url', async () => {
+      // A script could send a non-http url by doing an insomnia.sendRequest call with javascript:1, which reads as host:port, the url could reach libcurl unchanged, resulting in a non-HTTP request leaving the app.
+      const { fetchMock } = await run(wrapperScript(`insomnia.sendRequest('javascript:1')`));
+      posted(fetchMock).forEach(expectSafePost);
+    });
+
     it('accepts http and https urls (control)', async () => {
       // A script could be blocked from ordinary requests by doing an over-broad url check, legitimate http(s) calls could fail, resulting in broken scripts.
       const { fetchMock } = await run(`
         await insomnia.sendRequest('http://example.com/a');
         await insomnia.sendRequest('HTTPS://example.com/b');
+        await insomnia.sendRequest('HTTP://example.com/c');
+        await insomnia.sendRequest('Https://example.com/d');
       `);
-      expect(posted(fetchMock)).toHaveLength(2);
+      expect(posted(fetchMock)).toHaveLength(4);
     });
   });
 
