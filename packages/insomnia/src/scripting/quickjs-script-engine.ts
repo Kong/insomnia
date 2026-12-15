@@ -283,9 +283,22 @@ globalThis.__task = (async () => {
 
 /** Reads back `requestTestResults` built up by insomnia.test() during the run. */
 const readTestResults = (vm: QuickJSContext): RequestContext['requestTestResults'] => {
-  const handle = vm.getProp(vm.global, '__testResults');
-  const results: unknown = vm.dump(handle);
-  handle.dispose();
+  // Serialized inside the VM, not with `vm.dump`: `__testResults` is an ordinary VM global a script
+  // can replace with a value that cannot be serialized (e.g. a cycle). `vm.dump` throws on that after
+  // leaving VM state allocated, so `vm.dispose()` then aborts on `JS_FreeRuntime`'s empty-GC-list
+  // assertion. The guest-side try/catch turns it into `null`, which fails the shape check below.
+  const handle = vm.unwrapResult(
+    vm.evalCode(
+      `(() => { try { const s = JSON.stringify(globalThis.__testResults); return typeof s === 'string' ? s : null; } catch { return null; } })()`,
+      '<read-test-results>',
+    ),
+  );
+  let results: unknown;
+  try {
+    results = vm.typeof(handle) === 'string' ? JSON.parse(vm.getString(handle)) : undefined;
+  } finally {
+    handle.dispose();
+  }
   // `__testResults` is an ordinary VM global, so a script can overwrite it. Check the shape here, on
   // the host side, before it reaches network.ts (which maps over it) and the Test Results pane.
   // `testCase` is not type-checked: insomnia.test() records the name it is given unchanged, as the
