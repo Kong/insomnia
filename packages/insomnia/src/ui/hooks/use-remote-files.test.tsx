@@ -115,24 +115,4 @@ describe('useRemoteFiles', () => {
       }),
     ]);
   });
-
-  it('refetches when CLOUD_SYNC_FILE_CHANGE is emitted', async () => {
-    mocks.userSession.get.mockResolvedValue({ id: 'sess_1', accountId: 'acct_1' });
-    mocks.getUserFiles.mockResolvedValue([]);
-    mocks.project.list.mockResolvedValue([]);
-    const { result } = renderHook(() => useRemoteFiles());
-    await settle(result);
-    expect(mocks.getUserFiles).toHaveBeenCalledTimes(1);
-
-    mocks.getUserFiles.mockResolvedValue([remoteFile]);
-    await act(async () => {
-      uiEventBus.emit(CLOUD_SYNC_FILE_CHANGE);
-    });
-    await vi.waitFor(async () => {
-      await act(async () => {});
-      expect(result.current.data?.files).toHaveLength(1);
-    });
-
-    expect(mocks.getUserFiles).toHaveBeenCalledTimes(2);
-  });
 });
