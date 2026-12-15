@@ -16,14 +16,14 @@ const remoteBackendProjectsKey = (organizationId: string) => ['remote-backend-pr
 
 const remoteFilesKey = (accountId: string) => ['remote-files', accountId] as const;
 
-export interface CommandRemoteItem<TItem> {
+interface CommandRemoteItem<TItem> {
   id: string;
+  workspaceId: string;
   url: string;
   pullUrl: string;
   name: string;
   organizationName: string;
   projectName: string;
-  workspaceName?: string;
   item: TItem;
 }
 
@@ -78,17 +78,8 @@ async function fetchRemoteFiles() {
 }
 
 export function useRemoteFiles() {
-  const queryClient = useServerDataQueryClient();
   const { userSession } = useRootLoaderData()!;
   const accountId = userSession.accountId;
-
-  useEffect(() => {
-    // CLOUD_SYNC_FILE_CHANGE emitted by the pull-remote-file / delete-remote-file sync actions and by remote SSE changes) invalidates it.
-    // The subscription lives here because the palette is the only consumer.
-    return uiEventBus.on(CLOUD_SYNC_FILE_CHANGE, () => {
-      queryClient.invalidateQueries({ queryKey: remoteFilesKey(accountId) });
-    });
-  }, [queryClient, accountId]);
 
   return useServerQuery({
     queryKey: remoteFilesKey(accountId),
