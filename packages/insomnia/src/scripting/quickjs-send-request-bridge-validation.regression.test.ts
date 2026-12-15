@@ -179,7 +179,7 @@ describe('sendRequest bridge validation', () => {
       // A script could read a local file or reach a non-HTTP service by calling insomnia.sendRequest with a non-http(s) url, which libcurl would open, resulting in the file contents or service reply returned as the response body.
       const { env, fetchMock } = await run(wrapperScript(`insomnia.sendRequest(${JSON.stringify(url)})`));
       expect(fetchMock).not.toHaveBeenCalled();
-      expect(env.error).toMatch(/http/i);
+      expect(env.error).toMatch(/sendRequest/i);
     });
 
     it.each(NON_HTTP_URLS)('rejects %s in the object form and the callback form with no fetch', async url => {
@@ -199,8 +199,8 @@ describe('sendRequest bridge validation', () => {
           });
         `);
       expect(fetchMock).not.toHaveBeenCalled();
-      expect(env.error).toMatch(/http/i);
-      expect(env.cbError).toMatch(/http/i);
+      expect(env.error).toMatch(/sendRequest/i);
+      expect(env.cbError).toMatch(/sendRequest/i);
     });
 
     it('never lets libcurl guess a protocol for a scheme-less ftp.* host', async () => {
