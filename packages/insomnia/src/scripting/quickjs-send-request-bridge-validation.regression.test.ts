@@ -55,11 +55,23 @@ const run = async (script: string) => {
   return { fetchMock, env: result.environment.data as Record<string, unknown> };
 };
 
-// Calls the raw bridge global when a script can see it, else records that it is gone.
+// Hands the host a hand-built payload through the real wrapper: the wrapper serializes its request with
+// JSON.stringify and passes the string to the hidden bridge, so a script can swap that one call. Records
+// the error message the script observes, if any.
 const rawCallScript = (payload: unknown) => `
-  insomnia.environment.set('rawType', typeof __sendRequest);
-  if (typeof __sendRequest === 'function') {
-    await __sendRequest(${JSON.stringify(JSON.stringify(payload))});
+  const realStringify = JSON.stringify;
+  let pending;
+  try {
+    JSON.stringify = () => ${JSON.stringify(JSON.stringify(payload))};
+    pending = insomnia.sendRequest('https://example.com');
+  } finally {
+    JSON.stringify = realStringify;
+  }
+  try {
+    await pending;
+    insomnia.environment.set('error', '');
+  } catch (e) {
+    insomnia.environment.set('error', String(e.message));
   }
 `;
 
@@ -137,7 +149,38 @@ describe('sendRequest bridge validation', () => {
       expect(posted(fetchMock)).toHaveLength(1);
     });
 
-    it.each([
+    it('posts exactly the rebuilt payload for a valid hand-built request (control)', async () => {
+      // A script could hand the bridge a payload by doing a swap of the wrapper's JSON.stringify, a valid request could still be sent, resulting in a post that proves the harness can observe a leak.
+      const { env, fetchMock } = await run(rawCallScript(wrap(request({ url: 'https://example.com/ok' }))));
+      expect(env.error).toBe('');
+      expect(posted(fetchMock)).toEqual([
+        { options: { request: { url: 'https://example.com/ok', method: 'GET', headers: [] } } },
+      ]);
+    });
+
+    it('posts a hand-built body only as its rebuilt allowlisted shape (control)', async () => {
+      // A script could hand the bridge a payload with a body by doing a swap of the wrapper's JSON.stringify, the body could be forwarded, resulting in a post that proves body fields are rebuilt.
+      const { env, fetchMock } = await run(
+        rawCallScript(
+          wrap(request({ method: 'POST', headers: [{ name: 'X-A', value: 'caf\u00E9' }], body: { text: 'x' } })),
+        ),
+      );
+      expect(env.error).toBe('');
+      expect(posted(fetchMock)).toEqual([
+        {
+          options: {
+            request: {
+              url: 'https://example.com',
+              method: 'POST',
+              headers: [{ name: 'X-A', value: 'caf\u00E9' }],
+              body: { text: 'x' },
+            },
+          },
+        },
+      ]);
+    });
+
+    it.each<[string, unknown, RegExp]>([
       [
         'extra request fields',
         wrap(
@@ -150,13 +193,34 @@ describe('sendRequest bridge validation', () => {
             suppressUserAgent: true,
           }),
         ),
+        /unsupported request field\(s\): cookies, cookieJar, settingFollowRedirects/,
       ],
-      ...NON_HTTP_URLS.map(url => [`non-http url ${JSON.stringify(url)}`, wrap(request({ url }))] as const),
-      ['CR/LF in method', wrap(request({ method: 'GET\r\nX-Evil: 1' }))],
-      ['CR/LF in header value', wrap(request({ headers: [{ name: 'X-A', value: 'a\r\nX-Evil: 1' }] }))],
-      ['CR/LF in cookie value', wrap(request({ cookies: [{ key: 'a', value: 'b\r\nX-Evil: 1' }] }))],
-      ['caCertficatePath', wrap(request({}), { caCertficatePath: '/etc/ssl/some.pem' })],
-      ['extra top-level keys', { options: { request: request({}) }, other: 1 }],
+      ...NON_HTTP_URLS.map((url): [string, unknown, RegExp] => [
+        `non-http url ${JSON.stringify(url)}`,
+        wrap(request({ url })),
+        /sendRequest: (only http: and https: urls are supported|url must be a string without control characters)/,
+      ]),
+      ['CR/LF in method', wrap(request({ method: 'GET\r\nX-Evil: 1' })), /method must be a valid HTTP token/],
+      [
+        'CR/LF in header value',
+        wrap(request({ headers: [{ name: 'X-A', value: 'a\r\nX-Evil: 1' }] })),
+        /header values must be strings without control characters/,
+      ],
+      [
+        'CR/LF in cookie value',
+        wrap(request({ cookies: [{ key: 'a', value: 'b\r\nX-Evil: 1' }] })),
+        /unsupported request field\(s\): cookies/,
+      ],
+      [
+        'caCertficatePath',
+        wrap(request({}), { caCertficatePath: '/etc/ssl/some.pem' }),
+        /unsupported option field\(s\): caCertficatePath/,
+      ],
+      [
+        'extra top-level keys',
+        { options: { request: request({}) }, other: 1 },
+        /unsupported top-level field\(s\): other/,
+      ],
       [
         'multipart file body',
         wrap(
@@ -165,12 +229,14 @@ describe('sendRequest bridge validation', () => {
             body: { mimeType: 'multipart/form-data', params: [{ name: 'f', type: 'file', fileName: '/etc/hosts' }] },
           }),
         ),
+        /only supports a text request body/,
       ],
-    ])('cannot be used to post %s to the network layer', async (_name, payload) => {
-      // A script could send an unchecked request by doing a direct call to the raw __sendRequest global with a hand-built payload, the network layer could receive fields the wrapper never sets, resulting in host-controlled options being overridden.
+    ])('cannot be used to post %s to the network layer', async (_name, payload, expectedError) => {
+      // A script could send an unchecked request by swapping the wrapper's JSON.stringify to hand the bridge a hand-built payload, the network layer could receive fields the wrapper never sets, resulting in host-controlled options being overridden.
       const { env, fetchMock } = await run(rawCallScript(payload));
-      expect(env.rawType).toBe('undefined');
-      posted(fetchMock).forEach(expectSafePost);
+      expect(posted(fetchMock)).toEqual([]);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(env.error).toMatch(expectedError);
     });
   });
 
@@ -205,14 +271,22 @@ describe('sendRequest bridge validation', () => {
 
     it('never lets libcurl guess a protocol for a scheme-less ftp.* host', async () => {
       // A script could reach an FTP server by calling insomnia.sendRequest with the scheme-less url ftp.example.com, which libcurl would guess as ftp from the host prefix, resulting in a non-HTTP request leaving the app.
-      const { fetchMock } = await run(wrapperScript(`insomnia.sendRequest('ftp.example.com')`));
-      posted(fetchMock).forEach(expectSafePost);
+      const { env, fetchMock } = await run(wrapperScript(`insomnia.sendRequest('ftp.example.com')`));
+      expect(env.error).toBe('');
+      const bodies = posted(fetchMock);
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0].options.request.url).toBe('http://ftp.example.com');
+      bodies.forEach(expectSafePost);
     });
 
     it('never lets javascript:1 leave as a non-http url', async () => {
       // A script could send a non-http url by doing an insomnia.sendRequest call with javascript:1, which reads as host:port, the url could reach libcurl unchanged, resulting in a non-HTTP request leaving the app.
-      const { fetchMock } = await run(wrapperScript(`insomnia.sendRequest('javascript:1')`));
-      posted(fetchMock).forEach(expectSafePost);
+      const { env, fetchMock } = await run(wrapperScript(`insomnia.sendRequest('javascript:1')`));
+      expect(env.error).toBe('');
+      const bodies = posted(fetchMock);
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0].options.request.url).toBe('http://javascript:1');
+      bodies.forEach(expectSafePost);
     });
 
     it('accepts http and https urls (control)', async () => {
@@ -332,19 +406,47 @@ describe('sendRequest bridge validation', () => {
   });
 
   describe('CR/LF in request parts', () => {
+    it('posts a clean request through the same call shapes (control)', async () => {
+      // A script could be blocked from ordinary headers by doing an over-broad CR/LF check, clean requests could fail, resulting in broken scripts.
+      const { env, fetchMock } = await run(
+        wrapperScript(`insomnia.sendRequest({ url: 'https://example.com', method: 'GET', headers: { 'X-A': 'a b' } })`),
+      );
+      expect(env.error).toBe('');
+      expect(posted(fetchMock)).toEqual([
+        {
+          options: {
+            request: { url: 'https://example.com', method: 'GET', headers: [{ name: 'X-A', value: 'a b' }] },
+          },
+        },
+      ]);
+    });
+
     it.each([
-      ['method', `insomnia.sendRequest({ url: 'https://example.com', method: 'GET\\r\\nX-Evil: 1' })`],
-      ['header name', `insomnia.sendRequest({ url: 'https://example.com', headers: { 'X-A\\r\\nX-Evil': '1' } })`],
-      ['header value', `insomnia.sendRequest({ url: 'https://example.com', headers: { 'X-A': 'a\\r\\nX-Evil: 1' } })`],
+      [
+        'method',
+        `insomnia.sendRequest({ url: 'https://example.com', method: 'GET\\r\\nX-Evil: 1' })`,
+        /method must be a valid HTTP token/,
+      ],
+      [
+        'header name',
+        `insomnia.sendRequest({ url: 'https://example.com', headers: { 'X-A\\r\\nX-Evil': '1' } })`,
+        /header names must be valid HTTP tokens/,
+      ],
+      [
+        'header value',
+        `insomnia.sendRequest({ url: 'https://example.com', headers: { 'X-A': 'a\\r\\nX-Evil: 1' } })`,
+        /header values must be strings without control characters/,
+      ],
       [
         'header value (array form)',
         `insomnia.sendRequest({ url: 'https://example.com', header: [{ key: 'X-A', value: 'a\\nb' }] })`,
+        /header values must be strings without control characters/,
       ],
-    ])('rejects CR/LF in %s with no fetch', async (_name, call) => {
+    ])('rejects CR/LF in %s with no fetch', async (_name, call, expectedError) => {
       // A script could inject extra HTTP headers by doing a insomnia.sendRequest call with CR/LF inside a method or header, libcurl could write it onto the wire, resulting in forged headers or a smuggled second request.
       const { env, fetchMock } = await run(wrapperScript(call));
       expect(fetchMock).not.toHaveBeenCalled();
-      expect(env.error).not.toBe('');
+      expect(env.error).toMatch(expectedError);
     });
   });
 
