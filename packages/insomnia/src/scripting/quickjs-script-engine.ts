@@ -365,10 +365,12 @@ const SEND_REQUEST_ALLOWED_PROTOCOLS = ['http:', 'https:'];
 const SEND_REQUEST_UNSUPPORTED_BODY_MIME_TYPES = ['multipart/form-data', 'application/x-www-form-urlencoded'];
 // RFC 7230 token, used for methods and header names.
 const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-const CONTROL_CHARS = /[\r\n\0]/;
 // C0 controls, DEL, C1 controls and the Unicode line/paragraph separators.
 // eslint-disable-next-line no-control-regex
-const URL_FORBIDDEN_CHARS = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/;
+const FORBIDDEN_CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/;
+// Same set, but a horizontal tab is legal inside a header value.
+// eslint-disable-next-line no-control-regex
+const HEADER_VALUE_FORBIDDEN_CHARS = /[\u0000-\u0008\u000A-\u001F\u007F-\u009F\u2028\u2029]/;
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -381,7 +383,7 @@ const assertOnlyKeys = (value: Record<string, unknown>, allowed: string[], what:
 };
 
 const validateSendRequestUrl = (url: unknown): string => {
-  if (typeof url !== 'string' || URL_FORBIDDEN_CHARS.test(url)) {
+  if (typeof url !== 'string' || FORBIDDEN_CONTROL_CHARS.test(url)) {
     throw new Error('sendRequest: url must be a string without control characters');
   }
   // A scheme without "//" (e.g. `file:/x`) would get a default protocol prepended and read as a host.
@@ -440,8 +442,8 @@ export const validateSendRequestPayload = (requestBodyJson: string): string => {
     if (typeof name !== 'string' || !HTTP_TOKEN.test(name)) {
       throw new Error('sendRequest: header names must be valid HTTP tokens');
     }
-    if (typeof value !== 'string' || CONTROL_CHARS.test(value)) {
-      throw new Error('sendRequest: header values must be strings without CR, LF or NUL');
+    if (typeof value !== 'string' || HEADER_VALUE_FORBIDDEN_CHARS.test(value)) {
+      throw new Error('sendRequest: header values must be strings without control characters');
     }
     return { name, value };
   });
@@ -465,8 +467,8 @@ export const validateSendRequestPayload = (requestBodyJson: string): string => {
     }
     const { mimeType, text } = body;
     if (mimeType !== undefined) {
-      if (typeof mimeType !== 'string' || CONTROL_CHARS.test(mimeType)) {
-        throw new Error('sendRequest: body mimeType must be a string without CR, LF or NUL');
+      if (typeof mimeType !== 'string' || FORBIDDEN_CONTROL_CHARS.test(mimeType)) {
+        throw new Error('sendRequest: body mimeType must be a string without control characters');
       }
       if (SEND_REQUEST_UNSUPPORTED_BODY_MIME_TYPES.includes(mimeType.split(';')[0].trim().toLowerCase())) {
         throw new Error(unsupportedMessage);

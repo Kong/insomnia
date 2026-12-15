@@ -259,6 +259,78 @@ describe('sendRequest bridge validation', () => {
     });
   });
 
+  describe('control characters in method, header and mimeType values', () => {
+    const BAD_CHARS = [
+      '\u0001',
+      '\u000B',
+      '\u000C',
+      '\u001C',
+      '\u007F',
+      '\u0085',
+      '\u2028',
+      '\u2029',
+      '\r',
+      '\n',
+      '\0',
+    ];
+    const label = (c: string) => `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`;
+    const validate = (payload: unknown) => (engine as any).validateSendRequestPayload(JSON.stringify(payload));
+
+    // A script could put a control character into a method, header or mimeType by doing an insomnia.sendRequest call with it, the host could forward it to libcurl unchecked, resulting in a request line or header that other software reads differently.
+    it.each(BAD_CHARS.map(c => [label(c), c] as const))('rejects %s in the method with no fetch', async (_l, c) => {
+      const { env, fetchMock } = await run(
+        wrapperScript(
+          `insomnia.sendRequest({ url: 'https://example.com', method: 'GE${JSON.stringify(c).slice(1, -1)}T' })`,
+        ),
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(env.error).toMatch(/method/);
+      expect(() => validate(wrap(request({ method: `GE${c}T` })))).toThrow(/method/);
+    });
+
+    it.each(BAD_CHARS.map(c => [label(c), c] as const))('rejects %s in a header value with no fetch', async (_l, c) => {
+      const { env, fetchMock } = await run(
+        wrapperScript(
+          `insomnia.sendRequest({ url: 'https://example.com', headers: { 'X-A': 'a${JSON.stringify(c).slice(1, -1)}b' } })`,
+        ),
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(env.error).toMatch(/header values/);
+      expect(() => validate(wrap(request({ headers: [{ name: 'X-A', value: `a${c}b` }] })))).toThrow(/header values/);
+    });
+
+    it.each(BAD_CHARS.map(c => [label(c), c] as const))('rejects %s in a header name with no fetch', async (_l, c) => {
+      const { env, fetchMock } = await run(
+        wrapperScript(
+          `insomnia.sendRequest({ url: 'https://example.com', headers: { 'X-A${JSON.stringify(c).slice(1, -1)}B': '1' } })`,
+        ),
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(env.error).toMatch(/header names/);
+      expect(() => validate(wrap(request({ headers: [{ name: `X-A${c}B`, value: '1' }] })))).toThrow(/header names/);
+    });
+
+    it.each(BAD_CHARS.map(c => [label(c), c] as const))('rejects %s in the body mimeType', (_l, c) => {
+      expect(() =>
+        validate(wrap(request({ method: 'POST', body: { mimeType: `text/${c}plain`, text: 'x' } }))),
+      ).toThrow(/mimeType/);
+    });
+
+    it('accepts a tab and non-ASCII text in a header value (control)', () => {
+      // A host caller could lose legitimate headers by doing an over-strict value check, a tab or UTF-8 text could be refused, resulting in broken API calls.
+      const out = JSON.parse(validate(wrap(request({ headers: [{ name: 'X-A', value: 'caf\u00E9\tok' }] }))));
+      expect(out.options.request.headers).toEqual([{ name: 'X-A', value: 'caf\u00E9\tok' }]);
+    });
+
+    it('accepts non-ASCII text in the mimeType (control)', () => {
+      // A host caller could lose legitimate bodies by doing an over-strict mimeType check, UTF-8 text in a parameter could be refused, resulting in broken API calls.
+      const out = JSON.parse(
+        validate(wrap(request({ method: 'POST', body: { mimeType: 'text/plain; x=café', text: 'x' } }))),
+      );
+      expect(out.options.request.body.mimeType).toBe('text/plain; x=café');
+    });
+  });
+
   describe('CR/LF in request parts', () => {
     it.each([
       ['method', `insomnia.sendRequest({ url: 'https://example.com', method: 'GET\\r\\nX-Evil: 1' })`],
