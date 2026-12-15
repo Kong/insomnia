@@ -429,6 +429,11 @@ test.describe('Konnect plugin info', () => {
     // Load the method from server reflection before sending.
     await page.getByTestId('button-server-reflection').click();
     await page.getByRole('button', { name: 'Send' }).click();
+    // The rejected call opens the app error dialog, which makes the rest of the app inert until
+    // it is dismissed; the pane assertions and the tooltip below need the app interactive again.
+    const errorDialog = page.getByRole('dialog').filter({ hasText: 'PERMISSION_DENIED' });
+    await expect.soft(errorDialog).toBeVisible();
+    await errorDialog.getByRole('button', { name: 'Ok' }).click();
 
     const pane = page.getByTestId('konnect-plugins-pane');
     await expect.soft(pane).toBeVisible({ timeout: 30_000 });
