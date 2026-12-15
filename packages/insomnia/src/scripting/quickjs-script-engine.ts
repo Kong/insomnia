@@ -301,14 +301,15 @@ const readTestResults = (vm: QuickJSContext): RequestContext['requestTestResults
   }
   // `__testResults` is an ordinary VM global, so a script can overwrite it. Check the shape here, on
   // the host side, before it reaches network.ts (which maps over it) and the Test Results pane.
-  // `testCase` is not type-checked: insomnia.test() records the name it is given unchanged, as the
-  // hidden-window test.ts does.
+  // `testCase` must be a string: insomnia.test() records the name it is given unchanged, and the
+  // Test Results pane and the confidential-value redaction call string methods on it.
   const isValidResult = (result: unknown): boolean => {
     if (result === null || typeof result !== 'object' || Array.isArray(result)) {
       return false;
     }
-    const { status, executionTime, errorMessage, category } = result as Record<string, unknown>;
+    const { testCase, status, executionTime, errorMessage, category } = result as Record<string, unknown>;
     return (
+      typeof testCase === 'string' &&
       (status === 'passed' || status === 'failed' || status === 'skipped') &&
       typeof executionTime === 'number' &&
       (errorMessage === undefined || typeof errorMessage === 'string') &&
