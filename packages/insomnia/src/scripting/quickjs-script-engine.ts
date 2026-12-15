@@ -6,6 +6,24 @@ import type { RequestContext } from '../../../insomnia-scripting-environment/src
 import { getQuickJSModule } from '../templating/sandbox/quickjs-runtime';
 import { CHAI_FACTORY_SOURCE } from '../templating/sandbox/vendored/chai.generated';
 
+// The QuickJS runtime's memory limit. It is not an effective cap on large host-pushed strings (a
+// script retained 8 x 10 MB response bodies under it, while one 40 MB body was rejected), so the
+// sendRequest bridge enforces the explicit response limits below before pushing anything into the VM.
+const SCRIPT_MEMORY_LIMIT_BYTES = 32 * 1024 * 1024;
+// The runtime's stack cap (see the comment where it is applied). Measured: lowering it to 64 KB makes
+// QuickJS's own overflow check win for a deeply nested JSON.parse, but cuts plain guest recursion
+// from ~1480 to ~370 frames, so the nesting guard below is what protects `response.json()` instead.
+const SCRIPT_MAX_STACK_BYTES = 256 * 1024;
+// Deepest JSON nesting `response.json()` will hand to the native parser. Past roughly 8000 levels the
+// native parse overflows the host WASM stack and can neither be interrupted by the script timeout
+// nor fail cleanly, so deeper bodies are rejected by an iterative scan before any recursive parse.
+const MAX_JSON_NESTING_DEPTH = 1000;
+
+// Largest single response envelope (the JSON string handed to the guest) the bridge will push.
+const MAX_RESPONSE_ENVELOPE_CHARS = SCRIPT_MEMORY_LIMIT_BYTES / 4;
+// Total envelope size the bridge will push across all sendRequest calls of one script run.
+const MAX_RESPONSE_TOTAL_CHARS = SCRIPT_MEMORY_LIMIT_BYTES / 2;
+
 /**
  * The actual QuickJS execution engine — creates a fresh VM, bridges in the minimal API surface, runs
  * the script, and tears the VM down. Runs wherever it's called from (today: inside
@@ -84,7 +102,7 @@ export const runScriptInQuickJs = async ({
     // inconsistent enough that the `vm.dispose()` below then aborts on a fatal internal assertion.
     // 256KB reliably lets QuickJS's own check win first (verified empirically) while still allowing
     // several hundred levels of legitimate recursion.
-    vm.runtime.setMaxStackSize(256 * 1024);
+    vm.runtime.setMaxStackSize(SCRIPT_MAX_STACK_BYTES);
 
     installConsole(vm, scriptConsole);
     installKeyValueBridge(vm, '__envGet', '__envSet', environmentData);
@@ -196,6 +214,25 @@ globalThis.insomnia = {
           headers: normalizeHeaders(request.headers ?? request.header),
           body: request.body !== undefined ? { mimeType: 'text/plain', text: String(request.body) } : undefined,
         };
+    // Iterative (no recursion) scan of a JSON text's bracket nesting, skipping string contents.
+    const assertJsonNestingWithinLimit = (text) => {
+      let depth = 0;
+      let inString = false;
+      for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        if (inString) {
+          if (c === 92) { i++; } else if (c === 34) { inString = false; }
+        } else if (c === 34) {
+          inString = true;
+        } else if (c === 91 || c === 123) {
+          if (++depth > ${MAX_JSON_NESTING_DEPTH}) {
+            throw new Error('Response JSON is nested too deeply (limit ${MAX_JSON_NESTING_DEPTH} levels)');
+          }
+        } else if (c === 93 || c === 125) {
+          depth--;
+        }
+      }
+    };
     const bodyJson = JSON.stringify({ options: { request: normalized } });
     const promise = rawSendRequest(bodyJson).then((envelopeJson) => {
       const envelope = JSON.parse(envelopeJson);
@@ -209,7 +246,10 @@ globalThis.insomnia = {
         headers: result.headers,
         body: result.body,
         responseTime: result.responseTime,
-        json: () => JSON.parse(result.body),
+        json: () => {
+          assertJsonNestingWithinLimit(result.body);
+          return JSON.parse(result.body);
+        },
         text: () => result.body,
       };
     });
@@ -339,15 +379,6 @@ const installConsole = (vm: QuickJSContext, scriptConsole: Console): void => {
   vm.setProp(vm.global, 'console', consoleHandle);
   consoleHandle.dispose();
 };
-
-// The QuickJS runtime's memory limit. It is not an effective cap on large host-pushed strings (a
-// script retained 8 x 10 MB response bodies under it, while one 40 MB body was rejected), so the
-// sendRequest bridge enforces the explicit response limits below before pushing anything into the VM.
-const SCRIPT_MEMORY_LIMIT_BYTES = 32 * 1024 * 1024;
-// Largest single response envelope (the JSON string handed to the guest) the bridge will push.
-const MAX_RESPONSE_ENVELOPE_CHARS = SCRIPT_MEMORY_LIMIT_BYTES / 4;
-// Total envelope size the bridge will push across all sendRequest calls of one script run.
-const MAX_RESPONSE_TOTAL_CHARS = SCRIPT_MEMORY_LIMIT_BYTES / 2;
 
 // Using one of these as a bracket-assignment key on a plain object rewires its prototype or
 // shadows the name instead of setting an ordinary property.
