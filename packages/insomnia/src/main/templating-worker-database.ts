@@ -657,41 +657,50 @@ export const pluginToMainAPI: Record<PluginToMainAPIPaths, (...args: any[]) => P
       caCertficatePath: null,
     });
     const { headerResults, patch, responseBodyPath } = response;
-    if (patch.error) {
-      throw new Error(patch.error);
+    try {
+      if (patch.error) {
+        throw new Error(patch.error);
+      }
+      if (headerResults.length === 0) {
+        throw new Error('Error in response: no header result is found');
+      }
+      const lastRedirect = headerResults[headerResults.length - 1];
+      if (!lastRedirect) {
+        throw new Error('Error in response: the lastRedirect is not defined');
+      }
+      const bodyResult = await services.helpers.readCurlResponse({
+        bodyPath: responseBodyPath,
+        bodyCompression: patch.bodyCompression,
+      });
+      const result = {
+        code: lastRedirect.code,
+        reason: lastRedirect.reason,
+        headers: lastRedirect.headers,
+        responseTime: patch.elapsedTime,
+        body: bodyResult.body,
+        ok: lastRedirect.code >= 200 && lastRedirect.code < 300,
+        status: lastRedirect.reason || RESPONSE_CODE_REASONS[lastRedirect.code] || 'Unknown',
+        json: () => {
+          try {
+            return JSON.parse(bodyResult.body);
+          } catch (error) {
+            throw new Error(`Error parsing JSON response: ${error}`);
+          }
+        },
+      };
+      // Every other handler in this map returns a plain value and lets the caller wrap it.
+      // `resolveDbByKey` does `JSON.stringify(await handler(body))` and `createMapBridge` hands the
+      // value straight to the sandbox — so returning a `Response` here stringified to `"{}"` and every
+      // caller got an empty object instead of the response.
+      return result;
+    } finally {
+      // The body is returned inline, so the on-disk copy is never needed again. Left in place it
+      // would pile up in userData/responses (a streaming or gzip-bomb response can be huge).
+      // Best effort: a missing file (ENOENT) or any other unlink failure must not mask the result.
+      if (responseBodyPath) {
+        await fs.promises.rm(responseBodyPath, { force: true }).catch(() => {});
+      }
     }
-    if (headerResults.length === 0) {
-      throw new Error('Error in response: no header result is found');
-    }
-    const lastRedirect = headerResults[headerResults.length - 1];
-    if (!lastRedirect) {
-      throw new Error('Error in response: the lastRedirect is not defined');
-    }
-    const bodyResult = await services.helpers.readCurlResponse({
-      bodyPath: responseBodyPath,
-      bodyCompression: patch.bodyCompression,
-    });
-    const result = {
-      code: lastRedirect.code,
-      reason: lastRedirect.reason,
-      headers: lastRedirect.headers,
-      responseTime: patch.elapsedTime,
-      body: bodyResult.body,
-      ok: lastRedirect.code >= 200 && lastRedirect.code < 300,
-      status: lastRedirect.reason || RESPONSE_CODE_REASONS[lastRedirect.code] || 'Unknown',
-      json: () => {
-        try {
-          return JSON.parse(bodyResult.body);
-        } catch (error) {
-          throw new Error(`Error parsing JSON response: ${error}`);
-        }
-      },
-    };
-    // Every other handler in this map returns a plain value and lets the caller wrap it.
-    // `resolveDbByKey` does `JSON.stringify(await handler(body))` and `createMapBridge` hands the
-    // value straight to the sandbox — so returning a `Response` here stringified to `"{}"` and every
-    // caller got an empty object instead of the response.
-    return result;
   },
   // used to generate the template tags for the bundle plugins and send back to the web worker
   'plugin.getBundlePluginTemplateTags': async () => {
