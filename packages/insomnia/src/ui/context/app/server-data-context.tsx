@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import React, { createContext, type PropsWithChildren, useContext, useState } from 'react';
+import React, { createContext, type PropsWithChildren, useContext } from 'react';
 
 // Cache client dedicated to server-backed (network) queries. Unlike the local
 // database cache (AppDataCacheProvider), freshness here is pull-based: queries
@@ -13,24 +13,22 @@ import React, { createContext, type PropsWithChildren, useContext, useState } fr
 // mount opts in with `staleTime: 0`.
 const SERVER_DATA_DEFAULT_STALE_TIME_MS = 60 * 1000;
 
-const createServerDataQueryClient = () =>
-  new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: 2,
-        staleTime: SERVER_DATA_DEFAULT_STALE_TIME_MS,
-        refetchOnWindowFocus: false,
-      },
+// Module-level singleton so non-React code (route loaders) can share the cache with the hooks.
+export const serverQueryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 2,
+      staleTime: SERVER_DATA_DEFAULT_STALE_TIME_MS,
+      refetchOnWindowFocus: false,
     },
-  });
+  },
+});
 
 const ServerDataQueryClientContext = createContext<QueryClient | null>(null);
 
 export const ServerDataCacheProvider = ({ children }: PropsWithChildren) => {
-  const [queryClient] = useState(createServerDataQueryClient);
-
   return (
-    <ServerDataQueryClientContext.Provider value={queryClient}>
+    <ServerDataQueryClientContext.Provider value={serverQueryClient}>
       {/*
         Server-data queries bind to this client explicitly via useServerQuery (which resolves
         useServerDataQueryClient internally), so this provider's context is intentionally shadowed
@@ -39,15 +37,14 @@ export const ServerDataCacheProvider = ({ children }: PropsWithChildren) => {
         focus/reconnect refetch and paused-mutation resume for any future finite-staleTime query —
         which is the documented alternative to calling the undocumented client.mount() ourselves.
       */}
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      <QueryClientProvider client={serverQueryClient}>{children}</QueryClientProvider>
     </ServerDataQueryClientContext.Provider>
   );
 };
 
 // Returns the server-data query client so callers can bind a query to it
 // explicitly (`useQuery(options, client)`), rather than relying on the nearest
-// QueryClientProvider — which, inside the organization subtree, is the local
-// database cache client.
+// QueryClientProvider — which is the local database cache client.
 export const useServerDataQueryClient = () => {
   const queryClient = useContext(ServerDataQueryClientContext);
   if (!queryClient) {
