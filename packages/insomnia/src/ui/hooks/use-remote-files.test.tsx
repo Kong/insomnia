@@ -6,8 +6,6 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import uiEventBus, { CLOUD_SYNC_FILE_CHANGE } from '~/ui/event-bus';
-
 import { useRemoteFiles } from './use-remote-files';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
