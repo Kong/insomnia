@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // insomnia.sendRequest()'s own doc comment (quickjs-script-engine.ts) says the QuickJS script
 // sandbox's request bridge supports only { url, method, headers, body } -- "no auth, client
 // certificates, cookies". That's enforced only by the guest-side JS wrapper (BOOTSTRAP), which
-// hardcodes caCertficatePath to null before calling the real bridge global, __sendRequest.
+// builds only { url, method, headers, body } before calling the bridge, which also rejects unknown keys on the host side.
 // __sendRequest itself is a bare, unguarded globalThis function that takes a raw JSON string and
 // forwards it, unvalidated, to network.sendRequestWithoutSideEffects's real dispatch path
 // (resolveDbByKey -> pluginToMainAPI). That handler reads body.options.caCertficatePath with no
@@ -79,7 +79,27 @@ const baseContext = (): RequestContext => ({
   parentFolders: [],
 });
 
-describe('network.sendRequestWithoutSideEffects, reached via the QuickJS bridge\'s raw __sendRequest global, gates caCertficatePath', () => {
+// Hands the host a hand-built payload through the real wrapper: the wrapper serializes its request with
+// JSON.stringify and passes the string to the hidden bridge, so a script can swap that one call.
+const rawCallScript = (rawPayload: string) => `
+  const realStringify = JSON.stringify;
+  let pending;
+  try {
+    JSON.stringify = () => ${JSON.stringify(rawPayload)};
+    pending = insomnia.sendRequest('https://example.com');
+  } finally {
+    JSON.stringify = realStringify;
+  }
+  try {
+    await pending;
+    insomnia.environment.set('ok', true);
+  } catch (e) {
+    insomnia.environment.set('ok', false);
+    insomnia.environment.set('error', String(e && e.message));
+  }
+`;
+
+describe('network.sendRequestWithoutSideEffects, reached via a hand-built bridge payload, gates caCertficatePath', () => {
   let outsideCertPath: string;
 
   beforeEach(() => {
@@ -120,7 +140,7 @@ describe('network.sendRequestWithoutSideEffects, reached via the QuickJS bridge\
     return curlRequestMock;
   };
 
-  it('never forwards a caller-chosen caCertficatePath to curlRequest, even sent directly through the raw bridge global', async () => {
+  it('never forwards a caller-chosen caCertficatePath to curlRequest, even when a script hands the bridge a hand-built payload', async () => {
     const token = getOrCreateTemplatingDbAuthToken();
     const curlRequestMock = await mockCurlRequest();
     stubFetchToRealHandler();
@@ -136,25 +156,20 @@ describe('network.sendRequestWithoutSideEffects, reached via the QuickJS bridge\
     // which is the only place that hardcodes caCertficatePath to null -- the wrapper is guest-side
     // JS sugar the calling script is free to skip entirely, not an enforcement boundary.
     const result = await runScriptInQuickJs({
-      script: `
-        const raw = await __sendRequest(${JSON.stringify(requestBodyWithOutsideCertPath)});
-        const envelope = JSON.parse(raw);
-        insomnia.environment.set('ok', envelope.ok);
-      `,
+      script: rawCallScript(requestBodyWithOutsideCertPath),
       context: baseContext(),
       authToken: token,
     });
 
-    // The request itself still goes through (this endpoint's job) -- what must never happen is
-    // the host handler honoring a caller-supplied caCertficatePath. secureReadFile enforces this
-    // exact entitlement boundary elsewhere in this codebase; a path a running script picked for
-    // itself is never one it was granted.
-    expect((result.environment.data as Record<string, unknown>).ok).toBe(true);
-    expect(curlRequestMock).toHaveBeenCalledTimes(1);
-    expect(curlRequestMock.mock.calls[0][0]).toMatchObject({ caCertficatePath: null });
+    // The bridge validator rejects the unknown `caCertficatePath` key, so the shared handler and
+    // curlRequest below it never see a caller-chosen path.
+    const env = result.environment.data as Record<string, unknown>;
+    expect(env.ok).toBe(false);
+    expect(env.error).toMatch(/unsupported .* field\(s\): caCertficatePath/);
+    expect(curlRequestMock).not.toHaveBeenCalled();
   });
 
-  it('never lets a caller-supplied authentication object override the safe default, even sent directly through the raw bridge global', async () => {
+  it('never lets a caller-supplied authentication object override the safe default, even when a script hands the bridge a hand-built payload', async () => {
     const token = getOrCreateTemplatingDbAuthToken();
     const curlRequestMock = await mockCurlRequest();
     stubFetchToRealHandler();
@@ -171,19 +186,14 @@ describe('network.sendRequestWithoutSideEffects, reached via the QuickJS bridge\
     });
 
     const result = await runScriptInQuickJs({
-      script: `
-        const raw = await __sendRequest(${JSON.stringify(requestBodyWithInjectedAuth)});
-        const envelope = JSON.parse(raw);
-        insomnia.environment.set('ok', envelope.ok);
-      `,
+      script: rawCallScript(requestBodyWithInjectedAuth),
       context: baseContext(),
       authToken: token,
     });
 
-    expect((result.environment.data as Record<string, unknown>).ok).toBe(true);
-    expect(curlRequestMock).toHaveBeenCalledTimes(1);
-    expect(curlRequestMock.mock.calls[0][0]).toMatchObject({
-      req: expect.objectContaining({ authentication: { type: 'none' } }),
-    });
+    const env = result.environment.data as Record<string, unknown>;
+    expect(env.ok).toBe(false);
+    expect(env.error).toMatch(/unsupported .* field\(s\): authentication/);
+    expect(curlRequestMock).not.toHaveBeenCalled();
   });
 });

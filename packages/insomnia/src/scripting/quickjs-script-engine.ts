@@ -1,3 +1,4 @@
+import { setDefaultProtocol } from 'insomnia-data/common';
 import type { QuickJSContext, QuickJSDeferredPromise, QuickJSHandle } from 'quickjs-emscripten';
 
 import { Console } from '../../../insomnia-scripting-environment/src/objects/console';
@@ -171,7 +172,9 @@ globalThis.insomnia = {
     }
     return value;
   })(JSON.parse(__requestJSON)),
-  sendRequest: (request, callback) => {
+  // The bridge function is captured in this closure and \`__sendRequest\` is deleted from globalThis
+  // right after the insomnia object is built (below), so the user script cannot call it by name.
+  sendRequest: ((rawSendRequest) => (request, callback) => {
     const normalizeHeaders = (raw) => {
       if (Array.isArray(raw)) {
         // Scripting-environment RequestOptions.header entries use {key, value}; accept {name, value}
@@ -193,8 +196,8 @@ globalThis.insomnia = {
           headers: normalizeHeaders(request.headers ?? request.header),
           body: request.body !== undefined ? { mimeType: 'text/plain', text: String(request.body) } : undefined,
         };
-    const bodyJson = JSON.stringify({ options: { request: normalized, caCertficatePath: null } });
-    const promise = __sendRequest(bodyJson).then((envelopeJson) => {
+    const bodyJson = JSON.stringify({ options: { request: normalized } });
+    const promise = rawSendRequest(bodyJson).then((envelopeJson) => {
       const envelope = JSON.parse(envelopeJson);
       if (!envelope.ok) {
         throw new Error(envelope.error);
@@ -218,12 +221,13 @@ globalThis.insomnia = {
       return undefined;
     }
     return promise;
-  },
+  })(__sendRequest),
   // The chai instance lives only in this closure, not on globalThis — the hidden-window sandbox has
   // no \`chai\` global either. Only the first argument is forwarded, matching the hidden-window
   // InsomniaObject.expect wrapper, which drops chai's optional custom-message argument.
   expect: ((chai) => (value) => chai.expect(value))((${CHAI_FACTORY_SOURCE})()),
 };
+delete globalThis.__sendRequest;
 globalThis.__testResults = [];
 // Every promise started by insomnia.test() — awaited after the user script body
 // finishes, mirroring insomnia-scripting-environment/src/objects/test.ts's waitForAllTestsDone(), so
@@ -347,41 +351,136 @@ const DANGEROUS_BRIDGE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const SEND_REQUEST_ENDPOINT = 'insomnia-templating-worker-database://network.sendrequestwithoutsideeffects';
 const TEMPLATING_DB_AUTH_HEADER = 'x-insomnia-templating-auth';
 
-// insomnia.sendRequest()'s own doc comment above says this sandbox's request bridge supports only
-// a plain-text body -- "no auth, client certificates, cookies, or multipart/urlencoded bodies yet"
-// -- and the BOOTSTRAP wrapper only ever builds `{ mimeType: 'text/plain', text }`. That's guest-side
-// JS, though, not an enforcement boundary: a script can skip the wrapper and call the raw
-// `__sendRequest` global directly with a body of its own choosing. `network.sendRequestWithoutSideEffects`
-// (the shared host handler this bridges to) forwards a `body` unvalidated to `curlRequest`, and a
-// multipart body's file parts are read straight off disk by `buildMultipart` with no ownership/
-// allowlist check at all -- unlike every other local-file read reachable from a request definition.
-// That handler is also the one the legacy hidden-window script sandbox and the template-tag sandbox
-// use, each with its own, already-privileged execution model, so the fix belongs here, at this
-// QuickJS-specific bridge boundary, rather than in the shared handler itself.
-const SUPPORTED_SEND_REQUEST_BODY_MIME_TYPE = 'text/plain';
+// The guest can reach the bridge even with the raw `__sendRequest` global hidden (BOOTSTRAP), so the
+// wrapper's own limits are not a control. Everything the guest sends is validated here and rebuilt
+// from the allowlist below, so only these fields ever reach `network.sendRequestWithoutSideEffects`
+// (the shared host handler, also used by the template-tag and legacy sandboxes, which spreads the
+// request over its defaults). To allow more later (e.g. a file-upload bridge), extend these lists
+// together with a check for the new field.
+const SEND_REQUEST_ALLOWED_OPTIONS_KEYS = ['request'];
+const SEND_REQUEST_ALLOWED_REQUEST_KEYS = ['url', 'method', 'headers', 'body'];
+const SEND_REQUEST_ALLOWED_BODY_KEYS = ['mimeType', 'text'];
+const SEND_REQUEST_ALLOWED_PROTOCOLS = ['http:', 'https:'];
+// Bodies that are not plain text with a Content-Type: file uploads and form encodings stay unsupported.
+const SEND_REQUEST_UNSUPPORTED_BODY_MIME_TYPES = ['multipart/form-data', 'application/x-www-form-urlencoded'];
+// RFC 7230 token, used for methods and header names.
+const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+// C0 controls, DEL, C1 controls and the Unicode line/paragraph separators.
+// eslint-disable-next-line no-control-regex
+const FORBIDDEN_CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/;
+// Same set, but a horizontal tab is legal inside a header value.
+// eslint-disable-next-line no-control-regex
+const HEADER_VALUE_FORBIDDEN_CHARS = /[\u0000-\u0008\u000A-\u001F\u007F-\u009F\u2028\u2029]/;
 
-const assertSupportedSendRequestBody = (requestBodyJson: string): void => {
-  let parsed: { options?: { request?: { body?: unknown } } };
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const assertOnlyKeys = (value: Record<string, unknown>, allowed: string[], what: string): void => {
+  const extra = Object.keys(value).filter(key => !allowed.includes(key));
+  if (extra.length > 0) {
+    throw new Error(`sendRequest: unsupported ${what} field(s): ${extra.join(', ')}`);
+  }
+};
+
+const validateSendRequestUrl = (url: unknown): string => {
+  if (typeof url !== 'string' || FORBIDDEN_CONTROL_CHARS.test(url)) {
+    throw new Error('sendRequest: url must be a string without control characters');
+  }
+  // A scheme without "//" (e.g. `file:/x`) would get a default protocol prepended and read as a host.
+  if (!url.includes('://') && /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(url.trim())) {
+    throw new Error('sendRequest: only http: and https: urls are supported');
+  }
+  // Scheme-less input gets the repo's default protocol so libcurl never guesses one (e.g. ftp. -> ftp://).
+  const withProtocol = setDefaultProtocol(url);
+  let protocol: string;
+  try {
+    protocol = new URL(withProtocol).protocol;
+  } catch {
+    throw new Error('sendRequest: invalid url');
+  }
+  if (!SEND_REQUEST_ALLOWED_PROTOCOLS.includes(protocol)) {
+    throw new Error('sendRequest: only http: and https: urls are supported');
+  }
+  return withProtocol;
+};
+
+/** Parses the guest's payload and returns a JSON string rebuilt from the allowlist; throws if anything is off. */
+export const validateSendRequestPayload = (requestBodyJson: string): string => {
+  let parsed: unknown;
   try {
     parsed = JSON.parse(requestBodyJson);
   } catch {
-    // Malformed JSON fails downstream (the real handler's own JSON.parse) in the normal way.
-    return;
+    throw new Error('sendRequest: request is not valid JSON');
   }
-  const body = parsed?.options?.request?.body;
-  if (body === undefined || body === null) {
-    return;
+  if (!isPlainObject(parsed) || !isPlainObject(parsed.options)) {
+    throw new Error('sendRequest: malformed request');
   }
-  const { mimeType, ...rest } = (body ?? {}) as { mimeType?: unknown; [key: string]: unknown };
-  const hasUnsupportedShape =
-    typeof body !== 'object' ||
-    (mimeType !== undefined && mimeType !== SUPPORTED_SEND_REQUEST_BODY_MIME_TYPE) ||
-    Object.keys(rest).some(key => key !== 'text');
-  if (hasUnsupportedShape) {
-    throw new Error(
-      'insomnia.sendRequest() only supports a plain-text request body in the QuickJS sandbox — file uploads, multipart, and urlencoded form bodies are not supported.',
-    );
+  assertOnlyKeys(parsed, ['options'], 'top-level');
+  assertOnlyKeys(parsed.options, SEND_REQUEST_ALLOWED_OPTIONS_KEYS, 'option');
+  const request = parsed.options.request;
+  if (!isPlainObject(request)) {
+    throw new Error('sendRequest: malformed request');
   }
+  assertOnlyKeys(request, SEND_REQUEST_ALLOWED_REQUEST_KEYS, 'request');
+
+  const url = validateSendRequestUrl(request.url);
+
+  const { method } = request;
+  if (typeof method !== 'string' || !HTTP_TOKEN.test(method)) {
+    throw new Error('sendRequest: method must be a valid HTTP token');
+  }
+
+  if (!Array.isArray(request.headers)) {
+    throw new TypeError('sendRequest: headers must be an array');
+  }
+  const headers = request.headers.map((header: unknown) => {
+    if (!isPlainObject(header)) {
+      throw new Error('sendRequest: each header must be { name, value }');
+    }
+    assertOnlyKeys(header, ['name', 'value'], 'header');
+    const { name, value } = header;
+    if (typeof name !== 'string' || !HTTP_TOKEN.test(name)) {
+      throw new Error('sendRequest: header names must be valid HTTP tokens');
+    }
+    if (typeof value !== 'string' || HEADER_VALUE_FORBIDDEN_CHARS.test(value)) {
+      throw new Error('sendRequest: header values must be strings without control characters');
+    }
+    return { name, value };
+  });
+
+  const rebuilt: { url: string; method: string; headers: typeof headers; body?: { mimeType?: string; text: string } } =
+    {
+      url,
+      method,
+      headers,
+    };
+  const { body } = request;
+  if (body !== undefined && body !== null) {
+    if (!isPlainObject(body)) {
+      throw new Error('sendRequest: body must be { mimeType?, text }');
+    }
+    // Keeps the #10392 guard: file/multipart/urlencoded bodies are not supported in the QuickJS sandbox.
+    const unsupportedMessage =
+      'insomnia.sendRequest() only supports a text request body in the QuickJS sandbox — file uploads, multipart, and urlencoded form bodies are not supported.';
+    if (Object.keys(body).some(key => !SEND_REQUEST_ALLOWED_BODY_KEYS.includes(key))) {
+      throw new Error(unsupportedMessage);
+    }
+    const { mimeType, text } = body;
+    if (mimeType !== undefined) {
+      if (typeof mimeType !== 'string' || FORBIDDEN_CONTROL_CHARS.test(mimeType)) {
+        throw new Error('sendRequest: body mimeType must be a string without control characters');
+      }
+      if (SEND_REQUEST_UNSUPPORTED_BODY_MIME_TYPES.includes(mimeType.split(';')[0].trim().toLowerCase())) {
+        throw new Error(unsupportedMessage);
+      }
+    }
+    if (typeof text !== 'string') {
+      throw new TypeError('sendRequest: body text must be a string');
+    }
+    rebuilt.body = mimeType === undefined ? { text } : { mimeType, text };
+  }
+
+  return JSON.stringify({ options: { request: rebuilt } });
 };
 
 const sendRequestViaFetch = async (
@@ -389,11 +488,11 @@ const sendRequestViaFetch = async (
   signal: AbortSignal,
   authToken?: string,
 ): Promise<Record<string, unknown>> => {
-  assertSupportedSendRequestBody(requestBodyJson);
+  const validatedBodyJson = validateSendRequestPayload(requestBodyJson);
   const resp = await fetch(SEND_REQUEST_ENDPOINT, {
     method: 'post',
     headers: authToken ? { [TEMPLATING_DB_AUTH_HEADER]: authToken } : undefined,
-    body: requestBodyJson,
+    body: validatedBodyJson,
     signal,
   });
   const text = await resp.text();
@@ -575,7 +674,11 @@ const installKeyValueBridge = (
  * comparable. A call crosses the bridge in about 2 µs, well below the pane's 0.1 ms resolution.
  */
 const installClock = (vm: QuickJSContext): void => {
-  setGlobal(vm, '__perfNow', vm.newFunction('__perfNow', () => vm.newNumber(performance.now())));
+  setGlobal(
+    vm,
+    '__perfNow',
+    vm.newFunction('__perfNow', () => vm.newNumber(performance.now())),
+  );
 };
 
 const setGlobal = (vm: QuickJSContext, name: string, handle: QuickJSHandle): void => {
