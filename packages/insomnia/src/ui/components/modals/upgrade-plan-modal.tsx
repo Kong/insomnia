@@ -7,6 +7,7 @@ import { useTrialCheckLoaderFetcher } from '~/routes/trial.check';
 import { useTrialStartActionFetcher } from '~/routes/trial.start';
 import { Icon } from '~/ui/components/icon';
 import { TrialConfirmationModal } from '~/ui/components/modals/trial-confirmation-modal';
+import { useRefreshAfterTrialStart } from '~/ui/hooks/data/use-organization-server-data';
 import { usePlanData } from '~/ui/hooks/use-plan';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
@@ -30,6 +31,7 @@ export const UpgradePlanModal = () => {
   const [showTrialConfirmation, setShowTrialConfirmation] = useState(false);
   const { load: checkerLoad, data: checkerData } = useTrialCheckLoaderFetcher();
   const startFetcher = useTrialStartActionFetcher();
+  const refreshAfterTrialStart = useRefreshAfterTrialStart();
 
   const handleUpgrade = () => {
     window.main.openInBrowser(`${getAppWebsiteBaseURL()}/app/pricing?source=app_welcome_modal`);
@@ -82,8 +84,9 @@ export const UpgradePlanModal = () => {
   useEffect(() => {
     if (startFetcher.data?.success) {
       setOpen(false);
+      refreshAfterTrialStart();
     }
-  }, [startFetcher.data?.success]);
+  }, [startFetcher.data?.success, refreshAfterTrialStart]);
 
   return (
     <ModalOverlay

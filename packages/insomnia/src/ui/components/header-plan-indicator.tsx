@@ -10,7 +10,7 @@ import { useTrialStartActionFetcher } from '~/routes/trial.start';
 import { Icon } from '~/ui/components/icon';
 import { TrialConfirmationModal } from '~/ui/components/modals/trial-confirmation-modal';
 import { Tooltip } from '~/ui/components/tooltip';
-import { useInvalidateAccountData } from '~/ui/hooks/use-account-server-data';
+import { useRefreshAfterTrialStart } from '~/ui/hooks/data/use-organization-server-data';
 import { usePlanData } from '~/ui/hooks/use-plan';
 import { useUserService } from '~/ui/hooks/use-user-service';
 import { formatNumber } from '~/ui/utils';
@@ -30,7 +30,7 @@ export const HeaderPlanIndicator = ({ isMinimal }: Props) => {
   const planName = `${planDisplayName} Plan`;
 
   const startFetcher = useTrialStartActionFetcher();
-  const invalidateAccountData = useInvalidateAccountData();
+  const refreshAfterTrialStart = useRefreshAfterTrialStart();
   const { load: usageLoad, state: usageState, data: usageData } = useResourceUsageFetcher();
 
   function handleStartTrial() {
@@ -68,11 +68,11 @@ export const HeaderPlanIndicator = ({ isMinimal }: Props) => {
   useEffect(() => {
     if (startFetcher.data?.success) {
       setCanTrial(false);
-      // trial.start wrote the new plan to localStorage; refresh the query so every
-      // plan consumer (this indicator included) reflects the upgraded plan.
-      invalidateAccountData();
+      // The trial changes the plan, the organizations and their features, and the server sends no
+      // event for it; refresh them so every consumer (this indicator included) reflects the upgrade.
+      refreshAfterTrialStart();
     }
-  }, [startFetcher.data?.success, invalidateAccountData]);
+  }, [startFetcher.data?.success, refreshAfterTrialStart]);
 
   const isUnlimited = isEnterpriseLike;
 

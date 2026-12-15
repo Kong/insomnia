@@ -5,11 +5,10 @@ import { useEffect, useMemo } from 'react';
 import { type InsomniaFile } from '~/common/project';
 import { useServerDataQueryClient } from '~/ui/context/app/server-data-context';
 import uiEventBus, { CLOUD_SYNC_FILE_CHANGE } from '~/ui/event-bus';
+import { organizationServerKeys } from '~/ui/hooks/data/organization-server-keys';
 import { useOrganizationData } from '~/ui/hooks/use-organization-data';
 import { useServerQuery } from '~/ui/hooks/use-query';
 import { getAllRemoteBackendProjectsOfOrg, groupRemoteFilesByProjectId } from '~/ui/utils/remote-projects';
-
-const remoteBackendProjectsKey = (organizationId: string) => ['remote-backend-projects', organizationId] as const;
 
 /**
  * Installs the one and only CLOUD_SYNC_FILE_CHANGE -> invalidate subscription for an organization's
@@ -17,16 +16,17 @@ const remoteBackendProjectsKey = (organizationId: string) => ['remote-backend-pr
  * project route, parent of both the sidebar and the project view) — never per consumer.
  *
  * Centralizing it there (instead of inside useRemoteBackendProjects) buys a single subscription
- * regardless of how many components read the data. The default staleTime refetches on mount once
- * the data is older than it, but a consumer that stays mounted won't refetch on its own when the data changes remotely
- * (SSE) or after a local pull; this invalidation is what forces those live consumers to refresh.
+ * regardless of how many components read the data. A consumer that stays mounted won't refetch on
+ * its own, so this invalidation is what refreshes it. Any flow that changes which remote files are
+ * missing locally (SSE FileChanged/FileDeleted, pulling or deleting a remote file, ...) must emit
+ * CLOUD_SYNC_FILE_CHANGE.
  */
 export function useRemoteBackendProjectsInvalidation(organizationId: string): void {
   const queryClient = useServerDataQueryClient();
 
   useEffect(() => {
     return uiEventBus.on(CLOUD_SYNC_FILE_CHANGE, () => {
-      queryClient.invalidateQueries({ queryKey: remoteBackendProjectsKey(organizationId) });
+      queryClient.invalidateQueries({ queryKey: organizationServerKeys.remoteBackendProjects(organizationId) });
     });
   }, [queryClient, organizationId]);
 }
@@ -37,15 +37,15 @@ export function useRemoteBackendProjectsInvalidation(organizationId: string): vo
  * This is server-backed (a network GraphQL query lives behind the IPC call), so it binds to the
  * server-data query client. The org-level key is shared by every consumer (project view + sidebar),
  * so TanStack Query dedupes them into one request and one cache entry. Refresh is event-driven and
- * owned by useRemoteBackendProjectsInvalidation — both remote changes (SSE) and local pulls emit
- * CLOUD_SYNC_FILE_CHANGE, which invalidates the query.
+ * owned by useRemoteBackendProjectsInvalidation, which invalidates the query on
+ * CLOUD_SYNC_FILE_CHANGE.
  */
 export function useRemoteBackendProjects(organizationId: string) {
   // Local-only organizations (Scratchpad, Konnect) never have remote/cloud-backed projects.
   const isEnabled = !!organizationId && !models.organization.isLocalOrganizationId(organizationId);
 
   const { data, error } = useServerQuery({
-    queryKey: remoteBackendProjectsKey(organizationId),
+    queryKey: organizationServerKeys.remoteBackendProjects(organizationId),
     queryFn: () => getAllRemoteBackendProjectsOfOrg({ organizationId }),
     enabled: isEnabled,
   });
