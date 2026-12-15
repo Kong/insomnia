@@ -84,7 +84,27 @@ const baseContext = (): RequestContext => ({
   parentFolders: [],
 });
 
-describe('insomnia.sendRequest(), reached via the QuickJS bridge\'s raw __sendRequest global, denies multipart file parts', () => {
+// Hands the host a hand-built payload through the real wrapper: the wrapper serializes its request with
+// JSON.stringify and passes the string to the hidden bridge, so a script can swap that one call.
+const rawCallScript = (rawPayload: string) => `
+  const realStringify = JSON.stringify;
+  let pending;
+  try {
+    JSON.stringify = () => ${JSON.stringify(rawPayload)};
+    pending = insomnia.sendRequest('https://example.com');
+  } finally {
+    JSON.stringify = realStringify;
+  }
+  try {
+    await pending;
+    insomnia.environment.set('ok', true);
+  } catch (e) {
+    insomnia.environment.set('ok', false);
+    insomnia.environment.set('error', String(e && e.message));
+  }
+`;
+
+describe('insomnia.sendRequest(), reached via a hand-built bridge payload, denies multipart file parts', () => {
   let outsideAllowedFoldersPath: string;
 
   beforeEach(() => {
@@ -123,7 +143,7 @@ describe('insomnia.sendRequest(), reached via the QuickJS bridge\'s raw __sendRe
     return curlRequestMock;
   };
 
-  it('rejects a multipart file part before the bridge ever dispatches its fetch, even sent directly through the raw bridge global', async () => {
+  it('rejects a multipart file part before the bridge ever dispatches its fetch, even when a script hands the bridge a hand-built payload', async () => {
     const token = getOrCreateTemplatingDbAuthToken();
     const curlRequestMock = await mockCurlRequest();
     stubFetchToRealHandler();
@@ -147,19 +167,14 @@ describe('insomnia.sendRequest(), reached via the QuickJS bridge\'s raw __sendRe
     // is free to skip entirely, not an enforcement boundary. The QuickJS-specific host-side guard
     // must reject this regardless.
     const result = await runScriptInQuickJs({
-      script: `
-        const raw = await __sendRequest(${JSON.stringify(requestBodyWithOutsideFilePart)});
-        const envelope = JSON.parse(raw);
-        insomnia.environment.set('ok', envelope.ok);
-        insomnia.environment.set('error', envelope.error);
-      `,
+      script: rawCallScript(requestBodyWithOutsideFilePart),
       context: baseContext(),
       authToken: token,
     });
 
     const env = result.environment.data as Record<string, unknown>;
     expect(env.ok).toBe(false);
-    expect(env.error).toMatch(/plain-text request body/i);
+    expect(env.error).toMatch(/only supports a text request body/i);
     // The rejection must happen before the bridge's fetch() is ever dispatched -- the shared
     // handler (and curlRequest below it) never even sees this request.
     expect(curlRequestMock).not.toHaveBeenCalled();
