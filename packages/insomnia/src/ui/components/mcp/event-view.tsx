@@ -79,18 +79,19 @@ export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventV
 
   const patchRequestMeta = useRequestMetaPatcher();
 
-  const isHttpMessage =
+  const [infoPanel, setInfoPanel] = useState<'headers' | 'metadata' | null>(null);
+  // HTTP headers of the request / response that carried this event, only recorded over HTTP
+  const httpInfo = 'httpInfo' in event ? event.httpInfo : undefined;
+
+  // Only client requests sent over HTTP can be replayed with curl. Not keyed on httpInfo: event logs recorded
+  // before it existed are rebuilt from the response url.
+  const canCopyCurl =
     event.type === 'message' &&
     event.method !== 'MCP Auth' &&
+    event.direction === 'OUTGOING' &&
     !!activeResponse &&
     'transportType' in activeResponse &&
     activeResponse.transportType === models.mcpRequest.TRANSPORT_TYPES.HTTP;
-  const [infoPanel, setInfoPanel] = useState<'headers' | 'metadata' | null>(null);
-  // HTTP headers of the request / response that carried this event, when they were recorded
-  const httpInfo = isHttpMessage && 'httpInfo' in event ? event.httpInfo : undefined;
-
-  // Only client requests sent over HTTP can be replayed with curl
-  const canCopyCurl = isHttpMessage && event.direction === 'OUTGOING';
   const [curlCopied, setCurlCopied] = useState(false);
 
   const handleCopyCurl = useCallback(async () => {

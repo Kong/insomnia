@@ -47,6 +47,8 @@ export interface McpErrorEventWithoutBase {
   type: 'error';
   message: string;
   error: any;
+  /** HTTP response that carried a JSON-RPC error from the server, HTTP transport only */
+  httpInfo?: McpEventHttpInfo;
 }
 export interface McpRequestEventWithoutBase {
   type: 'message';

@@ -11,6 +11,7 @@ import type { McpResponse, RequestHeader } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 import { type Dispatcher, fetch as undiciFetch } from 'undici';
 
+import { redactHeaders } from '~/common/network/sensitive-names';
 import { redactConfidentialText } from '~/common/network/sensitive-value-collector';
 import {
   type ConnectionContext,
@@ -125,7 +126,7 @@ const wrappedFetch = async (
   if (isJsonRpcMessage && !calledByAuth) {
     parseAndLogMcpRequest(context, requestBody, {
       summary: `${method.toUpperCase()} ${url.toString()}`,
-      headers: requestHeaders,
+      headers: redactHeaders(requestHeaders),
       method: method.toUpperCase(),
       url: url.toString(),
     });
