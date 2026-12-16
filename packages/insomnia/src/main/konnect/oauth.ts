@@ -49,6 +49,7 @@ export type KonnectOAuthLoginResult = { ok: true } | { ok: false; code: KonnectO
 const CLIENT_SECRET_STORAGE_KEY = 'konnectDynamicOAuthClient';
 const REQUEST_TIMEOUT_MS = 15_000;
 const EXPIRY_MS = 5000;
+const DYNAMIC_CLIENT_EXPIRY_MS = 60_000;
 const OIDC_CONFIGURATION_CACHE_TTL_MS = 60 * 60 * 1000;
 const REQUIRED_SCOPES = ['openid', 'konnect:read'];
 const OPTIONAL_SCOPES = ['konnect:write', 'offline_access'];
@@ -290,7 +291,8 @@ const isStoredClientUsable = (client: StoredClient, config: ResolvedConfiguratio
   client.redirectUri === getOauthRedirectUrl() &&
   client.scope === config.scope &&
   client.tokenEndpointAuthMethod === config.tokenEndpointAuthMethod &&
-  (!client.clientSecretExpiresAt || client.clientSecretExpiresAt * 1000 - Date.now() > EXPIRY_MS);
+  // For dynamic client, use a longer expiry threshold to ensure the client is still valid during oauth workflow in browser.
+  (!client.clientSecretExpiresAt || client.clientSecretExpiresAt * 1000 - Date.now() > DYNAMIC_CLIENT_EXPIRY_MS);
 
 async function registerOAuthClient(config: ResolvedConfiguration): Promise<StoredClient> {
   const redirectUri = getOauthRedirectUrl();
@@ -359,6 +361,7 @@ const forgetStoredClient = () => deleteSecret(CLIENT_SECRET_STORAGE_KEY);
 
 async function getOAuthClient(config: ResolvedConfiguration): Promise<StoredClient> {
   const stored = await readStoredClient();
+  // We need to re-use the client as much as possible due to limitation that up to 5,000 clients per auth server are allowed.
   if (stored && isStoredClientUsable(stored, config)) {
     return stored;
   }
