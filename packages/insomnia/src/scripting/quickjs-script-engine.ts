@@ -71,6 +71,13 @@ export const runScriptInQuickJs = async ({
   // is left in these objects when the script finishes becomes the updated context.
   const environmentData: Record<string, unknown> = { ...context.environment.data };
   const variablesData: Record<string, unknown> = { ...context.transientVariables?.data };
+  // With no sub-environment selected, the hidden window's initInsomniaObject makes
+  // insomnia.environment the base environment itself, so the script's writes land in both, and it
+  // logs this warning first.
+  const baseEnvironmentSelected = context.baseEnvironment?.id === context.environment.id;
+  if (baseEnvironmentSelected) {
+    scriptConsole.log(NO_ENVIRONMENT_SELECTED_WARNING);
+  }
 
   const bridgeCalls = createBridgeCalls();
   let requestTestResults: RequestContext['requestTestResults'];
@@ -87,6 +94,7 @@ export const runScriptInQuickJs = async ({
 
     installConsole(vm, scriptConsole);
     installKeyValueBridge(vm, '__envGet', '__envSet', environmentData);
+    installUnsetBridge(vm, '__envUnset', environmentData);
     installKeyValueBridge(vm, '__varGet', '__varSet', variablesData);
     installSendRequestBridge(vm, bridgeCalls, authToken);
     installClock(vm);
@@ -128,6 +136,9 @@ export const runScriptInQuickJs = async ({
       name: context.environment.name,
       data: environmentData,
     },
+    ...(baseEnvironmentSelected && {
+      baseEnvironment: { id: context.baseEnvironment.id, name: context.baseEnvironment.name, data: environmentData },
+    }),
     transientVariables: {
       name: context.transientVariables?.name || 'transientVariables',
       data: variablesData,
@@ -136,6 +147,10 @@ export const runScriptInQuickJs = async ({
     logs: scriptConsole.dumpLogsAsArray(),
   };
 };
+
+/** Logged, as in the hidden window's initInsomniaObject, when the base environment is the selected one. */
+const NO_ENVIRONMENT_SELECTED_WARNING =
+  'warning: No environment is selected, modification of insomnia.environment will be applied to the base environment.';
 
 /**
  * Prefixes the warning a script sees when its run tripped the known WASM-build abort.
@@ -159,6 +174,7 @@ globalThis.insomnia = {
   environment: {
     get: (key) => JSON.parse(__envGet(key)),
     set: (key, value) => { __envSet(key, JSON.stringify(value === undefined ? null : value)); },
+    unset: (key) => { __envUnset(String(key)); },
   },
   variables: {
     get: (key) => JSON.parse(__varGet(key)),
@@ -549,6 +565,21 @@ const installKeyValueBridge = (
     }
   });
   setGlobal(vm, setName, setFn);
+};
+
+/**
+ * Registers `<name>(key)`, which deletes a key from `store`, as the hidden window's
+ * `Environment.unset` does. Only `insomnia.environment` has `unset` there; `insomnia.variables`
+ * does not.
+ */
+const installUnsetBridge = (vm: QuickJSContext, name: string, store: Record<string, unknown>): void => {
+  const unsetFn = vm.newFunction(name, keyHandle => {
+    const key = vm.getString(keyHandle);
+    if (Object.prototype.hasOwnProperty.call(store, key)) {
+      delete store[key];
+    }
+  });
+  setGlobal(vm, name, unsetFn);
 };
 
 /**

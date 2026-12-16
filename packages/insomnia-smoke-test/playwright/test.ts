@@ -10,6 +10,7 @@ import type { EnvOptions } from './launch';
 import { launchInsomnia, liveApps } from './launch';
 import { InsomniaApp } from './pages';
 import { randomDataPath, seedSettings } from './paths';
+import type { SandboxEngine } from './script-engine';
 
 /**
  * Kills a process and all of its descendants. A plain `process.kill()` only signals
@@ -89,8 +90,16 @@ export const test = baseTest.extend<{
     };
   };
   insomnia: InsomniaApp;
+  /**
+   * The engine pre-request and after-response scripts run in. 'quickjs' launches the app with the
+   * QuickJS kill switch lifted (INSOMNIA_E2E_ENABLE_QUICKJS_SANDBOX) and `useQuickJsScriptSandbox`
+   * seeded on. Set it with `test.use({ sandboxEngine: 'quickjs' })`, and confirm the engine with
+   * `expectScriptEngine` (playwright/script-engine.ts) before asserting parity.
+   */
+  sandboxEngine: SandboxEngine;
 }>({
-  app: async ({ playwright, trace, dataPath, userConfig }, use, testInfo) => {
+  sandboxEngine: ['hidden-window', { option: true }],
+  app: async ({ playwright, trace, dataPath, userConfig, sandboxEngine }, use, testInfo) => {
     const echoServer = 'http://localhost:4010';
 
     const options: EnvOptions = {
@@ -114,6 +123,7 @@ export const test = baseTest.extend<{
       KONNECT_API_URL: echoServer,
       KONNECT_API_REGIONS: 'us',
       ...(userConfig.session ? { INSOMNIA_SESSION: JSON.stringify(userConfig.session) } : {}),
+      ...(sandboxEngine === 'quickjs' ? { INSOMNIA_E2E_ENABLE_QUICKJS_SANDBOX: 'true' } : {}),
     };
 
     const electronApp = await launchInsomnia(playwright, options);
@@ -221,14 +231,17 @@ export const test = baseTest.extend<{
 
     await use(page);
   },
-  dataPath: async ({}, use) => {
+  dataPath: async ({ sandboxEngine }, use) => {
     const insomniaDataPath = randomDataPath();
     // `sidebarFocusForCollections` defaults to on for real users, but it narrows the
     // sidebar to a single collection on any click into it — hiding other collections,
     // projects, and the project tabs — which breaks the many existing specs that assume
     // the full tree stays visible. Default it off here; specs that want to exercise
     // focus mode itself (see sidebar-focus-onboarding.test.ts) turn it on explicitly.
-    await seedSettings(insomniaDataPath, { sidebarFocusForCollections: false });
+    await seedSettings(insomniaDataPath, {
+      sidebarFocusForCollections: false,
+      ...(sandboxEngine === 'quickjs' ? { useQuickJsScriptSandbox: true } : {}),
+    });
 
     await use(insomniaDataPath);
   },
