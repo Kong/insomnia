@@ -1,4 +1,4 @@
-import { models } from 'insomnia-data';
+import { models, services } from 'insomnia-data';
 
 // Resolves the current credential. Given a token the API just rejected (401), resolves a replacement. null means no credential.
 export type AccessTokenProvider = (rejectedToken?: string) => Promise<KonnectCredential | null>;
@@ -23,22 +23,24 @@ export async function getKonnectCredential(
   rejectedToken?: string,
 ): Promise<KonnectCredential | null> {
   let oauthError: unknown;
-  try {
-    const oauth = await window.main.konnectOAuth.getOrRefreshAccessToken(
-      getKonnectOrganizationIdForAccount(accountId),
-      rejectedToken,
-    );
-    if (oauth) {
-      return { token: oauth.accessToken, source: 'oauth', expiresAt: oauth.expiresAt };
+  const organizationId = getKonnectOrganizationIdForAccount(accountId);
+  const existingToken = await services.oAuth2Token.getByParentId(organizationId);
+  // Use OAuth token if available
+  if (existingToken) {
+    try {
+      const oauth = await window.main.konnectOAuth.getOrRefreshAccessToken(existingToken, rejectedToken);
+      if (oauth) {
+        return { token: oauth.accessToken, source: 'oauth', expiresAt: oauth.expiresAt };
+      }
+    } catch (err) {
+      oauthError = err;
     }
-  } catch (err) {
-    oauthError = err;
-  }
-
-  // Use PAT if OAuth token is not available
-  const pat = await window.main.secretStorage.getSecret('konnectPat');
-  if (pat) {
-    return { token: pat, source: 'pat', expiresAt: null };
+  } else {
+    // Use PAT if OAuth token is not available
+    const pat = await window.main.secretStorage.getSecret('konnectPat');
+    if (pat) {
+      return { token: pat, source: 'pat', expiresAt: null };
+    }
   }
 
   if (oauthError) {

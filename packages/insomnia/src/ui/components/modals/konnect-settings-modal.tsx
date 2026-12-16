@@ -148,7 +148,7 @@ export const KonnectSettingsModal = ({
         }
         return;
       }
-      const credential = await window.main.konnectOAuth.getOrRefreshAccessToken(konnectOrganizationId);
+      const credential = await services.oAuth2Token.getByParentId(konnectOrganizationId);
       if (!credential) {
         setOauthError('Kong API Gateway did not return an access token. Try signing in again.');
         return;

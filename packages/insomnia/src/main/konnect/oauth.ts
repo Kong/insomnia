@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
 import { isApiError } from 'insomnia-api';
-import { type OAuth2ResponseType, services } from 'insomnia-data';
+import { type OAuth2ResponseType, type OAuth2Token, services } from 'insomnia-data';
 
 import { getKonnectGlobalAuthServer, getOauthRedirectUrl, getProductName } from '~/common/constants';
 import { insomniaFetch } from '~/common/insomnia-fetch';
@@ -509,10 +509,11 @@ export interface KonnectOAuthAccessToken {
 
 // rejectedToken is a token the API just answered 401, indicating it is no longer valid.
 async function _getOrRefreshAccessToken(
-  organizationId: string,
+  existingToken: OAuth2Token,
   rejectedToken?: string,
 ): Promise<KonnectOAuthAccessToken | null> {
-  const token = await services.oAuth2Token.getByParentId(organizationId);
+  const token = existingToken;
+  const organizationId = token.parentId;
   if (!token) {
     return null;
   }
@@ -555,8 +556,8 @@ async function _getOrRefreshAccessToken(
         console.log('[Konnect OAuth] Stored client is no longer valid, forgetting stored client.');
         await forgetStoredClient();
       }
-      // The refresh token is no longer valid: drop the stored token and re-run the browser authorization flow.
-      await services.oAuth2Token.remove(token);
+      // The refresh token is no longer valid: re-run the browser authorization flow, which overwrites the stored token.
+      // Keep the stale token until login succeeds so that OAuth stays "configured"
       await performLogin(organizationId);
       const renewed = await services.oAuth2Token.getByParentId(organizationId);
       return renewed?.accessToken ? { accessToken: renewed.accessToken, expiresAt: renewed.expiresAt } : null;
@@ -589,11 +590,12 @@ const refreshFlight = createSingleFlight<KonnectOAuthAccessToken | null>();
 
 // rejectedToken is a token the API just answered 401, indicating it is no longer valid.
 export async function getOrRefreshAccessToken(
-  organizationId: string,
+  existingToken: OAuth2Token,
   rejectedToken?: string,
 ): Promise<KonnectOAuthAccessToken | null> {
+  const organizationId = existingToken.parentId;
   // Concurrent callers share one in-flight call per org, so only one refresh runs at a time.
-  const run = () => refreshFlight(organizationId, () => _getOrRefreshAccessToken(organizationId, rejectedToken));
+  const run = () => refreshFlight(organizationId, () => _getOrRefreshAccessToken(existingToken, rejectedToken));
   const result = await run();
 
   // For the race condition:
