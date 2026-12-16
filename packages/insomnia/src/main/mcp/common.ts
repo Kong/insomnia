@@ -31,7 +31,8 @@ import {
 import { generateId } from '~/common/misc';
 import { redactConfidentialText, redactDeep } from '~/common/network/sensitive-value-collector';
 import { invariant } from '~/common/utils/invariant';
-import { convertHarRequestKeepingMask } from '~/common/utils/url/confidential-mask';
+import { convertHarRequestKeepingMask, encodeUrlKeepingMask } from '~/common/utils/url/confidential-mask';
+import { toCodeSnippetError } from '~/main/code-snippet';
 import type {
   CommonMcpOptions,
   McpClient,
@@ -498,7 +499,8 @@ export const buildMcpRequestCurl = async (options: {
   ];
   const harRequest = {
     method: httpInfo?.method || 'POST',
-    url: httpInfo?.url || fallbackUrl,
+    // Encode it like "Copy as cURL" does for HTTP requests, so e.g. a lone `%` passes HAR validation
+    url: encodeUrlKeepingMask(httpInfo?.url || fallbackUrl),
     httpVersion: 'HTTP/1.1',
     headers,
     queryString: [],
@@ -507,7 +509,11 @@ export const buildMcpRequestCurl = async (options: {
     headersSize: -1,
     bodySize: -1,
   };
-  return convertHarRequestKeepingMask(harRequest, har => new HTTPSnippet(har).convert('shell', 'curl') || '');
+  try {
+    return convertHarRequestKeepingMask(harRequest, har => new HTTPSnippet(har).convert('shell', 'curl') || '');
+  } catch (error) {
+    throw toCodeSnippetError(error);
+  }
 };
 
 /**
@@ -519,11 +525,15 @@ export const buildMcpRequestCurl = async (options: {
 export const getIncomingMessageHttpInfo = (
   context: ConnectionContext,
   message: { id?: string | number | null; method?: string },
+  remove = false,
 ): McpEventHttpInfo | undefined => {
   if ('method' in message || message.id === undefined || message.id === null) {
     return undefined;
   }
   const exchange = context.httpResponsesByJsonRpcId.get(message.id);
+  if (remove) {
+    context.httpResponsesByJsonRpcId.delete(message.id);
+  }
   if (!exchange?.responseHeaders) {
     return undefined;
   }

@@ -118,7 +118,7 @@ const wrappedFetch = async (
     name,
     value,
   }));
-  const isJsonRpcMessage = isJsonRequest && requestBody && typeof requestBody === 'object';
+  const isJsonRpcMessage = isJsonRequest && typeof requestBody === 'object' && !!init.body?.toString();
   // Log the outgoing event here rather than in transport.send, so it carries the final request headers
   // (incl. Mcp-Session-Id), which "Copy as cURL" rebuilds the request from.
   // Skip the retry after auth, which resends the same message.
