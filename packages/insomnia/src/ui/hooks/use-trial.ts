@@ -1,6 +1,8 @@
 import { getCurrentPlan, getTrialEligibility, startTrial } from 'insomnia-api';
 import { services } from 'insomnia-data';
+import { useParams } from 'react-router';
 
+import { organizationServerKeys } from '~/ui/hooks/data/organization-server-keys';
 import { accountServerDataKey } from '~/ui/hooks/use-account-server-data';
 import { useMutationWithAutoInvalidation } from '~/ui/hooks/use-mutations';
 import { useServerQuery } from '~/ui/hooks/use-query';
@@ -63,14 +65,25 @@ async function startTrialAndSyncPlan() {
   }
 }
 
+/**
+ * Starts a trial. The server sends no event for it, so this refreshes what it changes: the trial
+ * eligibility, the resource usage, the account data (current plan and organizations) and the
+ * current organization's features. Other organizations need nothing: the ones the user left were
+ * marked stale on leaving, and the rest have no cache yet.
+ *
+ * Deliberately not refreshed: the main-process features cache and the hide-secret-values query
+ * that reads it. The enforcement follows when that cache expires, consistently for the editors and
+ * the send path.
+ */
 export const useStartTrial = () => {
   const { userSession } = useRootLoaderData()!;
   const accountId = userSession.accountId;
+  const { organizationId } = useParams() as { organizationId?: string };
   const invalidateKeys = [
-    // Invalidate trial eligibility, resource usage, and account server data after starting a trial
     trialKeys.eligibility(accountId),
     resourceUsageKeys.all(accountId),
     accountServerDataKey(accountId),
+    ...(organizationId ? [organizationServerKeys.features(organizationId)] : []),
   ];
 
   return useMutationWithAutoInvalidation({

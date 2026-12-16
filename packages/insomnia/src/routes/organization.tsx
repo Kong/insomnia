@@ -1,6 +1,6 @@
 import { type CurrentPlan, type User } from 'insomnia-api';
 import type { Settings } from 'insomnia-data';
-import { models, services } from 'insomnia-data';
+import { models } from 'insomnia-data';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button, Link, ToggleButton, Tooltip, TooltipTrigger } from 'react-aria-components';
 import { href, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router';
@@ -31,6 +31,7 @@ import { InsomniaEventStreamProvider } from '~/ui/context/app/insomnia-event-str
 import { SidebarContext } from '~/ui/context/app/insomnia-sidebar-context';
 import { InsomniaTabProvider } from '~/ui/context/app/insomnia-tab-context';
 import { RunnerProvider } from '~/ui/context/app/runner-context';
+import { useInvalidateLeftOrganizationServerData } from '~/ui/hooks/data/use-organization-server-data';
 import { useCurrentPlan, useCurrentUser, useOrganizations } from '~/ui/hooks/use-account-server-data';
 import { useCloseConnection } from '~/ui/hooks/use-close-connection';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
@@ -223,16 +224,7 @@ const Component = () => {
     return () => window.main.setCurrentOrganizationId(undefined);
   }, [organizationId]);
 
-  // Clear the organization features cache (kept in the main process) on an actual organization
-  // switch, so the next render/send fetches the new organization's enforced settings fresh.
-  const previousOrganizationId = reactUse.usePrevious(organizationId);
-  useEffect(() => {
-    // No previous organization means first entry, not a switch.
-    if (!previousOrganizationId || previousOrganizationId === organizationId) {
-      return;
-    }
-    services.organization.clearFeaturesCache();
-  }, [organizationId, previousOrganizationId]);
+  useInvalidateLeftOrganizationServerData(organizationId);
 
   useEffect(() => {
     const accountId = userSession.accountId;

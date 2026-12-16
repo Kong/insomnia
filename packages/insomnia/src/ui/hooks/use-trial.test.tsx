@@ -6,6 +6,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { organizationServerKeys } from '~/ui/hooks/data/organization-server-keys';
 import { accountServerDataKey } from '~/ui/hooks/use-account-server-data';
 
 import { resourceUsageKeys } from './use-resource-usage';
@@ -39,6 +40,12 @@ const mocks = vi.hoisted(() => ({
   getTrialEligibility: vi.fn(),
   startTrial: vi.fn(),
   getCurrentPlan: vi.fn(),
+  params: {} as { organizationId?: string },
+}));
+
+vi.mock('react-router', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useParams: () => mocks.params,
 }));
 
 vi.mock('insomnia-data', async importOriginal => ({
@@ -68,6 +75,7 @@ describe('use-trial', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     localStorage.clear();
+    mocks.params = {};
     mocks.queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   });
 
@@ -171,6 +179,19 @@ describe('use-trial', () => {
       mocks.startTrial.mockResolvedValue({ success: true });
       await run(() => result.current.mutateAsync());
       expect(isInvalidated()).toEqual([true, true, true]);
+    });
+
+    it('refreshes the current organization features after the trial starts', async () => {
+      mocks.params = { organizationId: 'org_a' };
+      mocks.userSession.get.mockResolvedValue({ id: 'sess_1', accountId: 'acct_1' });
+      mocks.startTrial.mockResolvedValue({ success: true });
+      mocks.getCurrentPlan.mockResolvedValue({ type: 'enterprise', isTrialing: true });
+      mocks.queryClient.setQueryData(organizationServerKeys.features('org_a'), { seeded: true });
+      const { result } = renderHook(() => useStartTrial());
+
+      await run(() => result.current.mutateAsync());
+
+      expect(mocks.queryClient.getQueryState(organizationServerKeys.features('org_a'))?.isInvalidated).toBe(true);
     });
 
     it('resolves success: false without a session', async () => {
