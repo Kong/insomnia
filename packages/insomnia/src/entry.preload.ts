@@ -180,6 +180,7 @@ const git: GitServiceAPI = {
   relocateGitRepo: options => invokeWithNormalizedError('git.relocateGitRepo', options),
   initGitRepoClone: options => invokeWithNormalizedError('git.initGitRepoClone', options),
   updateGitRepo: options => invokeWithNormalizedError('git.updateGitRepo', options),
+  checkGitRepoPolicy: options => invokeWithNormalizedError('git.checkGitRepoPolicy', options),
   resetGitRepo: options => invokeWithNormalizedError('git.resetGitRepo', options),
   commitToGitRepo: options => invokeWithNormalizedError('git.commitToGitRepo', options),
   commitAndPushToGitRepo: options => invokeWithNormalizedError('git.commitAndPushToGitRepo', options),

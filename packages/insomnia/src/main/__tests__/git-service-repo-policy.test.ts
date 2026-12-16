@@ -30,7 +30,7 @@ vi.mock('~/main/git-repo-policy', async importOriginal => ({
   notifyGitRepoPolicyUnverified: mockNotifyUnverified,
 }));
 
-const { cloneGitRepoAction, initGitRepoCloneAction, openGitRepoAction } = await import('~/main/git-service');
+const { checkGitRepoPolicyAction, cloneGitRepoAction, initGitRepoCloneAction, openGitRepoAction } = await import('~/main/git-service');
 
 const ORGANIZATION_ID = 'org_test';
 const DENIED = ['denied by policy'];
@@ -108,5 +108,49 @@ describe('git repo policy enforcement', () => {
 
     expect(result.errors).toBeUndefined();
     expect(mockEnforceGitRepoPolicy).toHaveBeenCalledWith({ organizationId: ORGANIZATION_ID, uri: '' });
+  });
+});
+
+describe('checkGitRepoPolicyAction', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('returns the policy errors for a denied repository', async () => {
+    mockEnforceGitRepoPolicy.mockResolvedValue({ errors: DENIED });
+
+    const result = await checkGitRepoPolicyAction({
+      organizationId: ORGANIZATION_ID,
+      uri: 'https://github.com/acme/api.git',
+    });
+
+    expect(result).toEqual({ errors: DENIED });
+    expect(mockEnforceGitRepoPolicy).toHaveBeenCalledWith({
+      organizationId: ORGANIZATION_ID,
+      uri: 'https://github.com/acme/api.git',
+    });
+  });
+
+  it('returns no errors for an allowed repository', async () => {
+    mockEnforceGitRepoPolicy.mockResolvedValue({});
+
+    const result = await checkGitRepoPolicyAction({
+      organizationId: ORGANIZATION_ID,
+      uri: 'https://github.com/acme/api.git',
+    });
+
+    expect(result).toEqual({ errors: null });
+  });
+
+  it('does not notify the user when the policy could not be verified', async () => {
+    mockEnforceGitRepoPolicy.mockResolvedValue({ unverified: true });
+
+    const result = await checkGitRepoPolicyAction({
+      organizationId: ORGANIZATION_ID,
+      uri: 'https://github.com/acme/api.git',
+    });
+
+    expect(result).toEqual({ errors: null });
+    expect(mockNotifyUnverified).not.toHaveBeenCalled();
   });
 });

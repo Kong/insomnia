@@ -79,16 +79,8 @@ describe('enforceGitRepoPolicy', () => {
     expect(mockCheckGitRepoPolicy).toHaveBeenCalledTimes(1);
   });
 
-  it('blocks a caller that is not an organization member without retrying', async () => {
-    mockCheckGitRepoPolicy.mockRejectedValue(apiError(403));
-
-    const result = await enforce();
-
-    expect(result.errors).toEqual(['You do not have access to this organization.']);
-    expect(mockCheckGitRepoPolicy).toHaveBeenCalledTimes(1);
-  });
-
   it.each([
+    ['a forbidden response', apiError(403)],
     ['a network error', new Error('fetch failed')],
     ['a timeout', new Error('insomniaFetch timed out: POST /check')],
     ['a server error', apiError(500)],

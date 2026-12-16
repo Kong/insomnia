@@ -10,7 +10,6 @@ const CHECK_ATTEMPTS = 2;
 
 const NOT_ALLOWED_MESSAGE = "Your organization's policy does not allow connecting to this repository.";
 const INVALID_URL_MESSAGE = 'The repository URL is not valid.';
-const NOT_A_MEMBER_MESSAGE = 'You do not have access to this organization.';
 
 export interface GitRepoPolicyResult {
   /** Set when the repository must not be connected. */
@@ -22,9 +21,6 @@ export interface GitRepoPolicyResult {
 const toBlockingErrors = (error: unknown) => {
   if (!isApiError(error)) {
     return null;
-  }
-  if (error.response.status === 403) {
-    return [NOT_A_MEMBER_MESSAGE];
   }
   if (error.response.status === 400 && error.message === 'invalid_url') {
     return [INVALID_URL_MESSAGE];
