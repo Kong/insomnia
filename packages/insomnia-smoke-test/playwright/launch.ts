@@ -23,6 +23,8 @@ export interface EnvOptions {
   KONNECT_API_REGIONS?: string;
   KONNECT_CLOUD_ORIGIN?: string;
   KONG_DOCS_ORIGIN?: string;
+  // 'true' lifts the QuickJS script sandbox kill switch; see the `sandboxEngine` fixture option.
+  INSOMNIA_E2E_ENABLE_QUICKJS_SANDBOX?: string;
 }
 
 /**

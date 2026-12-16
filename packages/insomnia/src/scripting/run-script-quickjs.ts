@@ -1,4 +1,5 @@
 import type { RequestContext } from '../../../insomnia-scripting-environment/src/objects/interfaces';
+import { INSOMNIA_E2E_ENABLE_QUICKJS_SANDBOX } from '../common/constants';
 import type { WorkerResponse } from './quickjs-script.worker';
 
 /**
@@ -12,10 +13,20 @@ import type { WorkerResponse } from './quickjs-script.worker';
 /**
  * Single kill-switch for the QuickJS sandbox proof of concept. Both the settings UI
  * (whether the toggle is shown) and the network layer (whether it's actually used) gate on
- * this constant, so pausing or re-enabling the feature only requires flipping it here.
+ * `isQuickJsSandboxEnabled()`, so pausing or re-enabling the feature only requires flipping it here.
  * TODO(INS-3890): flip back to true once QuickJS sandbox support is ready to ship again.
  */
 export const QUICKJS_SANDBOX_ENABLED = false;
+
+/**
+ * Whether the QuickJS sandbox can be selected. `QUICKJS_SANDBOX_ENABLED` decides for users; the E2E
+ * suite can additionally lift the kill switch by launching the app with
+ * `INSOMNIA_E2E_ENABLE_QUICKJS_SANDBOX=true`, so it can run scripts under both engines while the
+ * sandbox is still switched off for everyone. Without that variable this is exactly the constant, and
+ * even with it a user still has to turn on `useQuickJsScriptSandbox` in Settings.
+ */
+export const isQuickJsSandboxEnabled = (): boolean =>
+  QUICKJS_SANDBOX_ENABLED || INSOMNIA_E2E_ENABLE_QUICKJS_SANDBOX === 'true';
 
 let worker: Worker | null = null;
 interface PendingRun {

@@ -2,7 +2,7 @@ import { Switch } from 'react-aria-components';
 
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
-import { QUICKJS_SANDBOX_ENABLED } from '../../../scripting/run-script-quickjs';
+import { isQuickJsSandboxEnabled } from '../../../scripting/run-script-quickjs';
 import {
   type ASTRule,
   blockedPropertyRules,
@@ -328,7 +328,7 @@ export const ScriptingSettings = () => {
         </div>
       </div>
 
-      {QUICKJS_SANDBOX_ENABLED && (
+      {isQuickJsSandboxEnabled() && (
         <div className="rounded-md border border-solid border-(--hl-sm) bg-(--hl-xs) p-4">
           <div className="flex items-center justify-between">
             <div className="flex flex-col gap-1">
@@ -337,9 +337,9 @@ export const ScriptingSettings = () => {
               </span>
               <p className="text-xs text-(--hl)">
                 Run pre-request and after-response scripts inside the QuickJS-WASM sandbox instead of the hidden browser
-                window. Only a minimal API is supported so far (console, insomnia.environment/variables get/set, read-only
-                insomnia.request) — scripts calling insomnia.sendRequest() or insomnia.test()/pm.test() will throw. Leave
-                this off to keep using the full-featured hidden-window sandbox.
+                window. Only part of the scripting API is supported so far (console, insomnia.environment/variables
+                get/set, read-only insomnia.request, insomnia.sendRequest() and insomnia.test()); other APIs
+                will throw. Leave this off to keep using the full-featured hidden-window sandbox.
               </p>
             </div>
             <Switch

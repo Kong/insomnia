@@ -4,7 +4,11 @@ import path from 'node:path';
 import { expect } from '@playwright/test';
 
 import { getFixturePath, loadFixture } from '../../playwright/paths';
+import { canRunUnder, expectScriptEngine, SANDBOX_ENGINES, type UnbridgedCapability } from '../../playwright/script-engine';
 import { test } from '../../playwright/test';
+
+/** The capabilities a case needs that QuickJS does not bridge yet; see `UnbridgedCapability`. */
+const needs = (...capabilities: UnbridgedCapability[]) => capabilities;
 
 test.describe('pre-request features tests', () => {
   test.slow(process.platform === 'darwin' || process.platform === 'win32', 'Slow app start on these platforms');
@@ -22,6 +26,7 @@ test.describe('pre-request features tests', () => {
   const testCases = [
     {
       name: 'environments setting and overriding',
+      requires: needs('environmentScopes'),
       expectedBody: {
         // fallbackToGlobal: 'fallbackToGlobal',
         fallbackToBase: 'fallbackToBase',
@@ -32,6 +37,7 @@ test.describe('pre-request features tests', () => {
     },
     {
       name: 'variables / manipulate variables and set them to environment',
+      requires: needs(),
       expectedBody: {
         varStr: 'varStr',
         varNum: 777,
@@ -40,6 +46,7 @@ test.describe('pre-request features tests', () => {
     },
     {
       name: 'require / require classes from insomnia-collection module and init them',
+      requires: needs('require'),
       expectedBody: {
         propJson: {
           disabled: false,
@@ -56,6 +63,7 @@ test.describe('pre-request features tests', () => {
     },
     {
       name: 'insomnia.request manipulation',
+      requires: needs('require', 'requestObjectModel'),
       customVerify: (bodyJson: any) => {
         expect.soft(bodyJson.method).toBe('GET');
         expect.soft(bodyJson.headers['x-hello']).toBe('hello');
@@ -64,6 +72,7 @@ test.describe('pre-request features tests', () => {
     },
     {
       name: 'insomnia.request auth manipulation (bearer)',
+      requires: needs('requestObjectModel'),
       customVerify: (bodyJson: any) => {
         const authzHeader = bodyJson.headers['authorization'];
         expect.soft(authzHeader != null).toBeTruthy();
@@ -72,6 +81,7 @@ test.describe('pre-request features tests', () => {
     },
     {
       name: 'insomnia.request auth manipulation (basic)',
+      requires: needs('requestObjectModel'),
       customVerify: (bodyJson: any) => {
         const authzHeader = bodyJson.headers['authorization'];
         expect.soft(authzHeader != null).toBeTruthy();
@@ -81,12 +91,14 @@ test.describe('pre-request features tests', () => {
     },
     {
       name: 'eval() works in script',
+      requires: needs(),
       expectedBody: {
         evalResult: 16,
       },
     },
     {
       name: 'require the url module',
+      requires: needs('require'),
       customVerify: (bodyJson: any) => {
         const reqBodyJsons = JSON.parse(bodyJson.data);
         expect.soft(reqBodyJsons).toEqual({
@@ -107,6 +119,7 @@ test.describe('pre-request features tests', () => {
     },
     {
       name: 'require node.js modules',
+      requires: needs('require'),
       expectedBody: {
         path: true,
         assert: true,
@@ -123,6 +136,7 @@ test.describe('pre-request features tests', () => {
     },
     {
       name: 'get sendRequest response through await or callback',
+      requires: needs('sendRequestCallbackPromise'),
       customVerify: (bodyJson: any) => {
         const requestBody = JSON.parse(bodyJson.data);
         expect.soft(requestBody.bodyFromAwait.method).toBe('GET');
@@ -131,12 +145,14 @@ test.describe('pre-request features tests', () => {
     },
     {
       name: 'require the uuid module',
+      requires: needs('require'),
       expectedBody: {
         uuid: '00000000-0000-0000-0000-000000000000',
       },
     },
     {
       name: 'require external modules and built-in lodash',
+      requires: needs('require', 'lodash'),
       expectedBody: {
         atob: true,
         btoa: true,
@@ -154,30 +170,35 @@ test.describe('pre-request features tests', () => {
     },
     {
       name: 'not return until all Promise settled',
+      requires: needs('timers'),
       expectedBody: {
         asyncTaskDone: true,
       },
     },
     {
       name: 'not return until all setTimeout finished',
+      requires: needs('timers'),
       expectedBody: {
         asyncTaskDone: true,
       },
     },
     {
       name: 'not return until all async tasks finished',
+      requires: needs(),
       expectedBody: {
         asyncTaskDone: true,
       },
     },
     {
       name: 'run parent scripts only',
+      requires: needs(),
       expectedBody: {
         onlySetByFolderPreScript: 888,
       },
     },
     {
       name: 'manipulate folder envs',
+      requires: needs('parentFolders'),
       expectedBody: {
         folder1ValByReq: 1,
         folder1ValByReqByName: 1,
@@ -209,28 +230,35 @@ test.describe('pre-request features tests', () => {
     };
   });
 
-  test('run test cases', async ({ page, insomnia }) => {
-    for (const tc of testCases) {
-      console.log(`Running test case: ${tc.name}`);
+  for (const sandboxEngine of SANDBOX_ENGINES) {
+    test.describe(`[${sandboxEngine}]`, () => {
+      test.use({ sandboxEngine });
 
-      await insomnia.navigationSidebar.clickRequestOrFolder(tc.name);
+      test('run test cases', async ({ page, insomnia }) => {
+        await expectScriptEngine(page, insomnia, sandboxEngine);
+        for (const tc of testCases.filter(tc => canRunUnder(sandboxEngine, tc.requires))) {
+          console.log(`Running test case: ${tc.name}`);
 
-      await page.getByTestId('request-pane').getByLabel('Params').click();
-      await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
-      // verify
-      await expect.soft(page.locator('[data-testid="response-status-tag"]:visible')).toContainText('200 OK');
+          await insomnia.navigationSidebar.clickRequestOrFolder(tc.name);
 
-      const rows = await page
-        .getByTestId('response-pane')
-        .getByTestId('CodeEditor')
-        .locator('.CodeMirror-line')
-        .allInnerTexts();
-      expect.soft(rows.length).toBeGreaterThan(0);
+          await page.getByTestId('request-pane').getByLabel('Params').click();
+          await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
+          // verify
+          await expect.soft(page.locator('[data-testid="response-status-tag"]:visible')).toContainText('200 OK');
 
-      const bodyJson = JSON.parse(rows.join(' '));
-      tc.customVerify(bodyJson);
-    }
-  });
+          const rows = await page
+            .getByTestId('response-pane')
+            .getByTestId('CodeEditor')
+            .locator('.CodeMirror-line')
+            .allInnerTexts();
+          expect.soft(rows.length).toBeGreaterThan(0);
+
+          const bodyJson = JSON.parse(rows.join(' '));
+          tc.customVerify(bodyJson);
+        }
+      });
+    });
+  }
 
   test('send request with content type', async ({ page, insomnia }) => {
     await page.getByTestId('settings-button').click();
@@ -376,31 +404,40 @@ test.describe('pre-request features tests', () => {
       );
   });
 
-  test('insomnia.request / update proxy configuration', async ({ page, insomnia }) => {
-    const responsePane = page.getByTestId('response-pane');
+  for (const sandboxEngine of SANDBOX_ENGINES) {
+    test.describe(`[${sandboxEngine}]`, () => {
+      test.use({ sandboxEngine });
+      // eslint-disable-next-line playwright/no-skipped-test
+      test.skip(!canRunUnder(sandboxEngine, needs('requestObjectModel')), 'Needs requestObjectModel (PR 4c)');
 
-    // update proxy configuration
-    await page.getByTestId('settings-button').click();
-    await page.locator('text=Insomnia Preferences').first().click();
+      test('insomnia.request / update proxy configuration', async ({ page, insomnia }) => {
+        await expectScriptEngine(page, insomnia, sandboxEngine);
+        const responsePane = page.getByTestId('response-pane');
 
-    await page.getByLabel('Request timeout (ms)').fill('5000');
-    await page.getByRole('tab', { name: 'Proxy' }).click();
-    await page.locator('text=Enable proxy').click();
-    await page.locator('[name="httpProxy"]').fill('localhost:1111');
-    await page.locator('[name="httpsProxy"]').fill('localhost:2222');
-    await page.locator('[name="noProxy"]').fill('http://a.com,https://b.com');
-    await page.locator('.app').press('Escape');
+        // update proxy configuration
+        await page.getByTestId('settings-button').click();
+        await page.locator('text=Insomnia Preferences').first().click();
 
-    await insomnia.navigationSidebar.clickRequestOrFolder('test proxies manipulation');
-    await page.getByRole('tab', { name: 'Body' }).click();
-    // send
-    await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
+        await page.getByLabel('Request timeout (ms)').fill('5000');
+        await page.getByRole('tab', { name: 'Proxy' }).click();
+        await page.locator('text=Enable proxy').click();
+        await page.locator('[name="httpProxy"]').fill('localhost:1111');
+        await page.locator('[name="httpsProxy"]').fill('localhost:2222');
+        await page.locator('[name="noProxy"]').fill('http://a.com,https://b.com');
+        await page.locator('.app').press('Escape');
 
-    // verify
-    await page.getByRole('tab', { name: 'Console' }).click();
-    await expect.soft(responsePane).toContainText('localhost:1111'); // original proxy
-    await expect.soft(responsePane).toContainText('Trying 127.0.0.1:8888'); // updated proxy
-  });
+        await insomnia.navigationSidebar.clickRequestOrFolder('test proxies manipulation');
+        await page.getByRole('tab', { name: 'Body' }).click();
+        // send
+        await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
+
+        // verify
+        await page.getByRole('tab', { name: 'Console' }).click();
+        await expect.soft(responsePane).toContainText('localhost:1111'); // original proxy
+        await expect.soft(responsePane).toContainText('Trying 127.0.0.1:8888'); // updated proxy
+      });
+    });
+  }
 
   test('update clientCertificate if request url contains tag', async ({ app, page, insomnia }) => {
     const responsePane = page.getByTestId('response-pane');
@@ -623,24 +660,33 @@ test.describe('pre-request features tests', () => {
     await page.getByText('http://url-from-script').click();
   });
 
-  test('query params should be transformed correctly', async ({ page, insomnia }) => {
-    await insomnia.navigationSidebar.clickRequestOrFolder('testQueryParams');
+  for (const sandboxEngine of SANDBOX_ENGINES) {
+    test.describe(`[${sandboxEngine}]`, () => {
+      test.use({ sandboxEngine });
+      // eslint-disable-next-line playwright/no-skipped-test
+      test.skip(!canRunUnder(sandboxEngine, needs('requestObjectModel')), 'Needs requestObjectModel (PR 4c)');
 
-    // send
-    await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
+      test('query params should be transformed correctly', async ({ page, insomnia }) => {
+        await expectScriptEngine(page, insomnia, sandboxEngine);
+        await insomnia.navigationSidebar.clickRequestOrFolder('testQueryParams');
 
-    // verify response
-    const statusTag = page.locator('[data-testid="response-status-tag"]:visible');
-    await expect.soft(statusTag).toContainText('200 OK');
+        // send
+        await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
 
-    const responsePane = page.getByTestId('response-pane');
-    await page.getByRole('tab', { name: 'Console' }).click();
+        // verify response
+        const statusTag = page.locator('[data-testid="response-status-tag"]:visible');
+        await expect.soft(statusTag).toContainText('200 OK');
 
-    await expect.soft(responsePane).toContainText('key=fromUrl');
-    await expect.soft(responsePane).toContainText('key=fromUrlValue');
-    await expect.soft(responsePane).toContainText('key=fromEditorValue');
-    await expect.soft(responsePane).toContainText('key=%2F');
-  });
+        const responsePane = page.getByTestId('response-pane');
+        await page.getByRole('tab', { name: 'Console' }).click();
+
+        await expect.soft(responsePane).toContainText('key=fromUrl');
+        await expect.soft(responsePane).toContainText('key=fromUrlValue');
+        await expect.soft(responsePane).toContainText('key=fromEditorValue');
+        await expect.soft(responsePane).toContainText('key=%2F');
+      });
+    });
+  }
 
   test('get sendRequest error through callback and rejected await', async ({ page, insomnia }) => {
     await insomnia.navigationSidebar.clickRequestOrFolder('get sendRequest error through callback and rejected await');

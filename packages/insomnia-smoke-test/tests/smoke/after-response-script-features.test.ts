@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 
 import { loadFixture } from '../../playwright/paths';
+import { canRunUnder, expectScriptEngine, SANDBOX_ENGINES } from '../../playwright/script-engine';
 import { test } from '../../playwright/test';
 
 test.describe('after-response script features tests', () => {
@@ -144,43 +145,54 @@ test.describe('after-response script features tests', () => {
     });
   });
 
-  test('insomnia.expect covers each matcher (equal/property/lengthOf/include/within/keys) and test.skip is reported', async ({
-    page,
-    app,
-    insomnia,
-  }) => {
-    const text = await loadFixture('after-response-collection.yaml');
-    await app.evaluate(async ({ clipboard }, text) => clipboard.writeText(text), text);
+  // Needs only insomnia.test(), insomnia.expect and insomnia.response.code, so it runs under both engines
+  // once QuickJS has insomnia.response.
+  for (const sandboxEngine of SANDBOX_ENGINES) {
+    test.describe(`[${sandboxEngine}]`, () => {
+      test.use({ sandboxEngine });
+      // eslint-disable-next-line playwright/no-skipped-test
+      test.skip(!canRunUnder(sandboxEngine, ['responseObjectModel']), 'Needs responseObjectModel (PR 4d)');
 
-    await page.getByLabel('Import').click();
-    await page.locator('[data-test-id="import-from-clipboard"]').click();
-    await page.getByRole('button', { name: 'Scan' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
+      test('insomnia.expect covers each matcher (equal/property/lengthOf/include/within/keys) and test.skip is reported', async ({
+        page,
+        app,
+        insomnia,
+      }) => {
+        const text = await loadFixture('after-response-collection.yaml');
+        await app.evaluate(async ({ clipboard }, text) => clipboard.writeText(text), text);
 
-    const statusTag = page.locator('[data-testid="response-status-tag"]:visible');
-    await insomnia.navigationSidebar.clickRequestOrFolder('assertion matchers with skip');
+        await page.getByLabel('Import').click();
+        await page.locator('[data-test-id="import-from-clipboard"]').click();
+        await page.getByRole('button', { name: 'Scan' }).click();
+        await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
+        await expectScriptEngine(page, insomnia, sandboxEngine);
 
-    // send
-    await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
+        const statusTag = page.locator('[data-testid="response-status-tag"]:visible');
+        await insomnia.navigationSidebar.clickRequestOrFolder('assertion matchers with skip');
 
-    // verify response
-    await expect.soft(statusTag).toContainText('200 OK');
+        // send
+        await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
 
-    // verify
-    await page.getByTestId('response-pane').getByRole('tab', { name: 'Tests' }).click();
-    const responsePane = page.getByTestId('response-pane');
+        // verify response
+        await expect.soft(statusTag).toContainText('200 OK');
 
-    await expect.soft(responsePane).toContainText('PASSequal matcher passes');
-    await expect.soft(responsePane).toContainText('PASSproperty matcher passes');
-    await expect.soft(responsePane).toContainText('PASSlengthOf matcher passes');
-    await expect.soft(responsePane).toContainText('PASSinclude matcher passes');
-    await expect.soft(responsePane).toContainText('PASSwithin matcher passes');
-    await expect.soft(responsePane).toContainText('PASSkeys matcher passes');
-    await expect
-      .soft(responsePane)
-      .toContainText(
-        'FAILequal matcher fails | error: AssertionError: expected 200 to equal 199 | ACTUAL: 200 | EXPECTED: 199',
-      );
-    await expect.soft(responsePane).toContainText('SKIPskipped test');
-  });
+        // verify
+        await page.getByTestId('response-pane').getByRole('tab', { name: 'Tests' }).click();
+        const responsePane = page.getByTestId('response-pane');
+
+        await expect.soft(responsePane).toContainText('PASSequal matcher passes');
+        await expect.soft(responsePane).toContainText('PASSproperty matcher passes');
+        await expect.soft(responsePane).toContainText('PASSlengthOf matcher passes');
+        await expect.soft(responsePane).toContainText('PASSinclude matcher passes');
+        await expect.soft(responsePane).toContainText('PASSwithin matcher passes');
+        await expect.soft(responsePane).toContainText('PASSkeys matcher passes');
+        await expect
+          .soft(responsePane)
+          .toContainText(
+            'FAILequal matcher fails | error: AssertionError: expected 200 to equal 199 | ACTUAL: 200 | EXPECTED: 199',
+          );
+        await expect.soft(responsePane).toContainText('SKIPskipped test');
+      });
+    });
+  }
 });

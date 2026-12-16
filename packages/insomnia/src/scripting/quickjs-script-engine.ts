@@ -71,6 +71,13 @@ export const runScriptInQuickJs = async ({
   // is left in these objects when the script finishes becomes the updated context.
   const environmentData: Record<string, unknown> = { ...context.environment.data };
   const variablesData: Record<string, unknown> = { ...context.transientVariables?.data };
+  // With no sub-environment selected, the hidden window's initInsomniaObject makes
+  // insomnia.environment the base environment itself, so the script's writes land in both, and it
+  // logs this warning first.
+  const baseEnvironmentSelected = context.baseEnvironment?.id === context.environment.id;
+  if (baseEnvironmentSelected) {
+    scriptConsole.log(NO_ENVIRONMENT_SELECTED_WARNING);
+  }
 
   const bridgeCalls = createBridgeCalls();
   let requestTestResults: RequestContext['requestTestResults'];
@@ -86,7 +93,14 @@ export const runScriptInQuickJs = async ({
     vm.runtime.setMaxStackSize(256 * 1024);
 
     installConsole(vm, scriptConsole);
-    installKeyValueBridge(vm, '__envGet', '__envSet', environmentData);
+    const environmentGuards: StoreWriteGuards = {
+      reservedKeys: RESERVED_ENVIRONMENT_KEYS,
+      maxValueChars: MAX_ENVIRONMENT_VALUE_CHARS,
+      warn: message => scriptConsole.warn(message),
+      apiName: 'insomnia.environment',
+    };
+    installKeyValueBridge(vm, '__envGet', '__envSet', environmentData, environmentGuards);
+    installUnsetBridge(vm, '__envUnset', environmentData, environmentGuards);
     installKeyValueBridge(vm, '__varGet', '__varSet', variablesData);
     installSendRequestBridge(vm, bridgeCalls, authToken);
     installClock(vm);
@@ -128,6 +142,9 @@ export const runScriptInQuickJs = async ({
       name: context.environment.name,
       data: environmentData,
     },
+    ...(baseEnvironmentSelected && {
+      baseEnvironment: { id: context.baseEnvironment.id, name: context.baseEnvironment.name, data: environmentData },
+    }),
     transientVariables: {
       name: context.transientVariables?.name || 'transientVariables',
       data: variablesData,
@@ -136,6 +153,25 @@ export const runScriptInQuickJs = async ({
     logs: scriptConsole.dumpLogsAsArray(),
   };
 };
+
+/**
+ * Environment keys a script may read but not set or unset. `__insomnia_vault` holds the encrypted vault
+ * secrets (`models.environment.vaultEnvironmentPath`; not imported, to keep the insomnia-data barrel out
+ * of the worker bundle). Deliberately stricter than the hidden window, which lets a script replace or
+ * delete it.
+ */
+export const RESERVED_ENVIRONMENT_KEYS: ReadonlySet<string> = new Set(['__insomnia_vault']);
+
+/**
+ * Largest environment value a script may set, as the length of its JSON text. network.ts persists the
+ * environment, so an unbounded value would bloat the database and every later render. The hidden
+ * window has no such limit.
+ */
+const MAX_ENVIRONMENT_VALUE_CHARS = 1024 * 1024;
+
+/** Logged, as in the hidden window's initInsomniaObject, when the base environment is the selected one. */
+const NO_ENVIRONMENT_SELECTED_WARNING =
+  'warning: No environment is selected, modification of insomnia.environment will be applied to the base environment.';
 
 /**
  * Prefixes the warning a script sees when its run tripped the known WASM-build abort.
@@ -156,14 +192,17 @@ const ENGINE_FAULT_MESSAGE =
 // never from user/script input.
 const BOOTSTRAP = `
 globalThis.insomnia = {
-  environment: {
-    get: (key) => JSON.parse(__envGet(key)),
-    set: (key, value) => { __envSet(key, JSON.stringify(value === undefined ? null : value)); },
-  },
-  variables: {
-    get: (key) => JSON.parse(__varGet(key)),
-    set: (key, value) => { __varSet(key, JSON.stringify(value === undefined ? null : value)); },
-  },
+  // The raw bridge functions are captured here and deleted from globalThis below, so a script can
+  // only reach them through these wrappers.
+  environment: ((envGet, envSet, envUnset) => ({
+    get: (key) => JSON.parse(envGet(key)),
+    set: (key, value) => { envSet(key, JSON.stringify(value === undefined ? null : value)); },
+    unset: (key) => { envUnset(String(key)); },
+  }))(__envGet, __envSet, __envUnset),
+  variables: ((varGet, varSet) => ({
+    get: (key) => JSON.parse(varGet(key)),
+    set: (key, value) => { varSet(key, JSON.stringify(value === undefined ? null : value)); },
+  }))(__varGet, __varSet),
   request: (function deepFreeze(value) {
     if (value && typeof value === 'object') {
       Object.values(value).forEach(deepFreeze);
@@ -224,6 +263,12 @@ globalThis.insomnia = {
   // InsomniaObject.expect wrapper, which drops chai's optional custom-message argument.
   expect: ((chai) => (value) => chai.expect(value))((${CHAI_FACTORY_SOURCE})()),
 };
+delete globalThis.__envGet;
+delete globalThis.__envSet;
+delete globalThis.__envUnset;
+delete globalThis.__varGet;
+delete globalThis.__varSet;
+delete globalThis.__requestJSON;
 globalThis.__testResults = [];
 // Every promise started by insomnia.test() — awaited after the user script body
 // finishes, mirroring insomnia-scripting-environment/src/objects/test.ts's waitForAllTestsDone(), so
@@ -522,12 +567,29 @@ const settleCall = (vm: QuickJSContext, calls: BridgeCalls, call: BridgeCall, va
   calls.close(call);
 };
 
+/**
+ * Limits on what a script may write to a store, enforced on the host so a script cannot get around
+ * them by reaching the bridge some other way. Used for `insomnia.environment`, whose data network.ts
+ * persists to the database.
+ */
+interface StoreWriteGuards {
+  /** Keys a script may read but not set or unset; a write to one is ignored with `warn`. */
+  reservedKeys: ReadonlySet<string>;
+  /** Largest value a script may set, as the length of its JSON text; a larger one throws in the script. */
+  maxValueChars: number;
+  /** Writes to the script's console. */
+  warn: (message: string) => void;
+  /** How the script reaches the store, for messages, e.g. `insomnia.environment`. */
+  apiName: string;
+}
+
 /** Registers `<getName>(key)`/`<setName>(key, jsonValue)` host functions backed by a plain object. */
 const installKeyValueBridge = (
   vm: QuickJSContext,
   getName: string,
   setName: string,
   store: Record<string, unknown>,
+  guards?: StoreWriteGuards,
 ): void => {
   const getFn = vm.newFunction(getName, keyHandle => {
     const key = vm.getString(keyHandle);
@@ -541,7 +603,16 @@ const installKeyValueBridge = (
     if (DANGEROUS_BRIDGE_KEYS.has(key)) {
       return;
     }
+    if (guards?.reservedKeys.has(key)) {
+      guards.warn(`${guards.apiName}.set: "${key}" is reserved and was not changed.`);
+      return;
+    }
     const rawValue = vm.getString(valueHandle);
+    if (guards && rawValue.length > guards.maxValueChars) {
+      throw new Error(
+        `${guards.apiName}.set: the value for "${key}" is too large (limit ${guards.maxValueChars / (1024 * 1024)} MiB).`,
+      );
+    }
     try {
       store[key] = JSON.parse(rawValue);
     } catch {
@@ -549,6 +620,30 @@ const installKeyValueBridge = (
     }
   });
   setGlobal(vm, setName, setFn);
+};
+
+/**
+ * Registers `<name>(key)`, which deletes a key from `store`, as the hidden window's
+ * `Environment.unset` does. Only `insomnia.environment` has `unset` there; `insomnia.variables`
+ * does not.
+ */
+const installUnsetBridge = (
+  vm: QuickJSContext,
+  name: string,
+  store: Record<string, unknown>,
+  guards: Pick<StoreWriteGuards, 'reservedKeys' | 'warn' | 'apiName'>,
+): void => {
+  const unsetFn = vm.newFunction(name, keyHandle => {
+    const key = vm.getString(keyHandle);
+    if (guards.reservedKeys.has(key)) {
+      guards.warn(`${guards.apiName}.unset: "${key}" is reserved and was not removed.`);
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(store, key)) {
+      delete store[key];
+    }
+  });
+  setGlobal(vm, name, unsetFn);
 };
 
 /**

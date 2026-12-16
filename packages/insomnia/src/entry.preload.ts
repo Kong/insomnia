@@ -465,6 +465,11 @@ const env: Window['env'] = {
   INSOMNIA_GITLAB_API_URL: process.env.INSOMNIA_GITLAB_API_URL,
   // E2E sentinel: switches analytics to dev keys and forces vertical layout in settings
   PLAYWRIGHT_TEST: process.env.PLAYWRIGHT_TEST,
+  // E2E only: lifts the QuickJS script sandbox kill switch so the smoke suite can run both engines (see
+  // isQuickJsSandboxEnabled in scripting/run-script-quickjs.ts). Forwarded only when Playwright launched
+  // the app (launch.ts sets PLAYWRIGHT=true), so setting it alone does not turn the sandbox back on.
+  INSOMNIA_E2E_ENABLE_QUICKJS_SANDBOX:
+    process.env.PLAYWRIGHT === 'true' ? process.env.INSOMNIA_E2E_ENABLE_QUICKJS_SANDBOX : undefined,
   // E2E fixtures: pre-seed auth state so tests bypass login/key-derivation UI
   INSOMNIA_SKIP_ONBOARDING: process.env.INSOMNIA_SKIP_ONBOARDING,
   INSOMNIA_SESSION: process.env.INSOMNIA_SESSION,
