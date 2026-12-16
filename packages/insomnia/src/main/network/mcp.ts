@@ -117,6 +117,7 @@ const _handleMcpMessage = (context: ConnectionContext, message: JSONRPCMessage) 
         message: errorMessage,
       },
       message: `MCP Error ${errorCode}`,
+      ...(httpInfo ? { httpInfo } : {}),
     };
     if (errorData) {
       messageEvent.error.data = errorData;

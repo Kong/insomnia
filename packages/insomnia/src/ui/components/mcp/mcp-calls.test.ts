@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { McpEvent } from '../../../main/mcp/types';
-import { pairMcpCalls } from './mcp-calls';
+import { getCallStatus, getEventMetadata, pairMcpCalls } from './mcp-calls';
 
 let seq = 0;
 const message = (
@@ -11,7 +11,17 @@ const message = (
   timestamp: number,
 ): McpEvent => ({ _id: `evt_${String(++seq).padStart(4, '0')}`, requestId: 'req', timestamp, type: 'message', direction, method, data });
 
-const clientRequest = (id: number, ts: number, method = 'tools/list') =>
+// same shape as the main process logs a server JSON-RPC error or a transport error
+const errorEvent = (error: unknown, timestamp: number): McpEvent => ({
+  _id: `evt_${String(++seq).padStart(4, '0')}`,
+  requestId: 'req',
+  timestamp,
+  type: 'error',
+  message: 'MCP Error',
+  error,
+});
+
+const clientRequest =(id: number, ts: number, method = 'tools/list') =>
   message('OUTGOING', method, { jsonrpc: '2.0', id, method }, ts);
 const serverResponse = (id: number, ts: number, method = 'tools/list') =>
   message('INCOMING', method, { jsonrpc: '2.0', id, result: {} }, ts);
@@ -62,11 +72,44 @@ describe('pairMcpCalls', () => {
     expect(byMethod['roots/list'].response).toMatchObject({ direction: 'OUTGOING' });
   });
 
-  it('pairs a JSON-RPC error with the request of the opposite direction', () => {
-    const error = message('INCOMING', 'JSON-RPC Error', { jsonrpc: '2.0', id: 7, error: { code: -1, message: 'x' } }, 1010);
-    const [call] = pairMcpCalls([clientRequest(7, 1000), error]);
+  it('pairs a client JSON-RPC error response with the server request', () => {
+    const error = message('OUTGOING', 'JSON-RPC Error', { jsonrpc: '2.0', id: 7, error: { code: -1, message: 'x' } }, 1010);
+    const [call, ...rest] = pairMcpCalls([serverRequest(7, 1000), error]);
+    expect(rest).toHaveLength(0);
     expect(call.response).toBe(error);
-      });
+    expect(getCallStatus(call)).toBe('error');
+  });
+
+  it('pairs a server JSON-RPC error (logged as an error event) with the client request', () => {
+    const error = errorEvent({ code: -32_602, requestId: 7, message: 'Invalid params' }, 1010);
+    const calls = pairMcpCalls([clientRequest(7, 1000, 'tools/call'), error]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ method: 'tools/call', oneWay: false, duration: 10 });
+    expect(calls[0].response).toBe(error);
+    expect(getCallStatus(calls[0])).toBe('error');
+  });
+
+  it('pairs a transport error with the client request it was raised for', () => {
+    const error = errorEvent({ requestId: 2, message: 'fetch failed' }, 1005);
+    const [call, ...rest] = pairMcpCalls([clientRequest(2, 1000), error]);
+    expect(rest).toHaveLength(0);
+    expect(call.response).toBe(error);
+  });
+
+  it('does not pair a server JSON-RPC error with a server request of the same id', () => {
+    const error = errorEvent({ code: -1, requestId: 0, message: 'x' }, 1010);
+    const calls = pairMcpCalls([serverRequest(0, 1000), error]);
+    expect(calls).toHaveLength(2);
+    expect(calls.every(c => !c.response)).toBe(true);
+    expect(calls.find(c => c.request === error)).toMatchObject({ oneWay: true });
+  });
+
+  it('keeps an error event without a request id standalone', () => {
+    const error = errorEvent('Unknown error', 1000);
+    const [call] = pairMcpCalls([error]);
+    expect(call).toMatchObject({ oneWay: true });
+    expect(call.request).toBe(error);
+  });
 
   it('shows a response to an unrecognised server request (e.g. ping) standalone, not as a pending client request', () => {
     const ping = message('INCOMING', 'Unsupported/ping', { jsonrpc: '2.0', id: 3, method: 'ping' }, 1000);
@@ -100,5 +143,31 @@ describe('pairMcpCalls', () => {
     expect(calls.map(c => c.request._id)).toEqual(['evt_close', calls[1].request._id, auth._id]);
     expect(calls[0].oneWay).toBe(true);
     expect(calls[2].oneWay).toBe(true);
+  });
+});
+
+describe('getEventMetadata', () => {
+  it('correlates a server JSON-RPC error by its request id', () => {
+    expect(getEventMetadata(errorEvent({ code: -32_602, requestId: 7, message: 'x' }, 1000))).toEqual({
+      type: 'error',
+      direction: 'server-to-client',
+      correlation: 7,
+    });
+  });
+
+  it('marks a transport error as internal but keeps the correlation', () => {
+    expect(getEventMetadata(errorEvent({ requestId: 2, message: 'fetch failed' }, 1000))).toEqual({
+      type: 'error',
+      direction: 'internal',
+      correlation: 2,
+    });
+  });
+
+  it('has no correlation for an error without a request id', () => {
+    expect(getEventMetadata(errorEvent('Unknown error', 1000))).toEqual({
+      type: 'error',
+      direction: 'internal',
+      correlation: undefined,
+    });
   });
 });
