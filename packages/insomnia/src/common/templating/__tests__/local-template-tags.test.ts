@@ -146,6 +146,19 @@ describe('response tag', () => {
     });
   });
 
+  describe('JSONPath filter expressions', () => {
+    it('evaluates filter expressions and script indexes', async () => {
+      const ctx = makeResponseContext('{"items": [{"price": 5}, {"price": 20}]}');
+
+      await expect(responseTag.run(ctx, 'body', 'req_1', '$.items[?(@.price < 10)]', 'never', 60)).resolves.toBe(
+        '{"price":5}',
+      );
+      await expect(responseTag.run(ctx, 'body', 'req_1', '$.items[(@.length-1)]', 'never', 60)).resolves.toBe(
+        '{"price":20}',
+      );
+    });
+  });
+
   describe('XPath filters', () => {
     const XML = `<store><book id="1"><title>Gatsby</title><price>9.99</price></book><book id="2"><title>1984</title><price>8.99</price></book></store>`;
     const responseTag = localTemplateTags.find(p => p.templateTag.name === 'response')?.templateTag;
@@ -456,7 +469,7 @@ describe('jsonpath tag script evaluation', () => {
     const jsonpathTag = localTemplateTags.find(p => p.templateTag.name === 'jsonpath')?.templateTag;
     invariant(jsonpathTag, 'missing jsonpath tag in localTemplateTags');
 
-    await expect(jsonpathTag.run({} as PluginTemplateTagContext, '{"a": {}}', rcePayload)).rejects.toThrow(
+    await expect(jsonpathTag.run({} as PluginTemplateTagContext, '{"a": {"b": 1}}', rcePayload)).rejects.toThrow(
       /Invalid JSONPath query/,
     );
     expect(marker.__INSOMNIA_JSONPATH_RCE__).toBeUndefined();
