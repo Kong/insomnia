@@ -1,0 +1,30 @@
+type: collection.insomnia.rest/5.0
+schema_version: "5.1"
+name: Response Filter Collection
+meta:
+  id: wrk_response_filter_001
+  created: 1755000000000
+  modified: 1755000000000
+collection:
+  # Returns nested JSON so the response panel filter has both a matching and a non-matching item.
+  - url: http://127.0.0.1:4010/simple-crud
+    name: Filter Response Body
+    meta:
+      id: req_response_filter_001
+      created: 1755000000001
+      modified: 1755000000001
+      isPrivate: false
+      sortKey: -1755000000001
+    method: POST
+    body:
+      mimeType: application/json
+      text: "{\"items\":[{\"price\":5,\"title\":\"cheap\"},{\"price\":20,\"title\":\"expensive\"}]}"
+    headers:
+      - name: Content-Type
+        value: application/json
+    settings:
+      renderRequestBody: true
+      encodeUrl: true
+      followRedirects: global
+      cookies: { send: true, store: true }
+      rebuildPath: true
