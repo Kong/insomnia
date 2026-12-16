@@ -16,6 +16,7 @@ import { AuthWrapper } from '../editors/auth/auth-wrapper';
 import { EnvironmentEditor, type EnvironmentEditorHandle } from '../editors/environment-editor';
 import { EnvironmentKVEditor } from '../editors/environment-key-value-editor/key-value-editor';
 import { RequestHeadersEditor } from '../editors/request-headers-editor';
+import { countHeaders } from '../editors/request-headers-pairs';
 import { RequestScriptEditor } from '../editors/request-script-editor';
 import { ErrorBoundary } from '../error-boundary';
 import { Icon } from '../icon';
@@ -30,8 +31,7 @@ export const RequestGroupPane: FC = () => {
   const patchRequestGroup = useRequestGroupPatcher();
   const gitVersion = useGitVCSVersion();
   const uniqueKey = `${activeEnvironment?.modified}::${activeRequestGroup._id}::${gitVersion}::${vcsVersion}`;
-  const folderHeaders = activeRequestGroup?.headers || [];
-  const headersCount = folderHeaders.filter(h => !h.disabled)?.length || 0;
+  const headersCount = countHeaders(activeRequestGroup);
   const environmentEditorRef = useRef<EnvironmentEditorHandle>(null);
   const patchGroup = useRequestGroupPatcher();
   const { toggleEnvironmentType } = useToggleEnvironmentType();
@@ -159,7 +159,11 @@ export const RequestGroupPane: FC = () => {
         </TabPanel>
         <TabPanel className="w-full flex-1 overflow-y-auto" id="headers">
           <ErrorBoundary key={uniqueKey} errorClassName="font-error pad text-center">
-            <RequestHeadersEditor bulk={false} headers={folderHeaders} requestType="RequestGroup" />
+            <RequestHeadersEditor
+              bulk={false}
+              request={activeRequestGroup}
+              onChange={patch => patchGroup(activeRequestGroup._id, patch)}
+            />
           </ErrorBoundary>
         </TabPanel>
         <TabPanel className="w-full flex-1" id="scripts">

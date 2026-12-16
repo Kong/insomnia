@@ -1,15 +1,92 @@
+import { getUserFiles, type Organization, type RemoteFile } from 'insomnia-api';
 import type { Project } from 'insomnia-data';
-import { models } from 'insomnia-data';
+import { models, services } from 'insomnia-data';
 import { useEffect, useMemo } from 'react';
+import { href } from 'react-router';
 
 import { type InsomniaFile } from '~/common/project';
 import { useServerDataQueryClient } from '~/ui/context/app/server-data-context';
 import uiEventBus, { CLOUD_SYNC_FILE_CHANGE } from '~/ui/event-bus';
+import { organizationServerKeys } from '~/ui/hooks/data/organization-server-keys';
 import { useOrganizationData } from '~/ui/hooks/use-organization-data';
 import { useServerQuery } from '~/ui/hooks/use-query';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { getAllRemoteBackendProjectsOfOrg, groupRemoteFilesByProjectId } from '~/ui/utils/remote-projects';
 
-const remoteBackendProjectsKey = (organizationId: string) => ['remote-backend-projects', organizationId] as const;
+const remoteFilesKey = (accountId: string) => ['remote-files', accountId] as const;
+
+interface CommandRemoteItem<TItem> {
+  id: string;
+  workspaceId: string;
+  url: string;
+  pullUrl: string;
+  name: string;
+  organizationName: string;
+  projectName: string;
+  item: TItem;
+}
+
+async function fetchRemoteFiles() {
+  const { id: sessionId, accountId } = await services.userSession.get();
+
+  if (!sessionId) {
+    return { files: [] };
+  }
+
+  try {
+    const remoteFiles = await getUserFiles({ sessionId });
+
+    const allOrganizations = JSON.parse(localStorage.getItem(`${accountId}:spaces`) || '[]') as Organization[];
+
+    const allRemoteFilesOrganizationIds = remoteFiles.map(file => file.organizationId);
+    const allRemoteFilesProjectIds = remoteFiles.map(file => file.teamProjectId);
+
+    const organizations = allOrganizations.filter(org => allRemoteFilesOrganizationIds.includes(org.id));
+
+    const projects = await services.project.list({
+      remoteId: {
+        $in: allRemoteFilesProjectIds,
+      },
+    });
+
+    const files: CommandRemoteItem<RemoteFile & { teamProjectLocalId: string; scope: 'unsynced' }>[] = remoteFiles.map(
+      file => {
+        const parentProject = projects.find(project => project.remoteId === file.teamProjectId);
+        return {
+          // Use a composite ID to ensure uniqueness. Otherwise, some dirty remote files might collide with each other or with local db.
+          id: `${file.teamProjectId}:${file.id}`,
+          workspaceId: file.id,
+          url: href('/organization/:organizationId', {
+            organizationId: file.organizationId,
+          }),
+          pullUrl: parentProject
+            ? `/organization/${file.organizationId}/project/${file.teamProjectId}/remote-collections/pull`
+            : '',
+          name: file.name,
+          item: { ...file, teamProjectLocalId: parentProject?._id || '', scope: 'unsynced' as const },
+          organizationName: organizations.find(org => org.id === file.organizationId)?.name || '',
+          projectName: parentProject?.name || '',
+        };
+      },
+    );
+
+    return { files };
+  } catch {
+    return { files: [] };
+  }
+}
+
+export function useRemoteFiles() {
+  const { userSession } = useRootLoaderData()!;
+  const accountId = userSession.accountId;
+
+  return useServerQuery({
+    queryKey: remoteFilesKey(accountId),
+    queryFn: fetchRemoteFiles,
+    // Re-fetch each time the palette opens.
+    staleTime: 0,
+  });
+}
 
 /**
  * Installs the one and only CLOUD_SYNC_FILE_CHANGE -> invalidate subscription for an organization's
@@ -17,16 +94,17 @@ const remoteBackendProjectsKey = (organizationId: string) => ['remote-backend-pr
  * project route, parent of both the sidebar and the project view) — never per consumer.
  *
  * Centralizing it there (instead of inside useRemoteBackendProjects) buys a single subscription
- * regardless of how many components read the data. The default staleTime already refetches on
- * mount, but a consumer that stays mounted won't refetch on its own when the data changes remotely
- * (SSE) or after a local pull; this invalidation is what forces those live consumers to refresh.
+ * regardless of how many components read the data. A consumer that stays mounted won't refetch on
+ * its own, so this invalidation is what refreshes it. Any flow that changes which remote files are
+ * missing locally (SSE FileChanged/FileDeleted, pulling or deleting a remote file, ...) must emit
+ * CLOUD_SYNC_FILE_CHANGE.
  */
 export function useRemoteBackendProjectsInvalidation(organizationId: string): void {
   const queryClient = useServerDataQueryClient();
 
   useEffect(() => {
     return uiEventBus.on(CLOUD_SYNC_FILE_CHANGE, () => {
-      queryClient.invalidateQueries({ queryKey: remoteBackendProjectsKey(organizationId) });
+      queryClient.invalidateQueries({ queryKey: organizationServerKeys.remoteBackendProjects(organizationId) });
     });
   }, [queryClient, organizationId]);
 }
@@ -37,15 +115,15 @@ export function useRemoteBackendProjectsInvalidation(organizationId: string): vo
  * This is server-backed (a network GraphQL query lives behind the IPC call), so it binds to the
  * server-data query client. The org-level key is shared by every consumer (project view + sidebar),
  * so TanStack Query dedupes them into one request and one cache entry. Refresh is event-driven and
- * owned by useRemoteBackendProjectsInvalidation — both remote changes (SSE) and local pulls emit
- * CLOUD_SYNC_FILE_CHANGE, which invalidates the query.
+ * owned by useRemoteBackendProjectsInvalidation, which invalidates the query on
+ * CLOUD_SYNC_FILE_CHANGE.
  */
 export function useRemoteBackendProjects(organizationId: string) {
   // Local-only organizations (Scratchpad, Konnect) never have remote/cloud-backed projects.
   const isEnabled = !!organizationId && !models.organization.isLocalOrganizationId(organizationId);
 
   const { data, error } = useServerQuery({
-    queryKey: remoteBackendProjectsKey(organizationId),
+    queryKey: organizationServerKeys.remoteBackendProjects(organizationId),
     queryFn: () => getAllRemoteBackendProjectsOfOrg({ organizationId }),
     enabled: isEnabled,
   });

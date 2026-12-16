@@ -13,6 +13,7 @@ import { parse as parseYaml } from 'yaml';
  * (bullet list of raw field changes). Status of dedicated visual cards:
  *
  * - [x] Request (HTTP)      -> RequestDiffCard
+ * - [x] Example             -> ExampleDiffCard
  * - [x] Environment          -> EnvironmentDiffCard
  * - [x] Request Group (folder) -> RequestGroupDiffCard
  * - [x] WebSocket Request    -> WebSocketDiffCard
@@ -36,6 +37,7 @@ export type VisualDiffEntityType =
   | 'websocket_request'
   | 'socketio_request'
   | 'request_group'
+  | 'example'
   | 'environment'
   | 'mock_route'
   | 'mcp_request'
@@ -72,6 +74,8 @@ export interface EntityDiff {
   type: VisualDiffEntityType;
   status: EntityChangeStatus;
   name: string;
+  // The owning request's name for nested entities (examples), so the card can say where it lives.
+  parentName?: string;
   before: any;
   after: any;
   fieldChanges: FieldChange[];
@@ -87,6 +91,8 @@ interface CollectedEntity {
   type: VisualDiffEntityType;
   name: string;
   node: any;
+  // The owning request's name for nested entities (examples).
+  parentName?: string;
 }
 
 // Recursively sorts object keys (and maps over arrays) so two structurally
@@ -132,7 +138,7 @@ function cleanMeta(meta: any) {
 }
 
 // Keys that are structural (handled by entity matching itself) rather than displayable fields
-const STRUCTURAL_KEYS = new Set(['children', 'subEnvironments']);
+const STRUCTURAL_KEYS = new Set(['children', 'subEnvironments', 'examples']);
 
 // An entity node minus its nested entities (eg. a folder's `children`), which get their own cards.
 export function ownFields(node: any): any {
@@ -365,6 +371,20 @@ function collectEntities(file: any): Map<string, CollectedEntity> {
     if (id) {
       map.set(id, { type: classifyCollectionNode(node), name: node.name || 'Untitled', node });
     }
+    // Examples live inside their request's file, not in a file of their own, so they are
+    // diffed as nested entities matched by id. A hand-edited value that is not a list reads as
+    // no examples rather than breaking the whole diff.
+    (Array.isArray(node.examples) ? node.examples : []).forEach((example: { meta?: { id?: string }; name?: string }) => {
+      const exampleId = example?.meta?.id;
+      if (exampleId) {
+        map.set(exampleId, {
+          type: 'example',
+          name: example.name || 'Example',
+          node: example,
+          parentName: node.name,
+        });
+      }
+    });
     if (Array.isArray(node.children)) {
       node.children.forEach(addCollectionNode);
     }
@@ -484,6 +504,7 @@ export function computeVisualDiff(beforeText: string, afterText: string): Visual
         type: afterEntity.type,
         status: 'added',
         name: afterEntity.name,
+        parentName: afterEntity.parentName,
         before: undefined,
         after: afterEntity.node,
         fieldChanges: [],
@@ -501,6 +522,7 @@ export function computeVisualDiff(beforeText: string, afterText: string): Visual
       type: afterEntity.type,
       status: 'modified',
       name: afterEntity.name,
+      parentName: afterEntity.parentName,
       before: beforeEntity.node,
       after: afterEntity.node,
       fieldChanges,
@@ -516,6 +538,7 @@ export function computeVisualDiff(beforeText: string, afterText: string): Visual
       type: beforeEntity.type,
       status: 'removed',
       name: beforeEntity.name,
+      parentName: beforeEntity.parentName,
       before: beforeEntity.node,
       after: undefined,
       fieldChanges: [],

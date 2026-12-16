@@ -60,3 +60,8 @@ export const META_SORT_KEY_GAP = 100;
 export function getMetaSortKeyAfter(lower: number, next?: number) {
   return next == null ? lower + META_SORT_KEY_GAP : lower + (next - lower) / 2;
 }
+
+/** `metaSortKey` that sorts before `upper`, one gap ahead of it. */
+export function getMetaSortKeyBefore(upper: number) {
+  return upper - META_SORT_KEY_GAP;
+}

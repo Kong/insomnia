@@ -1,7 +1,39 @@
-import type { Request } from 'insomnia-data';
+import type { Example, Request } from 'insomnia-data';
 import { database as db, models } from 'insomnia-data';
 
 const { type, name } = models.request;
+
+/**
+ * Promote an Example back into a first-class Request. The example supplies the
+ * request content; the settings and scripts its snapshot does not record follow
+ * the parent request. Refuses unknown examples and examples that no longer live
+ * under `expectedParentId`.
+ */
+export async function createFromExample(exampleId: string, expectedParentId: string) {
+  const example = await db.findOne<Example>(models.example.type, { _id: exampleId });
+  if (!example) {
+    throw new Error('Example not found');
+  }
+  if (example.parentId !== expectedParentId) {
+    throw new Error(`Example ${exampleId} does not belong to request ${expectedParentId}`);
+  }
+
+  const parentRequest = await getById(example.parentId);
+  if (!parentRequest) {
+    throw new Error('Request not found');
+  }
+
+  // Identity, timestamps and the sort key belong to the new document.
+  const { _id, type, created, modified, metaSortKey, ...inherited } = parentRequest;
+
+  return create({
+    ...inherited,
+    ...example.request,
+    name: example.name ? `${parentRequest.name} - ${example.name}` : parentRequest.name,
+    description: example.description,
+    isPrivate: example.isPrivate,
+  });
+}
 
 export function create(patch: Partial<Request> = {}) {
   if (!patch.parentId) {

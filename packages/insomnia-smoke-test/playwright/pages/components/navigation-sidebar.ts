@@ -180,13 +180,30 @@ export class NavigationSidebar {
     return this.root.getByTestId(`pinned-request-node-${requestName}`);
   }
 
+  /**
+   * Makes sure a request or folder row is shown before acting on it. Folders start collapsed until they are toggled in
+   * the app (e.g. after an import or a sync), so when the row is not visible this expands every folder first.
+   */
+  async ensureRequestOrFolderVisible(requestOrGroupName: string, workspaceName?: string): Promise<void> {
+    const row = this.requestRow(requestOrGroupName, workspaceName).first();
+    try {
+      // Short wait: right after an import the tree may still be rendering
+      await row.waitFor({ state: 'visible', timeout: 2000 });
+      return;
+    } catch {}
+    await this.expandAllFolders();
+    await row.waitFor({ state: 'visible' });
+  }
+
   async clickRequestOrFolder(requestOrGroupName: string, workspaceName?: string): Promise<void> {
+    await this.ensureRequestOrFolderVisible(requestOrGroupName, workspaceName);
     const row = this.requestRow(requestOrGroupName, workspaceName);
     await row.click();
     await expect.soft(row).toHaveAttribute('data-selected', 'true');
   }
 
   async openRequestActionsDropdown(requestName: string, workspaceName?: string): Promise<void> {
+    await this.ensureRequestOrFolderVisible(requestName, workspaceName);
     const requestRow = this.requestRow(requestName, workspaceName);
     const actionsButton = requestRow.getByLabel('Request Actions');
     // Sometimes the dropdown button can be a bit tricky to click if the hover state isn't properly triggered, so we'll add some retries here to make it more robust
@@ -204,6 +221,7 @@ export class NavigationSidebar {
   }
 
   async openRequestGroupActionsDropdown(requestName: string, workspaceName?: string): Promise<void> {
+    await this.ensureRequestOrFolderVisible(requestName, workspaceName);
     const requestRow = this.requestRow(requestName, workspaceName);
     const actionsButton = requestRow.getByLabel('Request Group Actions');
     // Sometimes the dropdown button can be a bit tricky to click if the hover state isn't properly triggered, so we'll add some retries here to make it more robust
@@ -247,6 +265,7 @@ export class NavigationSidebar {
   }
 
   async renameRequestOrFolder(requestName: string, newName: string, workspaceName?: string): Promise<void> {
+    await this.ensureRequestOrFolderVisible(requestName, workspaceName);
     const row = this.requestRow(requestName, workspaceName);
     await row.dblclick();
     const input = row.getByRole('textbox');
@@ -277,6 +296,34 @@ export class NavigationSidebar {
 
   async collapseFolder(folderName: string): Promise<void> {
     await this.root.getByLabel(`Collapse ${folderName}`).click();
+  }
+
+  /**
+   * Expands every collapsed folder in the tree, including nested folders revealed along the way.
+   * Limitation: it only sees rendered rows. The tree is virtualized (about 17 visible rows at 1280x720 plus an
+   * overscan of 30, so roughly 47 rendered), and it relies on expanding bottom-up to keep the remaining collapsed
+   * folders inside that window. A fixture with more than about 47 rows while collapsed, or with a nested folder
+   * below 30+ sibling rows, can make it return before every folder is expanded. All current fixtures fit.
+   */
+  async expandAllFolders(): Promise<void> {
+    const requestRows = this.navigationTree.locator('[data-testid^="request-node-"]');
+    const collapsedFolders = this.navigationTree.locator('[data-testid^="request-node-"][data-expanded="false"]');
+    // Wait for the collection's tree to render
+    await requestRows.first().waitFor({ state: 'visible' });
+    // Bounded so a folder that refuses to expand fails the test instead of looping forever
+    for (let attempt = 0; attempt < 50; attempt++) {
+      if ((await collapsedFolders.count()) === 0) {
+        return;
+      }
+      // Work bottom-up: expanding a folder only pushes the rows below it, so the remaining collapsed folders
+      // stay inside the virtualized list's rendered window
+      const folder = collapsedFolders.last();
+      const testId = (await folder.getAttribute('data-testid')) ?? '';
+      const folderName = testId.replace(/^request-node-/, '');
+      await folder.getByRole('button', { name: `Expand ${folderName}`, exact: true }).click();
+      await expect(this.navigationTree.getByTestId(testId).first()).toHaveAttribute('data-expanded', 'true');
+    }
+    throw new Error('Could not expand all folders in the navigation sidebar');
   }
 
   // ===========================================================================
