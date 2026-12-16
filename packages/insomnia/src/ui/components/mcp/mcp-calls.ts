@@ -19,18 +19,31 @@ const getJsonRpcId = (event: McpEvent): string | number | null => {
     return null;
   }
   const id = (event.data as { id?: string | number | null }).id;
-  return id === undefined || id === null ? null : id;
+  return id == null ? null : id;
 };
 
 const byTimeThenId = (a: McpEvent, b: McpEvent) =>
   a.timestamp - b.timestamp || (a._id < b._id ? -1 : a._id > b._id ? 1 : 0);
+
+/**
+ * JSON-RPC id of the client request an error event answers: a JSON-RPC error from the server, or a transport
+ * error raised while sending the request. Both are logged as `type: 'error'` with the id in `error.requestId`.
+ */
+const getErrorRequestId = (event: McpEvent): string | number | null => {
+  if (event.type !== 'error' || !event.error || typeof event.error !== 'object') {
+    return null;
+  }
+  const id = (event.error as { requestId?: string | number | null }).requestId;
+  return id == null ? null : id;
+};
 
 /** A JSON-RPC request carries a method in its payload, a response / error doesn't */
 const isJsonRpcRequest = (event: McpEvent) =>
   event.type === 'message' && !!event.data && typeof event.data === 'object' && 'method' in event.data;
 
 /**
- * Pairs request and response message events by JSON-RPC id. Events that can't be paired are kept as standalone items.
+ * Pairs request and response message events by JSON-RPC id, and error events with the client request they answer
+ * (by `error.requestId`). Events that can't be paired are kept as standalone items.
  * Client-initiated and server-initiated ids live in separate namespaces, told apart by the direction of the request
  * (a response always travels in the opposite direction of its request).
  * The result doesn't depend on the order of `events`: requests and responses are told apart by their payload, not by arrival order.
@@ -46,9 +59,24 @@ export const pairMcpCalls = (events: McpEvent[]): McpCall[] => {
     return call;
   };
 
+  const getGroup = (key: string) => {
+    let group = groups.get(key);
+    if (!group) {
+      group = { requests: [], responses: [] };
+      groups.set(key, group);
+    }
+    return group;
+  };
+
   for (const event of events) {
+    const errorRequestId = getErrorRequestId(event);
+    if (errorRequestId !== null) {
+      // an error event answers a client request, so it's paired with the outgoing request of the same id
+      getGroup(`OUTGOING:${errorRequestId}`).responses.push(event);
+      continue;
+    }
     if (event.type !== 'message') {
-      // open / close / error / notification events can't be paired, keep them standalone as in the stream
+      // open / close / error(no requestId) / notification events can't be paired, keep them standalone as in the stream
       addCall(event, 'method' in event ? event.method : '', true);
       continue;
     }
@@ -62,12 +90,7 @@ export const pairMcpCalls = (events: McpEvent[]): McpCall[] => {
     const isRequest = isJsonRpcRequest(event);
     // key: if it's a response, invert the direction to find the corresponding request.
     const requestDirection = isRequest ? event.direction : event.direction === 'INCOMING' ? 'OUTGOING' : 'INCOMING';
-    const key = `${requestDirection}:${id}`;
-    let group = groups.get(key);
-    if (!group) {
-      group = { requests: [], responses: [] };
-      groups.set(key, group);
-    }
+    const group = getGroup(`${requestDirection}:${id}`);
     (isRequest ? group.requests : group.responses).push(event);
   }
 
@@ -85,7 +108,8 @@ export const pairMcpCalls = (events: McpEvent[]): McpCall[] => {
     });
     // response without a recorded request (e.g. cleared log), show standalone
     for (const response of responses.slice(requests.length)) {
-      addCall(response, (response as { method: string }).method, false);
+      // an unpaired error event stays one-way as in the stream, so it isn't shown as a pending call
+      addCall(response, 'method' in response ? response.method : '', response.type === 'error');
     }
   }
 
@@ -134,7 +158,13 @@ export interface McpEventMetadata {
 
 /** Derives the display metadata of an event from the JSON-RPC shape of its payload */
 export const getEventMetadata = (event: McpEvent): McpEventMetadata => {
-  if (event.type === 'close' || event.type === 'error') {
+  if (event.type === 'error') {
+    const correlation = getErrorRequestId(event) ?? undefined;
+    // a JSON-RPC error carries a code and comes from the server, a transport error is raised locally
+    const fromServer = correlation !== undefined && typeof event.error?.code === 'number';
+    return { type: 'error', direction: fromServer ? 'server-to-client' : 'internal', correlation };
+  }
+  if (event.type === 'close') {
     return { type: event.type, direction: 'internal' };
   }
   const direction = event.direction === 'OUTGOING' ? 'client-to-server' : 'server-to-client';
