@@ -98,7 +98,7 @@ const _handleMcpMessage = (context: ConnectionContext, message: JSONRPCMessage) 
   let channel = REALTIME_EVENTS_CHANNELS.NEW_EVENT;
   // response headers of the HTTP response that delivered this message (HTTP transport only)
   const httpInfo = isOpenMcpHTTPClientConnectionOptions(context.options)
-    ? getIncomingMessageHttpInfo(context, message as { id?: string | number; method?: string })
+    ? getIncomingMessageHttpInfo(context, message as { id?: string | number; method?: string }, true)
     : undefined;
   if (JSONRPCErrorSchema.safeParse(message).success) {
     // Error message
