@@ -253,7 +253,7 @@ describe('RepoFileWatcher ruleset import problems', () => {
     // An edit from outside Insomnia is picked up by the file watcher.
     await fs.promises.writeFile(absPath, `${VALID_RULESET}# edited externally\n`, 'utf8');
     await vi.waitFor(
-      () => expect(onExternalFileChange).toHaveBeenCalledWith({ type: 'lint-ruleset' }),
+      () => expect(onExternalFileChange).toHaveBeenCalledWith({ type: 'lint-ruleset', fileCount: 1 }),
       { timeout: 5000 },
     );
     expect(onExternalFileChange).toHaveBeenCalledTimes(1);
