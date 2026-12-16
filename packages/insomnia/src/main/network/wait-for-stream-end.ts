@@ -4,7 +4,6 @@
  * so the response row must not exist before the body's last chunks reach the timeline file.
  */
 export const waitForStreamEnd = (stream: NodeJS.ReadableStream, timeoutMs = 1000): Promise<void> =>
-  // `Promise.withResolvers` needs the es2024 lib, which this project's tsconfig does not enable.
   new Promise(resolve => {
     let settled = false;
     const finish = () => {
