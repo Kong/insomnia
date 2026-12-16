@@ -1,7 +1,3 @@
-/**
- * Necessary because implementation assumes browser environment, e.g. Node.ELEMENT_NODE
- * @vitest-environment jsdom
- */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { invariant } from '~/common/utils/invariant';
