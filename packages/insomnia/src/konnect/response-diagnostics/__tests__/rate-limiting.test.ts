@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatRateLimitObservation, readRateLimitObservation } from '../response-diagnostics';
+import { formatRateLimitObservation, readRateLimitObservation } from '../rate-limiting';
 
 const headers = (...entries: [string, string][]) => entries.map(([name, value]) => ({ name, value }));
 
