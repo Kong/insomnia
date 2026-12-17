@@ -139,7 +139,8 @@ const CallSection: FC<{
   /** false for unpaired items: no title button and no collapsing, like a row in the stream view */
   collapsible?: boolean;
   status?: McpCallStatus;
-}> = ({ title, event, emptyText, fill, collapsible = true, status }) => {
+  responded?: boolean;
+}> = ({ title, event, emptyText, fill, collapsible = true, status, responded }) => {
   const [collapsed, setCollapsed] = useState(false);
   const expanded = !collapsible || !collapsed;
   const toggle = !collapsible ? undefined : (
@@ -158,7 +159,13 @@ const CallSection: FC<{
     >
       {expanded && event && ['message', 'notification', 'error'].includes(event.type) ? (
         <div className={fill ? 'min-h-0 flex-1' : 'h-72'}>
-          <MessageEventView event={event} key={event._id} toolbarPrefix={toggle} status={status} />
+          <MessageEventView
+            event={event}
+            key={event._id}
+            toolbarPrefix={toggle}
+            status={status}
+            responded={responded}
+          />
         </div>
       ) : (
         <>
@@ -185,6 +192,8 @@ export const McpCallView: FC<{ call: McpCall }> = ({ call }) => {
         fill={call.oneWay}
         collapsible={!call.oneWay}
         status={status}
+        // the selected call stays selected when its response arrives, so tell the request view to drop the form
+        responded={!!call.response}
         emptyText={requestEvent.type === 'close' ? requestEvent.reason : getCallLabel(call)}
       />
       {!call.oneWay && (

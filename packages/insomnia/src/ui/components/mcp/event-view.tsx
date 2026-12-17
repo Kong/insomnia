@@ -39,9 +39,11 @@ interface Props {
 interface MessageEventViewProps extends Props {
   /** rendered at the start of the toolbar row, before the preview mode dropdown */
   toolbarPrefix?: React.ReactNode;
+  /** the call this event starts has been answered, so an elicitation / sampling form must not be offered anymore */
+  responded?: boolean;
 }
 
-export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventViewProps) => {
+export const MessageEventView = ({ event, toolbarPrefix, status, responded }: MessageEventViewProps) => {
   const { activeRequest, activeRequestMeta, activeResponse } = useRequestLoaderData() as McpRequestLoaderData;
   const filterHistory = activeRequestMeta.responseFilterHistory || [];
   const filter = activeRequestMeta.responseFilter || '';
@@ -198,10 +200,12 @@ export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventV
   useEffect(() => {
     const checkRequestCompleted = async () => {
       // check if the server request has been responded
-      const hasRequestResponded = await window.main.mcp.client.hasRequestResponded({
-        requestId,
-        serverRequestId: eventData?.id,
-      });
+      const hasRequestResponded =
+        responded ||
+        (await window.main.mcp.client.hasRequestResponded({
+          requestId,
+          serverRequestId: eventData?.id,
+        }));
       if (hasRequestResponded) {
         setIsServerRequestResponded(true);
         setViewMode('raw');
@@ -213,7 +217,7 @@ export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventV
     if (isElicitationRequest || isSamplingRequest) {
       checkRequestCompleted();
     }
-  }, [requestId, eventData?.id, isElicitationRequest, isSamplingRequest]);
+  }, [requestId, eventData?.id, isElicitationRequest, isSamplingRequest, responded]);
 
   return (
     <div className="flex h-full flex-col">
