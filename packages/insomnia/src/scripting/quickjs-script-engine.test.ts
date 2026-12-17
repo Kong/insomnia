@@ -36,6 +36,41 @@ describe('runScriptInQuickJs', () => {
     expect(result.environment.data).toEqual({ foo: 'bar-updated', newKey: 42 });
   });
 
+  it('unsets an environment variable, like the hidden-window Environment.unset', async () => {
+    const context = baseContext();
+
+    const result = await runScriptInQuickJs({
+      script: `
+        insomnia.environment.set('temp', 1);
+        insomnia.environment.unset('temp');
+        insomnia.environment.unset('foo');
+        insomnia.environment.unset('never-set');
+      `,
+      context,
+    });
+
+    expect(result.environment.data).toEqual({});
+  });
+
+  it('writes to the base environment and logs the hidden-window warning when no sub-environment is selected', async () => {
+    // baseContext() selects no sub-environment: environment and baseEnvironment are both env_1.
+    const result = await runScriptInQuickJs({ script: `insomnia.environment.set('added', 1);`, context: baseContext() });
+
+    expect(result.baseEnvironment).toEqual({ id: 'env_1', name: 'Base Environment', data: { foo: 'bar', added: 1 } });
+    expect(result.logs[0]).toContain('No environment is selected');
+  });
+
+  it('leaves the base environment alone when a sub-environment is selected', async () => {
+    const context = baseContext();
+    context.environment = { id: 'env_sub', name: 'Sub Environment', data: { foo: 'bar' } };
+
+    const result = await runScriptInQuickJs({ script: `insomnia.environment.set('added', 1);`, context });
+
+    expect(result.environment.data).toEqual({ foo: 'bar', added: 1 });
+    expect(result.baseEnvironment).toBe(context.baseEnvironment);
+    expect(result.logs.some(row => row.includes('No environment is selected'))).toBe(false);
+  });
+
   it('reads and writes transient variables', async () => {
     const context = baseContext();
 
@@ -168,6 +203,7 @@ describe('runScriptInQuickJs', () => {
       'console',
       '__envGet',
       '__envSet',
+      '__envUnset',
       '__varGet',
       '__varSet',
       '__sendRequest',
