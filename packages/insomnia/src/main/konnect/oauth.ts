@@ -49,7 +49,6 @@ export type KonnectOAuthLoginResult = { ok: true } | { ok: false; code: KonnectO
 
 const CLIENT_SECRET_STORAGE_KEY = 'konnectDynamicOAuthClient';
 const REQUEST_TIMEOUT_MS = 15_000;
-const EXPIRY_MS = 5000;
 const DYNAMIC_CLIENT_EXPIRY_MS = 60_000;
 const OIDC_CONFIGURATION_CACHE_TTL_MS = 60 * 60 * 1000;
 const REQUIRED_SCOPES = ['openid', 'konnect:read'];
