@@ -80,11 +80,8 @@ describe('enforceGitRepoPolicy', () => {
   });
 
   it.each([
-    ['a forbidden response', apiError(403)],
     ['a network error', new Error('fetch failed')],
     ['a timeout', new Error('insomniaFetch timed out: POST /check')],
-    ['a server error', apiError(500)],
-    ['rate limiting', apiError(429)],
   ])('retries once and then allows the repository on %s', async (_, error) => {
     mockCheckGitRepoPolicy.mockRejectedValue(error);
 
@@ -92,8 +89,20 @@ describe('enforceGitRepoPolicy', () => {
     expect(mockCheckGitRepoPolicy).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ['a forbidden response', apiError(403)],
+    ['a not found response', apiError(404)],
+    ['a server error', apiError(500)],
+    ['rate limiting', apiError(429)],
+  ])('allows the repository without retrying on %s', async (_, error) => {
+    mockCheckGitRepoPolicy.mockRejectedValue(error);
+
+    expect(await enforce()).toEqual({ unverified: true });
+    expect(mockCheckGitRepoPolicy).toHaveBeenCalledTimes(1);
+  });
+
   it('allows the repository when the retry succeeds', async () => {
-    mockCheckGitRepoPolicy.mockRejectedValueOnce(apiError(503)).mockResolvedValueOnce({ allowed: true });
+    mockCheckGitRepoPolicy.mockRejectedValueOnce(new Error('fetch failed')).mockResolvedValueOnce({ allowed: true });
 
     expect(await enforce()).toEqual({});
   });

@@ -30,8 +30,9 @@ const toBlockingErrors = (error: unknown) => {
 
 /**
  * Asks the backend whether the organization's git repository policy allows connecting to `uri`.
- * An explicit denial blocks the connection. A check that cannot complete (network error, timeout,
- * 5xx, 429) is retried once and then allowed, since the policy is a best-effort compliance control.
+ * Only an explicit denial or an invalid url blocks the connection.
+ * Any other API error response is allowed without retrying, and a check that cannot reach the backend (network
+ * error, timeout) is retried once and then allowed, since the policy is a best-effort compliance control.
  */
 export const enforceGitRepoPolicy = async ({
   organizationId,
@@ -63,7 +64,12 @@ export const enforceGitRepoPolicy = async ({
       if (blockingErrors) {
         return { errors: blockingErrors };
       }
-      console.warn(`[git-repo-policy] check failed (attempt ${attempt}/${CHECK_ATTEMPTS})`, error);
+      // The backend answered with some other error (e.g. 403, 429, 5xx): retrying right away won't help, so allow without retrying.
+      if (isApiError(error)) {
+        console.warn('[git-repo-policy] check failed with status %d', error.response.status);
+        return { unverified: true };
+      }
+      console.warn('[git-repo-policy] check failed (attempt %d/%d)', attempt, CHECK_ATTEMPTS, error);
     }
   }
 
