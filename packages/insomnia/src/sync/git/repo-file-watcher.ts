@@ -111,7 +111,7 @@ function isPathOutsideRepo(repoDir: string, absPath: string): boolean {
 }
 
 export interface ExternalFileChangePayload {
-  /** Workspace scope of the file (collection, design, environment, mcp, mock-server), or 'lint-ruleset'. */
+  /** Workspace scope of the file (collection, environment, mcp, mock-server; design is reported as collection). */
   type: string;
   /** Number of distinct files of this type changed externally in one batch. */
   fileCount: number;
@@ -121,7 +121,7 @@ export interface WatcherNotifier {
   onDbSynced: () => void;
   onProblemsChanged: (payload: FileProblemsChangedPayload) => void;
   /**
-   * A file was changed outside Insomnia (editor, git CLI, scripts, ...) and reloaded into the DB.
+   * A workspace file was changed outside Insomnia (editor, git CLI, scripts, ...) and reloaded into the DB.
    *
    * "External" is decided by elimination in `importFile` / `handleFileDeletion`:
    * - Insomnia's own writes are skipped by `readIfChanged`: their content hash matches `lastWrittenHash`.
@@ -186,7 +186,7 @@ class RepoFileWatcher {
    */
   private problemFiles = new Map<string, FileIssue>();
 
-  /** External file changes not reported yet: type (workspace scope or 'lint-ruleset') → normalised paths. */
+  /** External file changes not reported yet: type (workspace scope) → normalised paths. */
   private pendingExternalChanges = new Map<string, Set<string>>();
   private externalChangeReportTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -827,9 +827,6 @@ class RepoFileWatcher {
       this.clearProblem(normalised);
       await services.projectLintRuleset.upsert(this.projectId, { rulesetContent: result.content });
       this.notifyRenderer();
-      if (!forceRead) {
-        this.recordExternalFileChange('lint-ruleset', normalised);
-      }
       return;
     }
 
@@ -1062,9 +1059,6 @@ class RepoFileWatcher {
       this.lastWrittenHash.delete(normalised);
       this.clearProblem(normalised);
       this.notifyRenderer();
-      if (external) {
-        this.recordExternalFileChange('lint-ruleset', normalised);
-      }
       return;
     }
 
@@ -1086,7 +1080,8 @@ class RepoFileWatcher {
         await this.removeWorkspaceWithDescendants(workspace);
         this.notifyRenderer();
         if (external) {
-          this.recordExternalFileChange(workspace.scope, normalised);
+          // Match importFile: spec files are imported with 'collection' scope (insomniaSchemaTypeToScope).
+          this.recordExternalFileChange(workspace.scope === 'design' ? 'collection' : workspace.scope, normalised);
         }
       }
     }
