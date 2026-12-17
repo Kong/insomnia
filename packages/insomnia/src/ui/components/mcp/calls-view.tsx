@@ -1,6 +1,7 @@
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { format } from 'date-fns';
-import React, { type FC, useState } from 'react';
-import { Button } from 'react-aria-components';
+import React, { type FC, useCallback, useRef, useState } from 'react';
+import { Button, Cell, Column, Row, Table, TableBody, TableHeader } from 'react-aria-components';
 
 import { unsupportedMethodPrefix } from '../../../common/mcp-utils';
 import type { McpEvent } from '../../../main/mcp/types';
@@ -98,37 +99,114 @@ export const PairedIcon: FC<{ className?: string }> = ({ className = 'size-4 shr
   </svg>
 );
 
+/** height of a row, both rendered and given to the virtualizer */
+const ROW_HEIGHT = 30;
+
+// header and body cells of a column share the same width and horizontal padding, so their content lines up;
+// the icon, duration and time columns have a fixed width, the data column takes the rest
+const columns = {
+  icon: 'w-16 pl-3 pr-0',
+  data: 'px-3 text-left',
+  duration: 'w-24 px-3 text-right',
+  time: 'w-32 px-3 text-left',
+};
+const columnClassName = 'py-3 text-xs font-semibold focus:outline-hidden';
+const cellClassName =
+  'border-b border-solid border-(--hl-sm) align-middle text-sm font-medium whitespace-nowrap group-last-of-type:border-none focus:outline-hidden';
+
+// Table like the stream view (EventLogView), virtualized: only the visible rows are rendered, and the space of the
+// rows above and below them is kept by two spacer rows (the body's ::before / ::after), so the rows stay in the table
+// layout.
 export const McpCallList: FC<{
   calls: McpCall[];
   selectionId?: string;
   onSelect: (call: McpCall) => void;
-}> = ({ calls, selectionId, onSelect }) => (
-  <div
-    data-testid="mcp-call-list"
-    className="max-h-96 w-full flex-1 overflow-x-auto overflow-y-auto border border-solid border-(--hl-sm) select-none"
-  >
-    {calls.map(call => {
-      return (
-        <button
-          key={call.id}
-          type="button"
-          data-testid="call-row"
-          onClick={() => onSelect(call)}
-          className={`flex w-full items-center gap-3 border-b border-solid border-(--hl-sm) px-3 py-1.5 text-left text-sm transition-colors hover:bg-(--hl-xs) focus:outline-hidden ${
-            call.id === selectionId ? 'bg-(--hl-sm)' : ''
-          }`}
+}> = ({ calls, selectionId, onSelect }) => {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const virtualizer = useVirtualizer({
+    getScrollElement: () => scrollRef.current,
+    count: calls.length,
+    estimateSize: useCallback(() => ROW_HEIGHT, []),
+    overscan: ROW_HEIGHT,
+    getItemKey: index => calls[index].id,
+  });
+  const virtualItems = virtualizer.getVirtualItems();
+  const paddingTop = virtualItems[0]?.start ?? 0;
+  const paddingBottom = virtualizer.getTotalSize() - (virtualItems.at(-1)?.end ?? 0);
+
+  return (
+    <div
+      ref={scrollRef}
+      data-testid="mcp-call-list"
+      className="max-h-96 w-full flex-1 overflow-hidden overflow-x-auto overflow-y-auto border border-solid border-(--hl-sm) select-none"
+    >
+      <Table
+        aria-label="MCP calls"
+        selectionMode="single"
+        // toggle: pressing the selected row again clears the selection (replace wouldn't report that press)
+        selectionBehavior="toggle"
+        selectedKeys={selectionId ? [selectionId] : []}
+        onSelectionChange={keys => {
+          if (keys !== 'all') {
+            // an empty selection means the selected row was pressed again, onSelect toggles it off
+            const key = keys.values().next().value ?? selectionId;
+            const call = calls.find(c => c.id === key);
+            if (call) {
+              onSelect(call);
+            }
+          }
+        }}
+        className="w-full border-separate border-spacing-0"
+      >
+        <TableHeader className="sticky top-0 z-10 bg-(--hl-xs) backdrop-blur-sm backdrop-filter">
+          <Column isRowHeader className={`${columnClassName} ${columns.icon}`}>
+            <span />
+          </Column>
+          <Column className={`${columnClassName} ${columns.data}`}>Data</Column>
+          <Column className={`${columnClassName} ${columns.duration}`}>Duration</Column>
+          <Column className={`${columnClassName} ${columns.time}`}>Time</Column>
+        </TableHeader>
+        <TableBody
+          style={{ '--spacer-top': `${paddingTop}px`, '--spacer-bottom': `${paddingBottom}px` } as React.CSSProperties}
+          className="before:table-row before:h-(--spacer-top) before:content-[''] after:table-row after:h-(--spacer-bottom) after:content-['']"
+          items={virtualItems}
+          // rows render from `calls`, which changes (e.g. a response arrives) without changing the row keys
+          dependencies={[calls, selectionId]}
         >
-          {call.oneWay ? <SvgIcon icon={getCallIcon(call)} /> : <PairedIcon />}
-          <span className="shrink grow truncate">{getCallLabel(call)}</span>
-          <span className="w-16 shrink-0 text-right text-xs text-(--hl)">
-            {call.duration !== undefined ? `${call.duration} ms` : ''}
-          </span>
-          <span className="shrink-0">{format(call.timestamp, 'HH:mm:ss.SSS')}</span>
-        </button>
-      );
-    })}
-  </div>
-);
+          {item => {
+            const call = calls[item.index];
+            return (
+              <Row
+                id={call.id}
+                ref={virtualizer.measureElement}
+                data-index={item.index}
+                data-testid="call-row"
+                style={{ height: ROW_HEIGHT }}
+                className={`group transition-colors hover:bg-(--hl-xs) ${
+                  call.id === selectionId
+                    ? 'bg-(--hl-sm) outline-hidden'
+                    : 'focus-within:bg-(--hl-sm) focus:outline-hidden'
+                }`}
+              >
+                <Cell className={`${cellClassName} ${columns.icon}`}>
+                  {/* a flex box centers the icon vertically, an inline svg would sit on the text baseline */}
+                  <div className="flex items-center">
+                    {call.oneWay ? <SvgIcon icon={getCallIcon(call)} /> : <PairedIcon />}
+                  </div>
+                </Cell>
+                <Cell className={`${cellClassName} ${columns.data}`}>{getCallLabel(call)}</Cell>
+                <Cell className={`${cellClassName} ${columns.duration} text-xs text-(--hl)`}>
+                  {call.duration !== undefined ? `${call.duration} ms` : ''}
+                </Cell>
+                <Cell className={`${cellClassName} ${columns.time}`}>{format(call.timestamp, 'HH:mm:ss.SSS')}</Cell>
+              </Row>
+            );
+          }}
+        </TableBody>
+      </Table>
+    </div>
+  );
+};
 
 const CallSection: FC<{
   title: string;
