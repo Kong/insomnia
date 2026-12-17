@@ -142,7 +142,7 @@ export async function fetchWithRetry(
       // A fixed token is treated as a PAT
       typeof tokenSource === 'string' ? { token: tokenSource, source: 'pat', expiresAt: null } : await tokenSource();
     if (!credential?.token) {
-      throw new Error('No Konnect credentials found.');
+      throw new Error('No Kong API Gateway credentials found.');
     }
     let response = await send(credential.token);
 
@@ -207,9 +207,9 @@ export async function validatePat(pat: string): Promise<PatValidationResult> {
     if (response.status === 403) {
       return { valid: false, error: 'Token lacks permission to list control planes (403 Forbidden).' };
     }
-    return { valid: false, error: `Konnect returned ${response.status}.` };
+    return { valid: false, error: `Kong API Gateway returned ${response.status}.` };
   } catch (err) {
-    return { valid: false, error: err instanceof Error ? err.message : 'Could not reach Konnect.' };
+    return { valid: false, error: err instanceof Error ? err.message : 'Could not reach Kong API Gateway.' };
   }
 }
 
@@ -239,7 +239,7 @@ export async function* fetchAllControlPlanes(
     const response = await fetchWithRetry(url, pat, signal);
 
     if (!response.ok) {
-      throw new Error(`Konnect API error ${response.status} fetching control planes`);
+      throw new Error(`Kong API Gateway API error ${response.status} fetching control planes`);
     }
 
     const body = await response.json();
@@ -265,7 +265,7 @@ async function fetchAllOffsetPaginated<T>(
     const response = await fetchWithRetry(url, pat, signal);
 
     if (!response.ok) {
-      throw new Error(`Konnect API error ${response.status} ${errorContext}`);
+      throw new Error(`Kong API Gateway API error ${response.status} ${errorContext}`);
     }
 
     const body = await response.json();
@@ -334,15 +334,15 @@ export async function fetchAvailablePluginNames(
     signal,
   );
   if (!response.ok) {
-    throw new Error(`Konnect API error ${response.status} fetching available plugins`);
+    throw new Error(`Kong API Gateway API error ${response.status} fetching available plugins`);
   }
   const body: unknown = await response.json();
   const names = body && typeof body === 'object' && 'names' in body ? body.names : undefined;
   if (!Array.isArray(names)) {
-    throw new TypeError('Unexpected Konnect available-plugins response shape');
+    throw new TypeError('Unexpected Kong API Gateway available-plugins response shape');
   }
   if (!names.every((name): name is string => typeof name === 'string')) {
-    throw new TypeError('Unexpected Konnect available-plugins item shape');
+    throw new TypeError('Unexpected Kong API Gateway available-plugins item shape');
   }
   return names;
 }

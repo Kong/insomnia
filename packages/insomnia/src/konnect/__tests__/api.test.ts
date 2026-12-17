@@ -98,7 +98,7 @@ describe('validatePat', () => {
 
     const result = await validatePat('any-token');
 
-    expect(result).toEqual({ valid: false, error: 'Konnect returned 500.' });
+    expect(result).toEqual({ valid: false, error: 'Kong API Gateway returned 500.' });
   });
 
   it('returns error when fetch throws a network error', async () => {
@@ -114,7 +114,7 @@ describe('validatePat', () => {
 
     const result = await validatePat('any-token');
 
-    expect(result).toEqual({ valid: false, error: 'Could not reach Konnect.' });
+    expect(result).toEqual({ valid: false, error: 'Could not reach Kong API Gateway.' });
   });
 });
 
@@ -183,7 +183,7 @@ describe('fetchAllControlPlanes', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 500 })));
 
     const gen = fetchAllControlPlanes('faketoken', 'us');
-    await expect(gen.next()).rejects.toThrow('Konnect API error 500 fetching control planes');
+    await expect(gen.next()).rejects.toThrow('Kong API Gateway API error 500 fetching control planes');
   });
 
   it('normalizes omitted proxy_urls to null', async () => {
@@ -304,7 +304,7 @@ describe('fetchAllServices', () => {
   it('throws on non-ok response', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 502 })));
 
-    await expect(fetchAllServices('faketoken', 'cp-1', 'us')).rejects.toThrow('Konnect API error 502');
+    await expect(fetchAllServices('faketoken', 'cp-1', 'us')).rejects.toThrow('Kong API Gateway API error 502');
   });
 });
 
@@ -433,7 +433,7 @@ describe('fetchAllPlugins', () => {
   it('throws on non-ok response', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 403 })));
 
-    await expect(fetchAllPlugins('faketoken', 'cp-1', 'us')).rejects.toThrow('Konnect API error 403');
+    await expect(fetchAllPlugins('faketoken', 'cp-1', 'us')).rejects.toThrow('Kong API Gateway API error 403');
   });
 });
 
@@ -462,7 +462,7 @@ describe('fetchAvailablePluginNames', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ nope: true })));
 
     await expect(fetchAvailablePluginNames('faketoken', 'cp-1', 'us')).rejects.toThrow(
-      'Unexpected Konnect available-plugins response shape',
+      'Unexpected Kong API Gateway available-plugins response shape',
     );
   });
 
@@ -470,7 +470,7 @@ describe('fetchAvailablePluginNames', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ names: ['datakit', { name: 'cors' }] })));
 
     await expect(fetchAvailablePluginNames('faketoken', 'cp-1', 'us')).rejects.toThrow(
-      'Unexpected Konnect available-plugins item shape',
+      'Unexpected Kong API Gateway available-plugins item shape',
     );
   });
 
@@ -478,7 +478,7 @@ describe('fetchAvailablePluginNames', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 500 })));
 
     await expect(fetchAvailablePluginNames('faketoken', 'cp-1', 'us')).rejects.toThrow(
-      'Konnect API error 500 fetching available plugins',
+      'Kong API Gateway API error 500 fetching available plugins',
     );
   });
 });
@@ -572,7 +572,7 @@ describe('retry on 429', () => {
     await drainRetryTimers();
     await promise;
 
-    expect(error?.message).toMatch('Konnect API error 429');
+    expect(error?.message).toMatch('Kong API Gateway API error 429');
     // 1 initial + 5 retries = 6 total calls
     expect(fetchMock).toHaveBeenCalledTimes(6);
   });
@@ -711,7 +711,7 @@ describe('fetchWithRetry with a token source', () => {
     let n = 0;
 
     await expect(fetchAllServices(async () => oauth(`token-${++n}`), 'cp-1', 'us')).rejects.toThrow(
-      'Konnect API error 401',
+      'Kong API Gateway API error 401',
     );
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -722,7 +722,7 @@ describe('fetchWithRetry with a token source', () => {
     vi.stubGlobal('fetch', fetchMock);
     const provider = vi.fn().mockResolvedValue(pat('kpat_secret'));
 
-    await expect(fetchAllServices(provider, 'cp-1', 'us')).rejects.toThrow('Konnect API error 401');
+    await expect(fetchAllServices(provider, 'cp-1', 'us')).rejects.toThrow('Kong API Gateway API error 401');
 
     expect(provider.mock.calls).toEqual([[]]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -732,12 +732,12 @@ describe('fetchWithRetry with a token source', () => {
     const fetchMock = vi.fn().mockImplementation(async () => new Response('', { status: 401 }));
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(fetchAllServices(async () => oauth('same'), 'cp-1', 'us')).rejects.toThrow('Konnect API error 401');
+    await expect(fetchAllServices(async () => oauth('same'), 'cp-1', 'us')).rejects.toThrow('Kong API Gateway API error 401');
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     let calls = 0;
     await expect(fetchAllServices(async () => (calls++ === 0 ? oauth('token') : null), 'cp-1', 'us')).rejects.toThrow(
-      'Konnect API error 401',
+      'Kong API Gateway API error 401',
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -746,7 +746,7 @@ describe('fetchWithRetry with a token source', () => {
     const fetchMock = vi.fn().mockImplementation(async () => new Response('', { status: 401 }));
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(fetchAllServices('pat', 'cp-1', 'us')).rejects.toThrow('Konnect API error 401');
+    await expect(fetchAllServices('pat', 'cp-1', 'us')).rejects.toThrow('Kong API Gateway API error 401');
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -754,7 +754,7 @@ describe('fetchWithRetry with a token source', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
-    await expect(fetchAllServices(async () => null, 'cp-1', 'us')).rejects.toThrow('No Konnect credentials found.');
+    await expect(fetchAllServices(async () => null, 'cp-1', 'us')).rejects.toThrow('No Kong API Gateway credentials found.');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

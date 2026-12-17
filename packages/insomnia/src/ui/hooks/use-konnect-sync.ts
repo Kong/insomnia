@@ -58,7 +58,7 @@ export function useKonnectSync(): UseKonnectSyncResult {
       setState({ syncing: false, progress: '' });
       return {
         success: false,
-        error: credentialError ?? 'No Konnect credentials found.',
+        error: credentialError ?? 'No Kong API Gateway credentials found.',
         controlPlanes: zeroCounts(),
         services: zeroCounts(),
         routes: zeroCounts(),

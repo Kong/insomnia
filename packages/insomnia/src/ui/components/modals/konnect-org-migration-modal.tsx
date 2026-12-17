@@ -40,13 +40,13 @@ export const KonnectOrgMigrationModal = ({
             <div className="flex items-center gap-2">
               <KongLogo width={20} height={20} />
               <Heading slot="title" className="text-2xl">
-                Choose which Konnect data to keep
+                Choose which Kong API Gateway data to keep
               </Heading>
             </div>
 
             <p className="text-sm text-(--hl)">
-              Konnect data is now stored once per account in the <strong>Control Planes</strong> organization, but this
-              computer has Konnect data under more than one organization. Pick the one you want to keep Insomnia
+              Kong API Gateway data is now stored once per account in the <strong>Control Planes</strong> organization, but this
+              computer has Kong API Gateway data under more than one organization. Pick the one you want to keep Insomnia
               connected to.
             </p>
 

@@ -137,7 +137,7 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Control Planes' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -164,10 +164,10 @@ test.describe('Konnect plugin info', () => {
     if (!expectLoaded) {
       return;
     }
-    await expect.soft(page.getByText('Konnect plugins')).toBeVisible();
+    await expect.soft(page.getByText('Kong API Gateway plugins')).toBeVisible();
     await tabs.getByRole('tab', { name: 'Docs' }).click();
     await tabs.getByRole('tab', { name: 'Plugins' }).click();
-    await expect.soft(page.getByText('Konnect plugins')).toBeVisible();
+    await expect.soft(page.getByText('Kong API Gateway plugins')).toBeVisible();
   }
 
   test.beforeEach(async ({ request }) => {
@@ -194,7 +194,7 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('option', { name: 'Control Planes' }).click();
 
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -221,7 +221,7 @@ test.describe('Konnect plugin info', () => {
     await dismissKonnectOnboarding(page);
     await pluginsTab.click();
 
-    await expect.soft(page.getByText('Konnect plugins')).toBeVisible();
+    await expect.soft(page.getByText('Kong API Gateway plugins')).toBeVisible();
     await expect.soft(page.getByText('key-auth', { exact: true })).toHaveCount(2);
     await expect.soft(page.getByText('rate-limiting', { exact: true })).toBeVisible();
     await expect.soft(page.getByText('cors', { exact: true })).toBeVisible();
@@ -236,7 +236,7 @@ test.describe('Konnect plugin info', () => {
 
     await page.getByRole('tablist', { name: 'Request pane tabs' }).getByRole('tab', { name: 'Docs' }).click();
     await pluginsTab.click();
-    await expect.soft(page.getByText('Konnect plugins')).toBeVisible();
+    await expect.soft(page.getByText('Kong API Gateway plugins')).toBeVisible();
     expect.soft(pluginRequests).toHaveLength(1);
     expect.soft(availablePluginRequests).toHaveLength(1);
 
@@ -250,7 +250,7 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Control Planes' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -276,7 +276,7 @@ test.describe('Konnect plugin info', () => {
     await dismissKonnectOnboarding(page);
     await pluginsTab.click();
 
-    await expect.soft(page.getByText('Konnect plugins')).toBeVisible();
+    await expect.soft(page.getByText('Kong API Gateway plugins')).toBeVisible();
     await expect.soft(page.getByText('key-auth', { exact: true })).toHaveCount(2);
     await expect.soft(page.getByText('Route', { exact: true })).toBeVisible();
   });
@@ -286,7 +286,7 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Control Planes' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -312,7 +312,7 @@ test.describe('Konnect plugin info', () => {
     await dismissKonnectOnboarding(page);
     await pluginsTab.click();
 
-    await expect.soft(page.getByText('Konnect plugins')).toBeVisible();
+    await expect.soft(page.getByText('Kong API Gateway plugins')).toBeVisible();
     await expect.soft(page.getByText('key-auth', { exact: true })).toHaveCount(2);
     await expect.soft(page.getByText('Route', { exact: true })).toBeVisible();
   });
@@ -659,14 +659,14 @@ test.describe('Control Planes organization', () => {
     await expect.soft(page.getByText('Auto-sync your gateway service routes')).toBeVisible();
 
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
     await expect.soft(page.getByRole('heading', { name: 'Kong API Gateway settings' })).toBeHidden();
 
     // The Sync button and settings gear are both available even with zero projects synced yet.
-    await expect.soft(page.getByRole('button', { name: 'Sync Konnect' })).toBeVisible();
-    await expect.soft(page.getByRole('button', { name: 'Konnect settings' })).toBeVisible();
+    await expect.soft(page.getByRole('button', { name: 'Sync Kong API Gateway' })).toBeVisible();
+    await expect.soft(page.getByRole('button', { name: 'Kong API Gateway settings' })).toBeVisible();
     // The Konnect organization never offers manual project creation.
     await expect.soft(page.getByRole('button', { name: 'Create new Project' })).toBeHidden();
   });
