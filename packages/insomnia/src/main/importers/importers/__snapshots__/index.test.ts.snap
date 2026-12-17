@@ -1255,6 +1255,18 @@ exports[`Fixtures > Import openapi3 > dereferenced-input.json 1`] = `
       },
       "body": {
         "mimeType": "application/x-www-form-urlencoded",
+        "params": [
+          {
+            "disabled": true,
+            "name": "name",
+            "value": "string",
+          },
+          {
+            "disabled": true,
+            "name": "status",
+            "value": "string",
+          },
+        ],
       },
       "description": "",
       "headers": [
@@ -1309,6 +1321,18 @@ exports[`Fixtures > Import openapi3 > dereferenced-input.json 1`] = `
       },
       "body": {
         "mimeType": "multipart/form-data",
+        "params": [
+          {
+            "disabled": true,
+            "name": "additionalMetadata",
+            "value": "string",
+          },
+          {
+            "disabled": true,
+            "name": "file",
+            "type": "file",
+          },
+        ],
       },
       "description": "",
       "headers": [
@@ -1736,6 +1760,18 @@ exports[`Fixtures > Import openapi3 > dereferenced-with-tags-input.json 1`] = `
       },
       "body": {
         "mimeType": "application/x-www-form-urlencoded",
+        "params": [
+          {
+            "disabled": true,
+            "name": "name",
+            "value": "string",
+          },
+          {
+            "disabled": true,
+            "name": "status",
+            "value": "string",
+          },
+        ],
       },
       "description": "",
       "headers": [
@@ -1790,6 +1826,18 @@ exports[`Fixtures > Import openapi3 > dereferenced-with-tags-input.json 1`] = `
       },
       "body": {
         "mimeType": "multipart/form-data",
+        "params": [
+          {
+            "disabled": true,
+            "name": "additionalMetadata",
+            "value": "string",
+          },
+          {
+            "disabled": true,
+            "name": "file",
+            "type": "file",
+          },
+        ],
       },
       "description": "",
       "headers": [
@@ -3209,6 +3257,18 @@ exports[`Fixtures > Import openapi3 > petstore-input.json 1`] = `
       },
       "body": {
         "mimeType": "application/x-www-form-urlencoded",
+        "params": [
+          {
+            "disabled": true,
+            "name": "name",
+            "value": "string",
+          },
+          {
+            "disabled": true,
+            "name": "status",
+            "value": "string",
+          },
+        ],
       },
       "description": "",
       "headers": [
@@ -3263,6 +3323,18 @@ exports[`Fixtures > Import openapi3 > petstore-input.json 1`] = `
       },
       "body": {
         "mimeType": "multipart/form-data",
+        "params": [
+          {
+            "disabled": true,
+            "name": "additionalMetadata",
+            "value": "string",
+          },
+          {
+            "disabled": true,
+            "name": "file",
+            "type": "file",
+          },
+        ],
       },
       "description": "",
       "headers": [
@@ -3785,6 +3857,18 @@ exports[`Fixtures > Import openapi3 > petstore-with-tags-input.json 1`] = `
       },
       "body": {
         "mimeType": "application/x-www-form-urlencoded",
+        "params": [
+          {
+            "disabled": true,
+            "name": "name",
+            "value": "string",
+          },
+          {
+            "disabled": true,
+            "name": "status",
+            "value": "string",
+          },
+        ],
       },
       "description": "",
       "headers": [
@@ -3839,6 +3923,18 @@ exports[`Fixtures > Import openapi3 > petstore-with-tags-input.json 1`] = `
       },
       "body": {
         "mimeType": "multipart/form-data",
+        "params": [
+          {
+            "disabled": true,
+            "name": "additionalMetadata",
+            "value": "string",
+          },
+          {
+            "disabled": true,
+            "name": "file",
+            "type": "file",
+          },
+        ],
       },
       "description": "",
       "headers": [
