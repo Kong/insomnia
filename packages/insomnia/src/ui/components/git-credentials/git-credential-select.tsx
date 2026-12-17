@@ -4,6 +4,7 @@ import { Button, Label, ListBox, ListBoxItem, Popover, Select, Separator } from 
 
 import { Icon } from '~/basic-components/icon';
 import type { GitProviderOption } from '~/sync/git/providers/types';
+import { NativeCredentialHint } from '~/ui/components/git-credentials/git-credential-hints';
 import { showSettingsModal } from '~/ui/components/modals/settings-modal';
 
 interface Props {
@@ -94,6 +95,7 @@ export const GitCredentialSelect: FC<Props> = ({
           </Button>
         </div>
       </Popover>
+      {selected?.provider === 'native' && <NativeCredentialHint />}
     </Select>
   );
 };
