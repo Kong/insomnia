@@ -334,7 +334,7 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Control Planes' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -405,7 +405,7 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Control Planes' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -545,7 +545,7 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Control Planes' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
