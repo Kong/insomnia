@@ -3,7 +3,6 @@
 [![Website](https://img.shields.io/badge/Get%20started%20for%20free-8A2BE2)](https://insomnia.rest)
 ![Stars](https://img.shields.io/github/stars/Kong/insomnia?style=flat-square)
 ![GitHub commit activity](https://img.shields.io/github/commit-activity/m/Kong/insomnia?style=flat-square)
-[![Slack Channel](https://chat.insomnia.rest/badge.svg)](https://chat.insomnia.rest/)
 [![license](https://img.shields.io/github/license/Kong/insomnia.svg)](LICENSE)
 ![Twitter Follow](https://img.shields.io/twitter/follow/GetInsomnia?style=social)
 
@@ -60,7 +59,7 @@ If you are a user that cannot share API data like collections and design specifi
 Have a bug or a feature request? First, read the
 [issue guidelines](CONTRIBUTING.md#using-the-issue-tracker) and search for existing and closed issues. If your problem or idea is not addressed yet, [please open a new issue](https://github.com/Kong/insomnia/issues).
 
-For more generic product questions and feedback, join the [Slack Team](https://chat.insomnia.rest).
+For general product questions and feedback, visit the [Kong Insomnia community on Kong Nation](https://discuss.konghq.com/c/insomnia/25).
 
 ## Contributing
 
