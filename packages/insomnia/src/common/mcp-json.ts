@@ -1,38 +1,103 @@
 import { quote } from 'shell-quote';
+import { z } from 'zod/v4';
 
 import { mcpClientToInsomniaV5Yaml, type McpClientYamlInput } from './insomnia-v5';
 
-type JsonObject = Record<string, unknown>;
-
-function isObject(value: unknown): value is JsonObject {
+function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function parseJson(content: string): JsonObject | null {
+/** `{ KEY: value }` → `[{ name: 'KEY', value: 'value' }]` */
+const pairsSchema = (field: string) =>
+  z
+    .record(z.string(), z.unknown(), `"${field}" must be an object`)
+    .default({})
+    .transform(record => Object.entries(record).map(([name, value]) => ({ name, value: String(value ?? '') })));
+
+const common = {
+  description: z.string('"description" must be a string').optional(),
+};
+
+const stdioServerSchema = z.object({
+  type: z.literal('stdio'),
+  command: z.string('"command" is required for stdio').trim().min(1, '"command" is required for stdio'),
+  args: z.array(z.coerce.string(), '"args" must be an array').default([]),
+  env: pairsSchema('env'),
+  ...common,
+});
+
+const httpServerSchema = z.object({
+  type: z.literal('http'),
+  url: z.string('"url" is required for http').trim().min(1, '"url" is required for http'),
+  headers: pairsSchema('headers'),
+  ...common,
+});
+
+/**
+ * A single server entry. `type` is optional in most clients, so it is inferred from `command` / `url` (`serverUrl` in Windsurf),
+ * and `streamable-http` is an alias of `http`.
+ */
+const mcpServerSchema = z.preprocess(
+  raw => {
+    if (!isObject(raw)) {
+      return raw;
+    }
+    const url = raw.url ?? raw.serverUrl;
+    const type =
+      typeof raw.type === 'string'
+        ? raw.type.toLowerCase()
+        : 'command' in raw
+          ? 'stdio'
+          : url !== undefined
+            ? 'http'
+            : undefined;
+    return { ...raw, url, type: type === 'streamable-http' ? 'http' : type };
+  },
+  z.discriminatedUnion('type', [stdioServerSchema, httpServerSchema], {
+    error: ({ input }) => {
+      if (!isObject(input)) {
+        return 'Server config must be an object';
+      }
+      const { type } = input;
+      if (type === 'sse') {
+        return 'SSE transport is not supported';
+      }
+      if (typeof type === 'string') {
+        return `Unsupported transport type "${type}"`;
+      }
+      return 'Either "command" (stdio) or "url" (http) is required';
+    },
+  }),
+);
+
+const serversSchema = z.record(z.string(), z.unknown());
+
+/** `mcpServers` (Claude Desktop / Claude Code / Cursor / Windsurf) or `servers` (VS Code) */
+const mcpJsonSchema = z.union([
+  z.object({ mcpServers: serversSchema, inputs: z.unknown().optional() }),
+  z.object({
+    servers: serversSchema.refine(servers =>
+      Object.values(servers).some(s => isObject(s) && ('command' in s || 'url' in s)),
+    ),
+    inputs: z.unknown().optional(),
+  }),
+]);
+
+function parseMcpJson(content: string) {
   try {
-    const parsed = JSON.parse(content);
-    return isObject(parsed) ? parsed : null;
+    const result = mcpJsonSchema.safeParse(JSON.parse(content));
+    if (!result.success) {
+      return null;
+    }
+    const { inputs } = result.data;
+    return { servers: 'mcpServers' in result.data ? result.data.mcpServers : result.data.servers, inputs };
   } catch {
     return null;
   }
 }
 
-/** `mcpServers` (Claude Desktop / Claude Code / Cursor / Windsurf) or `servers` (VS Code) */
-function getServers(json: JsonObject): Record<string, unknown> | null {
-  if (isObject(json.mcpServers)) {
-    return json.mcpServers;
-  }
-  if (isObject(json.servers)) {
-    const servers = json.servers;
-    const looksLikeMcp = Object.values(servers).some(s => isObject(s) && ('command' in s || 'url' in s));
-    return looksLikeMcp ? servers : null;
-  }
-  return null;
-}
-
 export function isMcpJson(content: string): boolean {
-  const json = parseJson(content);
-  return !!json && getServers(json) !== null;
+  return parseMcpJson(content) !== null;
 }
 
 export interface McpJsonEntry {
@@ -47,15 +112,10 @@ export interface McpJsonConversion {
   warnings: string[];
 }
 
-function toPairs(value: unknown): { name: string; value: string }[] {
-  return isObject(value) ? Object.entries(value).map(([name, v]) => ({ name, value: String(v ?? '') })) : [];
-}
-
 export function mcpJsonToInsomniaV5Yamls(content: string): McpJsonConversion {
   const result: McpJsonConversion = { entries: [], errors: [], warnings: [] };
-  const json = parseJson(content);
-  const servers = json && getServers(json);
-  if (!json || !servers) {
+  const json = parseMcpJson(content);
+  if (!json) {
     return result;
   }
   if (Array.isArray(json.inputs) && json.inputs.length) {
@@ -63,34 +123,13 @@ export function mcpJsonToInsomniaV5Yamls(content: string): McpJsonConversion {
   }
 
   const usedNames = new Set<string>();
-  for (const [serverName, rawServer] of Object.entries(servers)) {
-    if (!isObject(rawServer)) {
-      result.errors.push({ name: serverName, message: 'Server config must be an object' });
+  for (const [serverName, rawServer] of Object.entries(json.servers)) {
+    const parsed = mcpServerSchema.safeParse(rawServer);
+    if (!parsed.success) {
+      result.errors.push({ name: serverName, message: parsed.error.issues[0]?.message ?? 'Invalid server config' });
       continue;
     }
-    const command = typeof rawServer.command === 'string' ? rawServer.command.trim() : '';
-    const url =
-      typeof rawServer.url === 'string'
-        ? rawServer.url.trim()
-        : typeof rawServer.serverUrl === 'string'
-          ? rawServer.serverUrl.trim()
-          : '';
-    const type = typeof rawServer.type === 'string' ? rawServer.type.toLowerCase() : '';
-
-    if (type === 'sse') {
-      result.errors.push({ name: serverName, message: 'SSE transport is not supported' });
-      continue;
-    }
-    const isStdio = type === 'stdio' || (!type && !!command);
-    const isHttp = type === 'http' || type === 'streamable-http' || (!type && !command && !!url);
-    if (type && !isStdio && !isHttp) {
-      result.errors.push({ name: serverName, message: `Unsupported transport type "${type}"` });
-      continue;
-    }
-    if ((isStdio && !command) || (isHttp && !url) || (!isStdio && !isHttp)) {
-      result.errors.push({ name: serverName, message: 'Either "command" (stdio) or "url" (http) is required' });
-      continue;
-    }
+    const server = parsed.data;
 
     // rename server if the name is already used
     let name = serverName;
@@ -101,14 +140,10 @@ export function mcpJsonToInsomniaV5Yamls(content: string): McpJsonConversion {
 
     const input: McpClientYamlInput = {
       name,
-      description: typeof rawServer.description === 'string' ? rawServer.description : undefined,
-      ...(isStdio
-        ? {
-            transportType: 'stdio',
-            url: quote([command, ...(Array.isArray(rawServer.args) ? rawServer.args.map(String) : [])]),
-            env: toPairs(rawServer.env),
-          }
-        : { transportType: 'streamable-http', url, headers: toPairs(rawServer.headers) }),
+      description: server.description,
+      ...(server.type === 'stdio'
+        ? { transportType: 'stdio', url: quote([server.command, ...server.args]), env: server.env }
+        : { transportType: 'streamable-http', url: server.url, headers: server.headers }),
     };
 
     try {
