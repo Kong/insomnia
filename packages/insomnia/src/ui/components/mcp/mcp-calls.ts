@@ -1,4 +1,4 @@
-import { METHOD_JSONRPC_ERROR, unsupportedMethodPrefix } from '../../../common/mcp-utils';
+import { METHOD_JSONRPC_ERROR, METHOD_NOTIFICATION_CANCELLED, unsupportedMethodPrefix } from '../../../common/mcp-utils';
 import type { McpEvent } from '../../../main/mcp/types';
 
 export interface McpCall {
@@ -37,13 +37,27 @@ const getErrorRequestId = (event: McpEvent): string | number | null => {
   return id == null ? null : id;
 };
 
+/**
+ * JSON-RPC id of the request a `notifications/cancelled` message cancels. The notification is sent by the side that
+ * issued the request (e.g. the client on a request timeout), so it travels in the same direction as the request.
+ * Only the `message` event is used: an incoming cancellation is also logged as a `notification` event, kept standalone.
+ */
+const getCancelledRequestId = (event: McpEvent): string | number | null => {
+  if (event.type !== 'message' || event.method !== METHOD_NOTIFICATION_CANCELLED) {
+    return null;
+  }
+  const id = (event.data as { params?: { requestId?: string | number | null } } | undefined)?.params?.requestId;
+  return id == null ? null : id;
+};
+
 /** A JSON-RPC request carries a method in its payload, a response / error doesn't */
 const isJsonRpcRequest = (event: McpEvent) =>
   event.type === 'message' && !!event.data && typeof event.data === 'object' && 'method' in event.data;
 
 /**
- * Pairs request and response message events by JSON-RPC id, and error events with the client request they answer
- * (by `error.requestId`). Events that can't be paired are kept as standalone items.
+ * Pairs request and response message events by JSON-RPC id, error events with the client request they answer
+ * (by `error.requestId`), and `notifications/cancelled` messages with the request they cancel (by `params.requestId`).
+ * Events that can't be paired are kept as standalone items.
  * Client-initiated and server-initiated ids live in separate namespaces, told apart by the direction of the request
  * (a response always travels in the opposite direction of its request).
  * The result doesn't depend on the order of `events`: requests and responses are told apart by their payload, not by arrival order.
@@ -73,6 +87,12 @@ export const pairMcpCalls = (events: McpEvent[]): McpCall[] => {
     if (errorRequestId !== null) {
       // an error event answers a client request, so it's paired with the outgoing request of the same id
       getGroup(`OUTGOING:${errorRequestId}`).responses.push(event);
+      continue;
+    }
+    const cancelledRequestId = getCancelledRequestId(event);
+    if (cancelledRequestId !== null && 'direction' in event) {
+      // a cancellation ends the request it cancels, so it's paired as that request's response
+      getGroup(`${event.direction}:${cancelledRequestId}`).responses.push(event);
       continue;
     }
     if (event.type !== 'message') {
@@ -108,15 +128,19 @@ export const pairMcpCalls = (events: McpEvent[]): McpCall[] => {
     });
     // response without a recorded request (e.g. cleared log), show standalone
     for (const response of responses.slice(requests.length)) {
-      // an unpaired error event stays one-way as in the stream, so it isn't shown as a pending call
-      addCall(response, 'method' in response ? response.method : '', response.type === 'error');
+      // an unpaired error event or cancellation stays one-way as in the stream, so it isn't shown as a pending call
+      addCall(
+        response,
+        'method' in response ? response.method : '',
+        response.type === 'error' || getCancelledRequestId(response) !== null,
+      );
     }
   }
 
   return calls.sort((a, b) => byTimeThenId(b.request, a.request));
 };
 
-export type McpCallStatus = 'pending' | 'success' | 'error';
+export type McpCallStatus = 'pending' | 'success' | 'error' | 'cancelled';
 
 /** Status of a request/response call, undefined for one-way items (notifications, open, close...) */
 export const getCallStatus = (call: McpCall): McpCallStatus | undefined => {
@@ -127,6 +151,9 @@ export const getCallStatus = (call: McpCall): McpCallStatus | undefined => {
     return 'pending';
   }
   const response = call.response;
+  if (getCancelledRequestId(response) !== null) {
+    return 'cancelled';
+  }
   const isError =
     response.type === 'error' ||
     ('method' in response && response.method === METHOD_JSONRPC_ERROR) ||
@@ -169,17 +196,18 @@ export const getEventMetadata = (event: McpEvent): McpEventMetadata => {
   }
   const direction = event.direction === 'OUTGOING' ? 'client-to-server' : 'server-to-client';
   const data = (event.data ?? {}) as { id?: string | number | null; method?: string; error?: unknown };
-  const correlation = data.id ?? undefined;
+  const id = data.id ?? undefined;
   if (event.type === 'notification') {
     return { type: 'notification', direction };
   }
   let type = 'message';
   if (event.method !== 'MCP Auth') {
     if (data.method) {
-      type = correlation === undefined ? 'notification' : 'request';
-    } else if (correlation !== undefined) {
+      type = id === undefined ? 'notification' : 'request';
+    } else if (id !== undefined) {
       type = data.error ? 'error' : 'response';
     }
   }
-  return { type, direction, correlation };
+  // a cancellation has no id of its own, it correlates with the request it cancels
+  return { type, direction, correlation: id ?? getCancelledRequestId(event) ?? undefined };
 };

@@ -104,6 +104,50 @@ describe('pairMcpCalls', () => {
     expect(calls.find(c => c.request === error)).toMatchObject({ oneWay: true });
   });
 
+  it('pairs a client cancellation (e.g. request timeout) with the client request it cancels', () => {
+    const cancel = message(
+      'OUTGOING',
+      'notifications/cancelled',
+      {
+        jsonrpc: '2.0',
+        method: 'notifications/cancelled',
+        params: { requestId: 3, reason: 'McpError: MCP error -32001: Request timed out' },
+      },
+      61_000,
+    );
+    const calls = pairMcpCalls([clientRequest(3, 1000, 'tools/call'), cancel]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ method: 'tools/call', oneWay: false, duration: 60_000 });
+    expect(calls[0].response).toBe(cancel);
+    expect(getCallStatus(calls[0])).toBe('cancelled');
+    expect(getEventMetadata(cancel)).toMatchObject({ type: 'notification', correlation: 3 });
+  });
+
+  it('pairs a server cancellation with the server request it cancels, once', () => {
+    const data = { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 0 } };
+    const cancel = message('INCOMING', 'notifications/cancelled', data, 1010);
+    // an incoming cancellation is also logged as a notification event
+    const notification: McpEvent = { ...cancel, _id: 'evt_notification', type: 'notification', data } as McpEvent;
+    const calls = pairMcpCalls([serverRequest(0, 1000, 'elicitation/create'), cancel, notification]);
+    expect(calls).toHaveLength(2);
+    const call = calls.find(c => c.method === 'elicitation/create')!;
+    expect(call.response).toBe(cancel);
+    expect(calls.find(c => c.request === notification)).toMatchObject({ oneWay: true });
+  });
+
+  it('keeps a cancellation without a recorded request standalone and one-way', () => {
+    const cancel = message(
+      'OUTGOING',
+      'notifications/cancelled',
+      { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 9 } },
+      1000,
+    );
+    const [call, ...rest] = pairMcpCalls([cancel]);
+    expect(rest).toHaveLength(0);
+    expect(call).toMatchObject({ oneWay: true });
+    expect(getCallStatus(call)).toBeUndefined();
+  });
+
   it('keeps an error event without a request id standalone', () => {
     const error = errorEvent('Unknown error', 1000);
     const [call] = pairMcpCalls([error]);
