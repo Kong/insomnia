@@ -41,6 +41,11 @@ describe('getGitRepoKey', () => {
     'ftp://github.com/kong/insomnia.git',
     'file:///tmp/kong/insomnia',
     'https:///kong/insomnia',
+    'ssh://user@https://server.com',
+    'ssh://user@https://server.com/kong/insomnia',
+    'https://github.com:/kong/insomnia',
+    'https://github.com//kong/insomnia',
+    'user:token@github.com/kong/insomnia',
     'git@github.com:insomnia.git',
     '/local/path/repo',
     'C:\\repos\\insomnia',
@@ -66,10 +71,13 @@ describe('sanitizeGitRemoteUrl', () => {
     expect(sanitizeGitRemoteUrl(raw)).toBe(expected);
   });
 
-  it.each(['', 'https://github.com/kong', 'ftp://user:secret@github.com/kong/insomnia.git', '/local/path/repo'])(
-    'rejects %j',
-    raw => {
-      expect(sanitizeGitRemoteUrl(raw)).toBeNull();
-    },
-  );
+  it.each([
+    '',
+    'https://github.com/kong',
+    'ftp://user:secret@github.com/kong/insomnia.git',
+    '/local/path/repo',
+    'user:token@github.com/kong/insomnia',
+  ])('rejects %j', raw => {
+    expect(sanitizeGitRemoteUrl(raw)).toBeNull();
+  });
 });

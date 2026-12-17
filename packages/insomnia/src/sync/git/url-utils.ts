@@ -63,6 +63,11 @@ export const getGitRepoKey = (raw: string): string | null => {
   }
 
   if (value.includes('://')) {
+    // An empty port or an empty first path segment means the authority was misread, as in ssh://user@https://host/a/b.
+    const authority = value.slice(value.indexOf('://') + 3).split(/[/?#]/, 1)[0];
+    if (authority.endsWith(':')) {
+      return null;
+    }
     let url: URL;
     try {
       url = new URL(value);
@@ -72,13 +77,17 @@ export const getGitRepoKey = (raw: string): string | null => {
     if (!['https:', 'http:', 'ssh:'].includes(url.protocol.toLowerCase())) {
       return null;
     }
+    if (url.pathname.startsWith('//')) {
+      return null;
+    }
     const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
     const path = normalizeGitRepoPath(url.pathname);
     return host && path ? `${host}/${path}` : null;
   }
 
   const match = SCP_LIKE_GIT_REMOTE.exec(value);
-  if (!match) {
+  // user:token@host/owner/repo matches with "user" as the host and the token in the path; reject it so the token is never sent.
+  if (!match || match[3].split('/', 1)[0].includes('@')) {
     return null;
   }
   const path = normalizeGitRepoPath(match[3]);
