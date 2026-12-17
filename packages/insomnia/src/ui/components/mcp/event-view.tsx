@@ -56,7 +56,7 @@ export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventV
   const isElicitationRequest = ElicitRequestSchema.safeParse(eventData).success;
   const samplingRequestParseResult = CreateMessageRequestSchema.safeParse(eventData);
   const isSamplingRequest = samplingRequestParseResult.success;
-  const [viewMode, setViewMode] = useState<'raw' | 'form'>('raw');
+  const [viewMode, setViewMode] = useState<'raw' | 'form' | 'headers' | 'metadata'>('raw');
 
   const handleDownloadResponseBody = useCallback(async () => {
     const { canceled, filePath: outputPath } = await window.dialog.showSaveDialog({
@@ -79,7 +79,6 @@ export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventV
 
   const patchRequestMeta = useRequestMetaPatcher();
 
-  const [infoPanel, setInfoPanel] = useState<'headers' | 'metadata' | null>(null);
   // HTTP headers of the request / response that carried this event, only recorded over HTTP
   const httpInfo = 'httpInfo' in event ? event.httpInfo : undefined;
 
@@ -218,7 +217,7 @@ export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventV
 
   return (
     <div className="flex h-full flex-col">
-      <div className="box-border flex h-8 flex-row items-center border-b border-(--hl-md)">
+      <div className="box-border flex h-8 shrink-0 flex-row items-center border-b border-(--hl-md)">
         {toolbarPrefix}
         <Dropdown
           aria-label="Websocket Preview Mode Dropdown"
@@ -226,7 +225,7 @@ export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventV
           triggerButton={
             <Button
               className={`tall h-full px-2 transition-colors hover:bg-(--hl-sm) focus-visible:bg-(--hl-sm) ${
-                !infoPanel ? 'bg-(--hl-xs)' : ''
+                viewMode === 'raw' ? 'bg-(--hl-xs)' : ''
               }`}
             >
               {getPreviewModeName(previewMode)}
@@ -242,7 +241,6 @@ export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventV
                   label={getPreviewModeName(mode, true)}
                   onClick={() => {
                     patchRequestMeta(requestId, { previewMode: mode });
-                    setInfoPanel(null);
                     setViewMode('raw');
                     editorRef.current?.setValue(mode === PREVIEW_MODE_FRIENDLY ? pretty : raw);
                   }}
@@ -262,12 +260,12 @@ export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventV
         {httpInfo && (
           <Button
             aria-label="Toggle HTTP headers"
-            aria-pressed={infoPanel === 'headers'}
+            aria-pressed={viewMode === 'headers'}
             className={`h-full px-2 text-(--color-font) outline-hidden transition-colors hover:bg-(--hl-sm) focus-visible:bg-(--hl-sm) ${
-              infoPanel === 'headers' ? 'bg-(--hl-xs)' : ''
+              viewMode === 'headers' ? 'bg-(--hl-xs)' : ''
             }`}
             onPress={() => {
-              setInfoPanel('headers');
+              setViewMode('headers');
             }}
           >
             Headers
@@ -275,20 +273,21 @@ export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventV
         )}
         <Button
           aria-label="Toggle metadata"
-          aria-pressed={infoPanel === 'metadata'}
+          aria-pressed={viewMode === 'metadata'}
           className={`h-full px-2 text-(--color-font) outline-hidden transition-colors hover:bg-(--hl-sm) focus-visible:bg-(--hl-sm) ${
-            infoPanel === 'metadata' ? 'bg-(--hl-xs)' : ''
+            viewMode === 'metadata' ? 'bg-(--hl-xs)' : ''
           }`}
           onPress={() => {
-            setInfoPanel('metadata');
+            setViewMode('metadata');
           }}
         >
           Metadata
         </Button>
         {!isServerRequestResponded && (
           <Button
-            className={`px-2 text-(--color-font) outline-hidden transition-colors duration-300 hover:bg-(--hl-sm) hover:text-(--color-font) focus:bg-(--hl-sm) ${
-              viewMode === 'form' ? 'bg-(--hl-xs) text-(--color-font)' : ''
+            aria-pressed={viewMode === 'form'}
+            className={`h-full px-2 text-(--color-font) outline-hidden transition-colors hover:bg-(--hl-sm) focus-visible:bg-(--hl-sm) ${
+              viewMode === 'form' ? 'bg-(--hl-xs)' : ''
             }`}
             onPress={() => setViewMode('form')}
           >
@@ -306,7 +305,7 @@ export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventV
           </Button>
         )}
       </div>
-      {infoPanel === 'headers' && httpInfo && (
+      {viewMode === 'headers' && httpInfo && (
         <div className="h-full grow overflow-y-auto p-3 text-sm select-text">
           {httpInfo.summary && <div className="mb-2 font-semibold break-all">{httpInfo.summary}</div>}
           <table className="w-full table-fixed border-collapse text-left">
@@ -321,7 +320,7 @@ export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventV
           </table>
         </div>
       )}
-      {infoPanel === 'metadata' && (
+      {viewMode === 'metadata' && (
         <div className="h-full grow overflow-y-auto p-3 text-sm select-text">
           <div className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 font-mono text-xs">
             {metadataRows
@@ -335,7 +334,7 @@ export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventV
           </div>
         </div>
       )}
-      {!infoPanel && viewMode === 'raw' && (
+      {viewMode === 'raw' && (
         <div className="h-full grow">
           <CodeEditor
             id="mcp-data-preview"
@@ -353,10 +352,10 @@ export const MessageEventView = ({ event, toolbarPrefix, status }: MessageEventV
           />
         </div>
       )}
-      {!infoPanel && viewMode === 'form' && isElicitationRequest && (
+      {viewMode === 'form' && isElicitationRequest && (
         <ElicitationForm schema={getElicitationFormSchema()} requestId={requestId} serverRequestId={eventData?.id} />
       )}
-      {!infoPanel && viewMode === 'form' && isSamplingRequest && (
+      {viewMode === 'form' && isSamplingRequest && (
         <SamplingForm
           requestId={requestId}
           serverRequestId={eventData?.id}
