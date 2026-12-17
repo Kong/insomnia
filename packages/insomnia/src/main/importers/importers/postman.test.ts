@@ -506,7 +506,7 @@ describe('postman', () => {
         authorizationUrl: 'https://accounts.google.com/o/oauth2/auth',
         clientId: '1234567890',
         clientSecret: '1234567890',
-        credentialsInBody: true,
+        credentialsInBody: false,
         disabled: false,
         grantType: 'authorization_code',
         password: '',
@@ -520,6 +520,35 @@ describe('postman', () => {
         username: '',
       });
     });
+
+    it.each([
+      { clientAuthentication: 'body', addTokenTo: 'header', credentialsInBody: true },
+      { clientAuthentication: 'header', addTokenTo: 'queryParams', credentialsInBody: false },
+      { clientAuthentication: undefined, addTokenTo: undefined, credentialsInBody: false },
+    ])(
+      'maps Postman client_authentication $clientAuthentication to credentialsInBody $credentialsInBody',
+      ({ clientAuthentication, addTokenTo, credentialsInBody }) => {
+        const oauth2Request: Request1 = {
+          method: 'POST',
+          url: 'https://example.com/token',
+          auth: {
+            type: 'oauth2',
+            oauth2: [
+              { key: 'grant_type', value: 'client_credentials', type: 'string' },
+              ...(addTokenTo ? [{ key: 'addTokenTo', value: addTokenTo, type: 'string' }] : []),
+              ...(clientAuthentication
+                ? [{ key: 'client_authentication', value: clientAuthentication, type: 'string' }]
+                : []),
+            ],
+          },
+        };
+        const schema = postmanSchema({ requests: [oauth2Request], version: 'v2.1.0' });
+        const postman = new ImportPostman(schema);
+        const { authentication } = postman.importRequestItem({ request: oauth2Request }, 'n/a');
+
+        expect(authentication).toMatchObject({ type: 'oauth2', credentialsInBody });
+      },
+    );
   });
 
   describe('url', () => {
