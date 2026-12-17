@@ -22,11 +22,6 @@ export const KonnectOAuthOnboarding = ({ triggerElement, onDismiss }: KonnectOAu
     };
 
     updatePosition();
-
-    const observer = new ResizeObserver(updatePosition);
-    observer.observe(triggerElement);
-
-    return () => observer.disconnect();
   }, [triggerElement]);
 
   return (
@@ -43,8 +38,8 @@ export const KonnectOAuthOnboarding = ({ triggerElement, onDismiss }: KonnectOAu
         </button>
       </div>
       <p className="mt-2 text-sm text-(--hl)">
-        You can now connect to Kong API Gateway with OAuth instead of a Personal Access Token. Open the Kong API Gateway settings here to
-        sign in.
+        You can now connect to Kong API Gateway with OAuth instead of a Personal Access Token. Open the Kong API Gateway
+        settings here to sign in.
       </p>
       <button
         className="mt-3 rounded-md bg-(--color-surprise) px-4 py-1.5 text-sm font-medium text-(--color-font-surprise) transition-colors hover:opacity-90"

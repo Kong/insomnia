@@ -202,7 +202,11 @@ export async function startOrAdoptDebugSession(
     if (error instanceof DebugApiError) {
       throw error;
     }
-    throw new DebugApiError('unknown', 'Failed to list data plane nodes.', asDebugError(error)?.message ?? '');
+    throw new DebugApiError(
+      'unknown',
+      'Failed to list data plane nodes.',
+      error instanceof Error ? error.message : String(error),
+    );
   }
 }
 

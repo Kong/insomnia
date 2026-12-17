@@ -22,30 +22,25 @@ export async function getKonnectCredential(
   accountId: string,
   rejectedToken?: string,
 ): Promise<KonnectCredential | null> {
-  let oauthError: unknown;
   const organizationId = getKonnectOrganizationIdForAccount(accountId);
   const existingToken = await services.oAuth2Token.getByParentId(organizationId);
   // Use OAuth token if available
   if (existingToken) {
     try {
       const oauth = await window.main.konnectOAuth.getOrRefreshAccessToken(existingToken, rejectedToken);
-      if (oauth) {
-        return { token: oauth.accessToken, source: 'oauth', expiresAt: oauth.expiresAt };
-      }
+      return oauth ? { token: oauth.accessToken, source: 'oauth', expiresAt: oauth.expiresAt } : null;
     } catch (err) {
-      oauthError = err;
-    }
-  } else {
-    // Use PAT if OAuth token is not available
-    const pat = await window.main.secretStorage.getSecret('konnectPat');
-    if (pat) {
-      return { token: pat, source: 'pat', expiresAt: null };
+      console.warn('Failed to get or refresh OAuth token', err);
+      throw err;
     }
   }
 
-  if (oauthError) {
-    throw oauthError;
+  // Use PAT if OAuth token is not available
+  const pat = await window.main.secretStorage.getSecret('konnectPat');
+  if (pat) {
+    return { token: pat, source: 'pat', expiresAt: null };
   }
+
   return null;
 }
 
