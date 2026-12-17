@@ -192,11 +192,22 @@ export async function startOrAdoptDebugSession(
   ctx: DebugSessionApiContext,
   durationSecs: number,
 ): Promise<DebugSession> {
-  const nodeIds = await listNodeIds(ctx);
-  if (nodeIds.length === 0) {
-    throw new DebugApiError('unknown', 'No data plane nodes are connected to this control plane.', '');
+  try {
+    const nodeIds = await listNodeIds(ctx);
+    if (nodeIds.length === 0) {
+      throw new DebugApiError('unknown', 'No data plane nodes are connected to this control plane.', '');
+    }
+    return createDebugSession(ctx, durationSecs, nodeIds);
+  } catch (error) {
+    if (error instanceof DebugApiError) {
+      throw error;
+    }
+    throw new DebugApiError(
+      'unknown',
+      'Failed to list data plane nodes.',
+      error instanceof Error ? error.message : String(error),
+    );
   }
-  return createDebugSession(ctx, durationSecs, nodeIds);
 }
 
 export async function stopSessionById(ctx: DebugSessionApiContext, sessionId: string) {

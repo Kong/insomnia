@@ -224,13 +224,14 @@ export type KonnectSyncBarState = ReturnType<typeof useKonnectSyncBar>;
 
 /** The Cancel/Sync + gear buttons — rendered inline with the sidebar's search field. */
 export function KonnectSyncActionsRow({
+  settingsButtonRef,
   syncing,
   cancelSync,
   handleSync,
   konnectSyncEnabled,
   lastSyncedAt,
   setShowKonnectConfigModal,
-}: KonnectSyncBarState) {
+}: KonnectSyncBarState & { settingsButtonRef: React.Ref<HTMLButtonElement> }) {
   return (
     <div className="flex items-center gap-1">
       {syncing ? (
@@ -268,6 +269,7 @@ export function KonnectSyncActionsRow({
       <Button
         aria-label="Konnect settings"
         onPress={() => setShowKonnectConfigModal(true)}
+        ref={settingsButtonRef}
         className="flex aspect-square h-full items-center justify-center rounded-xs border border-solid border-(--hl-sm) px-2 text-sm text-(--color-font) transition-all hover:bg-(--hl-xs) focus:outline-none"
       >
         <Icon icon="gear" />
