@@ -89,7 +89,8 @@
     "@scalar/json-magic@<0.20.0": "0.20.0",
     "httpsnippet": {
       "form-data": "4.0.6"
-    }
+    },
+    "jsonpath-plus": "^11.3.0"
   },
   "dependencies": {
     "@getinsomnia/node-libcurl": "3.3.2",

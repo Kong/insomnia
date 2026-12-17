@@ -119,8 +119,8 @@ export const McpCallList: FC<{
           }`}
         >
           {call.oneWay ? <SvgIcon icon={getCallIcon(call)} /> : <PairedIcon />}
-          <span className="shrink grow truncate">{getCallLabel(call)}</span>
-          <span className="w-16 shrink-0 text-right text-xs text-(--hl)">
+          <span data-testid="call-cell-label" className="shrink grow truncate">{getCallLabel(call)}</span>
+          <span data-testid="call-cell-duration" className="w-16 shrink-0 text-right text-xs text-(--hl)">
             {call.duration !== undefined ? `${call.duration} ms` : ''}
           </span>
           <span className="shrink-0">{format(call.timestamp, 'HH:mm:ss.SSS')}</span>
@@ -154,6 +154,7 @@ const CallSection: FC<{
   );
   return (
     <section
+      data-testid={`call-section-${title.toLowerCase()}`}
       className={`flex flex-col border-b border-solid border-(--hl-md) ${fill && expanded ? 'min-h-80 flex-1' : ''}`}
     >
       {expanded && event && ['message', 'notification', 'error'].includes(event.type) ? (
