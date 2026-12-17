@@ -12,7 +12,6 @@ import { MiddleTruncate } from '~/ui/components/base/middle-truncate';
 import { GitCredentialSelect } from '~/ui/components/git-credentials/git-credential-select';
 import {
   getGitProjectShareMode,
-  GitProjectShareOption,
   pickCredentialForRepo,
   shouldShareWithOrganization,
 } from '~/ui/components/project/git-project-discovery';
@@ -330,6 +329,7 @@ export const ProjectCreateForm: FC<Props> = ({
                   organizationName={organizationName}
                   discoverableGitProjects={discoverableGitProjects}
                   sharedProject={sharedProject}
+                  shareMode={shareMode}
                 />
               ) : (
                 <div className="flex flex-col gap-2 px-0.5">
@@ -431,14 +431,6 @@ export const ProjectCreateForm: FC<Props> = ({
 
       {activeView === 'project' && !hideActionButtons && (
         <div className="flex w-full flex-col gap-3 px-0.5">
-          {shareMode !== 'none' && !isGitCredentialInvalid && (
-            <GitProjectShareOption
-              mode={shareMode}
-              organizationName={organizationName}
-              isSelected={projectData.shareWithOrganization !== false}
-              onChange={shareWithOrganization => setProjectData(prev => ({ ...prev, shareWithOrganization }))}
-            />
-          )}
           <div className="flex items-center gap-2 self-end">
             {onCancel && (
               <Button

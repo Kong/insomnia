@@ -32,7 +32,6 @@ import { GitConnectionInfo } from '~/ui/components/git/connection-info';
 import { GitOauthAuthBanner } from '~/ui/components/git/git-oauth-auth-banner';
 import {
   getGitProjectShareMode,
-  GitProjectShareOption,
   shouldShareWithOrganization,
 } from '~/ui/components/project/git-project-discovery';
 import { GitRepoForm } from '~/ui/components/project/git-repo-form';
@@ -724,6 +723,7 @@ export const ProjectSettingsForm: FC<Props> = ({
               onCredentialValidationChange={setIsGitCredentialInvalid}
               organizationName={organizationName}
               discoverableGitProjects={discoverableGitProjects}
+              shareMode={shareMode}
             />
           )}
         </div>
@@ -741,14 +741,6 @@ export const ProjectSettingsForm: FC<Props> = ({
 
       {activeView === 'project' && !hideActionButtons && (
         <div className="flex w-full flex-col gap-3 px-0.5">
-          {shareMode !== 'none' && !isGitCredentialInvalid && (
-            <GitProjectShareOption
-              mode={shareMode}
-              organizationName={organizationName}
-              isSelected={projectData.shareWithOrganization !== false}
-              onChange={shareWithOrganization => setProjectData(prev => ({ ...prev, shareWithOrganization }))}
-            />
-          )}
           <div className="flex items-center gap-2 self-end">
             {onCancel && (
               <Button

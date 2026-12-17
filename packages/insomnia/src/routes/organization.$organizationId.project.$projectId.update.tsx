@@ -363,7 +363,7 @@ export async function clientAction({ request, params }: Route.ClientActionArgs) 
 
         // Converting a project to Git and cloning creates a Git project, so it is shared like a new one.
         if (sessionId) {
-          void reportDiscoverableGitProject(organizationId, sessionId, {
+          reportDiscoverableGitProject(organizationId, sessionId, {
             name,
             uri: projectData.uri,
             shareWithOrganization: projectData.shareWithOrganization,
@@ -401,7 +401,7 @@ export async function clientAction({ request, params }: Route.ClientActionArgs) 
         selectedAuthorEmail,
       });
       if (isFirstConnection && !updateResult?.errors && sessionId) {
-        void reportDiscoverableGitProject(organizationId, sessionId, {
+        reportDiscoverableGitProject(organizationId, sessionId, {
           name,
           uri: projectData.uri,
           shareWithOrganization: projectData.shareWithOrganization,

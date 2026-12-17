@@ -31,6 +31,7 @@ import {
 } from '~/ui/components/git-credentials/git-remote-branch-select';
 import { GitRepositorySelect } from '~/ui/components/git-credentials/git-repository-select';
 import { showSettingsModal } from '~/ui/components/modals/settings-modal';
+import { type GitProjectShareMode, GitProjectShareOption } from '~/ui/components/project/git-project-discovery';
 import type { DiscoverableGitProjects } from '~/ui/hooks/use-discoverable-git-projects';
 import { selectFileOrFolder } from '~/ui/utils/select-file-or-folder';
 
@@ -80,6 +81,8 @@ interface Props {
   discoverableGitProjects?: DiscoverableGitProjects;
   // The shared project being cloned; its repository cannot be changed.
   sharedProject?: DiscoverableGitProject;
+  // Whether the new Git project is offered for sharing with the organization.
+  shareMode?: GitProjectShareMode;
 }
 
 export const GitRepoForm: FC<Props> = ({
@@ -95,6 +98,7 @@ export const GitRepoForm: FC<Props> = ({
   organizationName = '',
   discoverableGitProjects,
   sharedProject,
+  shareMode = 'none',
 }) => {
   const allConnectedReposLoaderFetcher = useAllConnectedReposLoaderFetcher();
   const allConnectedReposLoaderFetcherLoad = allConnectedReposLoaderFetcher.load;
@@ -455,6 +459,16 @@ export const GitRepoForm: FC<Props> = ({
               />
             )}
           </div>
+          {shareMode !== 'none' && !isCredentialInvalid && (
+            <div className="px-0.5">
+              <GitProjectShareOption
+                mode={shareMode}
+                organizationName={organizationName}
+                isSelected={projectData.shareWithOrganization !== false}
+                onChange={shareWithOrganization => setProjectData(prev => ({ ...prev, shareWithOrganization }))}
+              />
+            </div>
+          )}
         </Form>
       )}
     </ErrorBoundary>

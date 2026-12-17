@@ -189,7 +189,7 @@ const ProjectNavigationSidebarInner = (
     () =>
       getUnclonedDiscoverableGitProjects(discoverableGitProjects, [
         ...connectedGitRepoUris,
-        ...organizationProjects.map(p => p.gitRepository?.uri || '').filter(Boolean),
+        ...organizationProjects.map(p => p.gitRepository?.uri ?? ''),
       ]),
     [discoverableGitProjects, connectedGitRepoUris, organizationProjects],
   );
@@ -1396,8 +1396,6 @@ const ProjectNavigationSidebarInner = (
                           if (docId === onboardingEnvWorkspaceId) {
                             dismissEnvOnboarding();
                           }
-                        } else if (item.kind === 'discoverableGitProject') {
-                          onCloneSharedProject(item.doc);
                         } else if (item.kind === 'emptyCollection') {
                           const emptyCollectionWorkspace = item.workspace;
                           if (emptyCollectionWorkspace) {
