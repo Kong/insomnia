@@ -1,7 +1,7 @@
 import { format } from 'date-fns';
 import { convertApiSpecSyntax, detectApiSpecSyntax } from 'insomnia/src/common/api-specs';
 import { getWorkspaceLabel } from 'insomnia/src/common/get-workspace-label';
-import { getInsomniaV5DataExport } from 'insomnia/src/common/insomnia-v5';
+import { getInsomniaV5DataExport, type InsomniaV5ExportResult } from 'insomnia/src/common/insomnia-v5';
 import { AnalyticsEvent } from 'insomnia/src/ui/analytics';
 import { showError, showModal } from 'insomnia/src/ui/components/modals';
 import { AlertModal } from 'insomnia/src/ui/components/modals/alert-modal';
@@ -11,6 +11,8 @@ import type { BaseModel, Workspace } from 'insomnia-data';
 import { services } from 'insomnia-data';
 import { strings } from 'insomnia-data/common';
 import React from 'react';
+
+import { type ExportOutcome, showExportSkippedEntitiesToast } from './export-skipped-entities-toast';
 
 const VALUE_YAML = 'yaml';
 const VALUE_JSON = 'json';
@@ -142,6 +144,8 @@ export const exportProjectToFile = (activeProjectName: string, workspacesForActi
       }
 
       try {
+        let exportSucceeded = false;
+
         switch (selectedFormat) {
           case VALUE_HAR: {
             const fileName = await showSaveExportedFileDialog({
@@ -158,6 +162,7 @@ export const exportProjectToFile = (activeProjectName: string, workspacesForActi
             });
 
             await writeExportedFileToFileSystem(fileName, stringifiedExport);
+            exportSucceeded = true;
 
             break;
           }
@@ -174,15 +179,27 @@ export const exportProjectToFile = (activeProjectName: string, workspacesForActi
               `insomnia-export.${projectName}.${Date.now()}`,
             );
 
+            const outcomes: ExportOutcome[] = [];
+
             for (const workspace of workspacesForActiveProject) {
               const workspaceName = workspace.name.replace(/ /g, '-');
               const fileName = window.path.join(insomniaProjectExportFolder, `${workspaceName}-${workspace._id}.yaml`);
-              const stringifiedExport = await getInsomniaV5DataExport({
+              const result = await getInsomniaV5DataExport({
                 workspaceId: workspace._id,
                 includePrivateEnvironments: shouldExportPrivateEnvironments,
               });
-              await writeExportedFileToFileSystem(fileName, stringifiedExport);
+
+              // Each workspace stands on its own: one that cannot be exported must not cost
+              // the others their file, and a failed export must not leave an empty file behind.
+              if (result.yaml) {
+                await writeExportedFileToFileSystem(fileName, result.yaml);
+              }
+
+              outcomes.push({ workspaceName: workspace.name, result });
             }
+
+            showExportSkippedEntitiesToast(outcomes);
+            exportSucceeded = outcomes.some(({ result }) => result.yaml !== '');
             break;
           }
 
@@ -190,7 +207,10 @@ export const exportProjectToFile = (activeProjectName: string, workspacesForActi
             throw new Error(`selected export format "${selectedFormat}" is invalid`);
           }
         }
-        window.main.trackAnalyticsEvent({ event: AnalyticsEvent.exportCompleted });
+
+        if (exportSucceeded) {
+          window.main.trackAnalyticsEvent({ event: AnalyticsEvent.exportCompleted });
+        }
       } catch (err) {
         showError({
           title: 'Export Failed',
@@ -213,15 +233,20 @@ export const exportMockServerToFile = async (workspace: Workspace) => {
   }
 
   try {
-    const stringifiedExport = await getInsomniaV5DataExport({
+    const result = await getInsomniaV5DataExport({
       workspaceId: workspace._id,
       includePrivateEnvironments: false,
     });
-    await writeExportedFileToFileSystem(fileName, stringifiedExport);
-    window.main.trackAnalyticsEvent({
-      event: AnalyticsEvent.dataExport,
-      properties: { type: 'yaml', scope: 'mock-server' },
-    });
+
+    if (result.yaml) {
+      await writeExportedFileToFileSystem(fileName, result.yaml);
+      window.main.trackAnalyticsEvent({
+        event: AnalyticsEvent.dataExport,
+        properties: { type: 'yaml', scope: 'mock-server' },
+      });
+    }
+
+    showExportSkippedEntitiesToast([{ result }]);
   } catch (err) {
     showError({
       title: 'Export Failed',
@@ -253,15 +278,20 @@ export const exportGlobalEnvironmentToFile = async (workspace: Workspace) => {
   }
 
   try {
-    const stringifiedExport = await getInsomniaV5DataExport({
+    const result = await getInsomniaV5DataExport({
       workspaceId: workspace._id,
       includePrivateEnvironments: shouldExportPrivateEnvironments,
     });
-    await writeExportedFileToFileSystem(fileName, stringifiedExport);
-    window.main.trackAnalyticsEvent({
-      event: AnalyticsEvent.dataExport,
-      properties: { type: 'yaml', scope: 'environment' },
-    });
+
+    if (result.yaml) {
+      await writeExportedFileToFileSystem(fileName, result.yaml);
+      window.main.trackAnalyticsEvent({
+        event: AnalyticsEvent.dataExport,
+        properties: { type: 'yaml', scope: 'environment' },
+      });
+    }
+
+    showExportSkippedEntitiesToast([{ result }]);
   } catch (err) {
     showError({
       title: 'Export Failed',
@@ -309,6 +339,7 @@ export const exportRequestsToFile = (
       }
 
       let stringifiedExport = '';
+      let exportResult: InsomniaV5ExportResult | null = null;
 
       try {
         switch (selectedFormat) {
@@ -321,13 +352,14 @@ export const exportRequestsToFile = (
           }
 
           case VALUE_YAML: {
-            stringifiedExport = await getInsomniaV5DataExport({
+            exportResult = await getInsomniaV5DataExport({
               workspaceId,
               includePrivateEnvironments: shouldExportPrivateEnvironments,
               requestIds,
               includeCookies,
               includeEnvironments,
             });
+            stringifiedExport = exportResult.yaml;
             break;
           }
 
@@ -335,8 +367,15 @@ export const exportRequestsToFile = (
             throw new Error(`selected export format "${selectedFormat}" is invalid`);
           }
         }
-        await writeExportedFileToFileSystem(fileName, stringifiedExport);
-        window.main.trackAnalyticsEvent({ event: AnalyticsEvent.dataExport, properties: { type: selectedFormat } });
+
+        if (stringifiedExport) {
+          await writeExportedFileToFileSystem(fileName, stringifiedExport);
+          window.main.trackAnalyticsEvent({ event: AnalyticsEvent.dataExport, properties: { type: selectedFormat } });
+        }
+
+        if (exportResult) {
+          showExportSkippedEntitiesToast([{ result: exportResult }]);
+        }
       } catch (err) {
         showError({
           title: 'Export Failed',
@@ -430,15 +469,20 @@ export const exportMcpClientToFile = async (workspace: Workspace) => {
   }
 
   try {
-    const stringifiedExport = await getInsomniaV5DataExport({
+    const result = await getInsomniaV5DataExport({
       workspaceId: workspace._id,
       includePrivateEnvironments: false,
     });
-    await writeExportedFileToFileSystem(fileName, stringifiedExport);
-    window.main.trackAnalyticsEvent({
-      event: AnalyticsEvent.dataExport,
-      properties: { type: 'yaml', scope: 'mcp' },
-    });
+
+    if (result.yaml) {
+      await writeExportedFileToFileSystem(fileName, result.yaml);
+      window.main.trackAnalyticsEvent({
+        event: AnalyticsEvent.dataExport,
+        properties: { type: 'yaml', scope: 'mcp' },
+      });
+    }
+
+    showExportSkippedEntitiesToast([{ result }]);
   } catch (err) {
     showError({
       title: 'Export Failed',
@@ -457,19 +501,24 @@ export async function exportWorkspaceData({
   workspace: Workspace;
   dirPath: string;
   includePrivateEnvironments: boolean;
-}) {
-  const insomniaExport = await getInsomniaV5DataExport({ workspaceId: workspace._id, includePrivateEnvironments });
+}): Promise<ExportOutcome> {
+  const result = await getInsomniaV5DataExport({ workspaceId: workspace._id, includePrivateEnvironments });
 
   try {
-    const workspaceName = workspace.name.replace(/ /g, '-');
-    const filePath = window.path.join(dirPath, `${workspaceName}-${workspace._id}.yaml`);
-    await writeExportedFileToFileSystem(filePath, insomniaExport);
+    // A failed export writes nothing; an empty file would look like a successful export.
+    if (result.yaml) {
+      const workspaceName = workspace.name.replace(/ /g, '-');
+      const filePath = window.path.join(dirPath, `${workspaceName}-${workspace._id}.yaml`);
+      await writeExportedFileToFileSystem(filePath, result.yaml);
+    }
   } catch (error) {
     console.error(error);
   }
+
+  return { workspaceName: workspace.name, result };
 }
 
-export async function exportAllData({ dirPath }: { dirPath: string }): Promise<void> {
+export async function exportAllData({ dirPath }: { dirPath: string }): Promise<ExportOutcome[]> {
   const workspaces = await services.workspace.list();
 
   const baseEnvironments = await services.environment.list({
@@ -487,11 +536,19 @@ export async function exportAllData({ dirPath }: { dirPath: string }): Promise<v
 
   const insomniaExportFolder = window.path.join(dirPath, `insomnia-export.${Date.now()}`);
 
+  const outcomes: ExportOutcome[] = [];
+
   for (const workspace of workspaces) {
-    await exportWorkspaceData({
-      workspace,
-      dirPath: insomniaExportFolder,
-      includePrivateEnvironments,
-    });
+    outcomes.push(
+      await exportWorkspaceData({
+        workspace,
+        dirPath: insomniaExportFolder,
+        includePrivateEnvironments,
+      }),
+    );
   }
+
+  showExportSkippedEntitiesToast(outcomes);
+
+  return outcomes;
 }
