@@ -93,9 +93,6 @@ export const UpgradePlanModal = () => {
       className="fixed top-0 left-0 z-10 flex h-(--visual-viewport-height) w-full items-center justify-center bg-black/30"
     >
       <Modal
-        onOpenChange={isOpen => {
-          !isOpen && handleClose();
-        }}
         className={classnames(
           'flex w-[540px] flex-col rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) p-(--padding-lg) text-(--color-font)',
         )}
