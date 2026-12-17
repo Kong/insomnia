@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
 
 import { isApiError } from 'insomnia-api';
-import { type OAuth2ResponseType, services } from 'insomnia-data';
+import { type OAuth2ResponseType, type OAuth2Token, services } from 'insomnia-data';
 
 import { getKonnectGlobalAuthServer, getOauthRedirectUrl, getProductName } from '~/common/constants';
 import { insomniaFetch } from '~/common/insomnia-fetch';
+import { createSingleFlight } from '~/common/single-flight';
 import { authorizeUserInDefaultBrowser } from '~/main/authorize-user-in-default-browser';
 
 import { deleteSecret, getSecret, setSecret } from '../ipc/secret-storage';
@@ -48,7 +49,6 @@ export type KonnectOAuthLoginResult = { ok: true } | { ok: false; code: KonnectO
 
 const CLIENT_SECRET_STORAGE_KEY = 'konnectDynamicOAuthClient';
 const REQUEST_TIMEOUT_MS = 15_000;
-const EXPIRY_MS = 5000;
 const DYNAMIC_CLIENT_EXPIRY_MS = 60_000;
 const OIDC_CONFIGURATION_CACHE_TTL_MS = 60 * 60 * 1000;
 const REQUIRED_SCOPES = ['openid', 'konnect:read'];
@@ -57,6 +57,8 @@ const REQUIRED_GRANT_TYPES = [GRANT_TYPE_AUTHORIZATION_CODE, GRANT_TYPE_REFRESH]
 const REJECTED_REFRESH_CODES = [INVALID_GRANT_ERROR, INVALID_TOKEN_ERROR, INVALID_CLIENT_ERROR];
 const OAUTH_RESPONSE_TYPE: OAuth2ResponseType = 'code';
 const TOKEN_ENDPOINT_AUTH_METHODS = ['none', 'client_secret_basic', 'client_secret_post'];
+// An OAuth access token within this window of its expiry is treated as stale and refreshed.
+const KONNECT_ACCESS_TOKEN_REFRESH_LEEWAY_MS = 5000;
 type TokenEndpointAuthMethod = (typeof TOKEN_ENDPOINT_AUTH_METHODS)[number];
 
 interface OIDCConfiguration {
@@ -496,20 +498,26 @@ export async function login(organizationId: string): Promise<KonnectOAuthLoginRe
   }
 }
 
-const isFresh = (expiresAt: number | null | undefined) => !expiresAt || expiresAt - Date.now() > EXPIRY_MS;
+const isFresh = (expiresAt: number | null | undefined) =>
+  !expiresAt || expiresAt - Date.now() > KONNECT_ACCESS_TOKEN_REFRESH_LEEWAY_MS;
 
 export interface KonnectOAuthAccessToken {
   accessToken: string;
   expiresAt: number | null;
 }
 
-async function refreshAccessToken(organizationId: string): Promise<KonnectOAuthAccessToken | null> {
-  const token = await services.oAuth2Token.getByParentId(organizationId);
+// rejectedToken is a token the API just answered 401, indicating it is no longer valid.
+async function _getOrRefreshAccessToken(
+  existingToken: OAuth2Token,
+  rejectedToken?: string,
+): Promise<KonnectOAuthAccessToken | null> {
+  const token = existingToken;
+  const organizationId = token.parentId;
   if (!token) {
     return null;
   }
-  // Access token is still valid, return it
-  if (token.accessToken && isFresh(token.expiresAt)) {
+  // Access token is still valid and the API has not rejected it, return it
+  if (token.accessToken && token.accessToken !== rejectedToken && isFresh(token.expiresAt)) {
     return { accessToken: token.accessToken, expiresAt: token.expiresAt };
   }
   if (!token.refreshToken) {
@@ -522,6 +530,7 @@ async function refreshAccessToken(organizationId: string): Promise<KonnectOAuthA
   // Try to refresh the access token using the refresh token
   let tokenResponse: Record<string, any>;
   try {
+    console.log('[Konnect OAuth] Attempting to refresh access token.');
     const config = await discoverOIDCConfiguration();
     tokenResponse = await requestToken(config, client, {
       grant_type: GRANT_TYPE_REFRESH,
@@ -546,8 +555,8 @@ async function refreshAccessToken(organizationId: string): Promise<KonnectOAuthA
         console.log('[Konnect OAuth] Stored client is no longer valid, forgetting stored client.');
         await forgetStoredClient();
       }
-      // The refresh token is no longer valid: drop the stored token and re-run the browser authorization flow.
-      await services.oAuth2Token.remove(token);
+      // The refresh token is no longer valid: re-run the browser authorization flow, which overwrites the stored token.
+      // Keep the stale token until login succeeds so that OAuth stays "configured"
       await performLogin(organizationId);
       const renewed = await services.oAuth2Token.getByParentId(organizationId);
       return renewed?.accessToken ? { accessToken: renewed.accessToken, expiresAt: renewed.expiresAt } : null;
@@ -576,16 +585,27 @@ async function refreshAccessToken(organizationId: string): Promise<KonnectOAuthA
   return updated.accessToken ? { accessToken: updated.accessToken, expiresAt: updated.expiresAt } : null;
 }
 
-const inflightRefreshes = new Map<string, Promise<KonnectOAuthAccessToken | null>>();
+const refreshFlight = createSingleFlight<KonnectOAuthAccessToken | null>();
 
-export function getAccessToken(organizationId: string): Promise<KonnectOAuthAccessToken | null> {
-  const inflight = inflightRefreshes.get(organizationId);
-  if (inflight) {
-    return inflight;
+// rejectedToken is a token the API just answered 401, indicating it is no longer valid.
+export async function getOrRefreshAccessToken(
+  existingToken: OAuth2Token,
+  rejectedToken?: string,
+): Promise<KonnectOAuthAccessToken | null> {
+  const organizationId = existingToken.parentId;
+  // Concurrent callers share one in-flight call per org, so only one refresh runs at a time.
+  const run = () => refreshFlight(organizationId, () => _getOrRefreshAccessToken(existingToken, rejectedToken));
+  const result = await run();
+
+  // For the race condition:
+  // 1. A asks for a token with no rejected token and start the in-flight check. The check reads DB and returns token T.
+  // 2. While the check is still running, B asks for a token with rejectedToken = T. The single flight triggers by A returning T.
+  // 3. We detect that the returned token matches the rejected token, so we run again to get a fresh token.
+  if (rejectedToken && result?.accessToken === rejectedToken) {
+    return run();
   }
-  const promise = refreshAccessToken(organizationId).finally(() => inflightRefreshes.delete(organizationId));
-  inflightRefreshes.set(organizationId, promise);
-  return promise;
+
+  return result;
 }
 
 export type KonnectOAuthTokenState = 'none' | 'valid' | 'expired';

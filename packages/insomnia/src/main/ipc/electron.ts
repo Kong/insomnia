@@ -168,7 +168,7 @@ export type HandleChannels =
   | 'restoreBackup'
   | 'electronStorage.getItem'
   | 'electronStorage.setItem'
-  | 'konnectOAuth.getAccessToken'
+  | 'konnectOAuth.getOrRefreshAccessToken'
   | 'konnectOAuth.getTokenStatus'
   | 'konnectOAuth.login'
   | 'konnectOAuth.logout'

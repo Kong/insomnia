@@ -5,8 +5,8 @@ import { mainDatabase } from '../../database.main';
 import {
   clearOIDCConfigurationCache,
   discoverOIDCConfiguration,
-  getAccessToken,
   getDiscoveryUrl,
+  getOrRefreshAccessToken,
   getTokenStatus,
   login,
   logout,
@@ -410,7 +410,7 @@ describe('login', () => {
   });
 });
 
-describe('getAccessToken', () => {
+describe('getOrRefreshAccessToken', () => {
   const seedClient = (client: Record<string, unknown> = {}) =>
     secrets.set(
       'konnectDynamicOAuthClient',
@@ -427,15 +427,16 @@ describe('getAccessToken', () => {
     const token = await services.oAuth2Token.getOrCreateByParentId(ORG_ID);
     await services.oAuth2Token.update(token, patch);
   };
-
-  it('returns null when nothing is stored', async () => {
-    expect(await getAccessToken(ORG_ID)).toBeNull();
-  });
+  // getOrRefreshAccessToken takes the stored token, so read it from the DB like the caller does.
+  const refreshStoredToken = async (rejectedToken?: string) => {
+    const token = await services.oAuth2Token.getByParentId(ORG_ID);
+    return getOrRefreshAccessToken(token!, rejectedToken);
+  };
 
   it('returns a still-valid token without calling the network', async () => {
     const expiresAt = Date.now() + 3_600_000;
     await seedToken({ accessToken: 'valid', refreshToken: 'r', expiresAt });
-    expect(await getAccessToken(ORG_ID)).toEqual({ accessToken: 'valid', expiresAt });
+    expect(await refreshStoredToken()).toEqual({ accessToken: 'valid', expiresAt });
     expect(calls).toHaveLength(0);
   });
 
@@ -444,7 +445,7 @@ describe('getAccessToken', () => {
     await seedToken({ accessToken: 'old', refreshToken: 'refresh-1', expiresAt: Date.now() - 1000 });
     routes[discoveryDocument.token_endpoint] = () => ({ body: { access_token: 'new', expires_in: 3600 } });
 
-    expect((await getAccessToken(ORG_ID))?.accessToken).toBe('new');
+    expect((await refreshStoredToken())?.accessToken).toBe('new');
 
     expect(bodyOf(callsTo(discoveryDocument.token_endpoint)[0].init)).toMatchObject({
       grant_type: 'refresh_token',
@@ -465,7 +466,7 @@ describe('getAccessToken', () => {
     });
     routes[discoveryDocument.token_endpoint] = () => ({ body: { access_token: 'new', expires_in: 3600 } });
 
-    expect((await getAccessToken(ORG_ID))?.accessToken).toBe('new');
+    expect((await refreshStoredToken())?.accessToken).toBe('new');
 
     const { init } = callsTo(discoveryDocument.token_endpoint)[0];
     expect((init?.headers as Record<string, string>).Authorization).toBe(
@@ -485,7 +486,7 @@ describe('getAccessToken', () => {
     });
     routes[discoveryDocument.token_endpoint] = () => ({ body: { access_token: 'new', expires_in: 3600 } });
 
-    expect((await getAccessToken(ORG_ID))?.accessToken).toBe('new');
+    expect((await refreshStoredToken())?.accessToken).toBe('new');
 
     const { init } = callsTo(discoveryDocument.token_endpoint)[0];
     expect((init?.headers as Record<string, string>).Authorization).toBeUndefined();
@@ -499,7 +500,7 @@ describe('getAccessToken', () => {
     );
     await seedToken({ accessToken: 'old', refreshToken: 'refresh-1', expiresAt: Date.now() - 1000 });
 
-    expect(await getAccessToken(ORG_ID)).toBeNull();
+    expect(await refreshStoredToken()).toBeNull();
     expect(calls).toHaveLength(0);
   });
 
@@ -509,7 +510,7 @@ describe('getAccessToken', () => {
     routes[discoveryDocument.token_endpoint] = () => ({
       body: { access_token: 'new', refresh_token: 'refresh-2', expires_in: 3600 },
     });
-    await getAccessToken(ORG_ID);
+    await refreshStoredToken();
     expect((await services.oAuth2Token.getByParentId(ORG_ID))?.refreshToken).toBe('refresh-2');
   });
 
@@ -518,10 +519,61 @@ describe('getAccessToken', () => {
     await seedToken({ accessToken: 'old', refreshToken: 'refresh-1', expiresAt: Date.now() - 1000 });
     routes[discoveryDocument.token_endpoint] = () => ({ body: { access_token: 'new', expires_in: 3600 } });
 
-    const results = await Promise.all([getAccessToken(ORG_ID), getAccessToken(ORG_ID), getAccessToken(ORG_ID)]);
+    const results = await Promise.all([
+      refreshStoredToken(),
+      refreshStoredToken(),
+      refreshStoredToken(),
+    ]);
 
     expect(results.every(r => r?.accessToken === 'new')).toBe(true);
     expect(callsTo(discoveryDocument.token_endpoint)).toHaveLength(1);
+  });
+
+  describe('with a token the API rejected', () => {
+    const seedValidToken = (accessToken: string) =>
+      seedToken({ accessToken, refreshToken: 'refresh-1', expiresAt: Date.now() + 3_600_000 });
+
+    it('refreshes it even though it has not expired', async () => {
+      seedClient();
+      await seedValidToken('rejected');
+      routes[discoveryDocument.token_endpoint] = () => ({ body: { access_token: 'new', expires_in: 3600 } });
+
+      expect((await refreshStoredToken('rejected'))?.accessToken).toBe('new');
+      expect(callsTo(discoveryDocument.token_endpoint)).toHaveLength(1);
+    });
+
+    it('returns the replacement without refreshing again when it was already replaced', async () => {
+      await seedValidToken('replacement');
+
+      expect((await refreshStoredToken('rejected'))?.accessToken).toBe('replacement');
+      expect(calls).toHaveLength(0);
+    });
+
+    it('shares one refresh between concurrent callers that were all rejected', async () => {
+      seedClient();
+      await seedValidToken('rejected');
+      routes[discoveryDocument.token_endpoint] = () => ({ body: { access_token: 'new', expires_in: 3600 } });
+
+      const results = await Promise.all([1, 2, 3].map(() => refreshStoredToken('rejected')));
+
+      expect(results.every(r => r?.accessToken === 'new')).toBe(true);
+      expect(callsTo(discoveryDocument.token_endpoint)).toHaveLength(1);
+    });
+
+    it('refreshes for a rejected caller that joined a call started before the rejection', async () => {
+      seedClient();
+      await seedValidToken('rejected');
+      routes[discoveryDocument.token_endpoint] = () => ({ body: { access_token: 'new', expires_in: 3600 } });
+
+      const [plain, rejected] = await Promise.all([
+        refreshStoredToken(),
+        refreshStoredToken('rejected'),
+      ]);
+
+      expect(plain?.accessToken).toBe('rejected');
+      expect(rejected?.accessToken).toBe('new');
+      expect(callsTo(discoveryDocument.token_endpoint)).toHaveLength(1);
+    });
   });
 
   it('signs in again with the browser when the refresh token is rejected', async () => {
@@ -532,7 +584,7 @@ describe('getAccessToken', () => {
         ? { status: 400, body: { error: 'invalid_grant' } }
         : { body: { access_token: 'access-2', refresh_token: 'refresh-2', expires_in: 3600 } };
 
-    expect((await getAccessToken(ORG_ID))?.accessToken).toBe('access-2');
+    expect((await refreshStoredToken())?.accessToken).toBe('access-2');
     expect(await services.oAuth2Token.getByParentId(ORG_ID)).toMatchObject({
       accessToken: 'access-2',
       refreshToken: 'refresh-2',
@@ -547,20 +599,21 @@ describe('getAccessToken', () => {
         ? { status: 401, body: { error: 'invalid_client' } }
         : { body: { access_token: 'access-2', refresh_token: 'refresh-2', expires_in: 3600 } };
 
-    expect((await getAccessToken(ORG_ID))?.accessToken).toBe('access-2');
+    expect((await refreshStoredToken())?.accessToken).toBe('access-2');
 
     expect(callsTo(discoveryDocument.registration_endpoint)).toHaveLength(1);
     expect(JSON.parse(secrets.get('konnectDynamicOAuthClient')!).clientId).toBe('client-1');
   });
 
-  it('drops the rejected token and surfaces the error when signing in again fails', async () => {
+  it('keeps the rejected token and surfaces the error when signing in again fails', async () => {
     seedClient();
     await seedToken({ accessToken: 'old', refreshToken: 'revoked', expiresAt: Date.now() - 1000 });
     routes[discoveryDocument.token_endpoint] = () => ({ status: 400, body: { error: 'invalid_grant' } });
     browser.respond = () => new Error('Canceled by user.');
 
-    await expect(getAccessToken(ORG_ID)).rejects.toMatchObject({ code: 'cancelled' });
-    expect(await services.oAuth2Token.getByParentId(ORG_ID)).toBeFalsy();
+    await expect(refreshStoredToken()).rejects.toMatchObject({ code: 'cancelled' });
+    // The stale token stays so OAuth is still treated as configured and does not fall back to a PAT.
+    expect((await services.oAuth2Token.getByParentId(ORG_ID))?.refreshToken).toBe('revoked');
   });
 
   it('keeps the token and throws on a transient failure', async () => {
@@ -568,7 +621,7 @@ describe('getAccessToken', () => {
     await seedToken({ accessToken: 'old', refreshToken: 'refresh-1', expiresAt: Date.now() - 1000 });
     routes[discoveryDocument.token_endpoint] = () => ({ status: 503 });
 
-    await expect(getAccessToken(ORG_ID)).rejects.toMatchObject({ code: 'refresh_failed' });
+    await expect(refreshStoredToken()).rejects.toMatchObject({ code: 'refresh_failed' });
     expect((await services.oAuth2Token.getByParentId(ORG_ID))?.refreshToken).toBe('refresh-1');
   });
 });
