@@ -7,6 +7,14 @@ import { useCallback } from 'react';
 import { exampleKeys } from '~/common/app-data';
 import { showError } from '~/ui/components/modals';
 import { useDBQueryClient } from '~/ui/context/app/insomnia-app-data-context';
+import {
+  type ExampleCreatedSource,
+  type ExamplePromotedSource,
+  trackExampleCreated,
+  trackExampleDeleted,
+  trackExampleDuplicated,
+  trackExamplePromotedToRequest,
+} from '~/ui/utils/example-telemetry';
 
 import { useDBMutation } from './use-mutations';
 
@@ -19,12 +27,21 @@ export interface UpdateExampleVariables {
 /** Variables accepted by `useDeleteExample().mutate`. */
 export interface DeleteExampleVariables {
   exampleId: string;
+  analytics?: {
+    projectId: string;
+    collectionId: string;
+    requestId?: string;
+  };
 }
 
 /** Variables accepted by `useDuplicateExample().mutate`. */
 export interface DuplicateExampleVariables {
   exampleId: string;
   name?: string;
+  analytics?: {
+    projectId: string;
+    collectionId: string;
+  };
 }
 
 /** Variables accepted by `useCreateExample().mutate`. */
@@ -33,12 +50,24 @@ export interface CreateExampleVariables {
   name?: string;
   request?: Partial<ExampleRequest>;
   response?: Partial<ExampleResponse>;
+  analytics?: {
+    projectId: string;
+    collectionId: string;
+    source: ExampleCreatedSource;
+    hasSensitiveHeaders?: boolean;
+    isNonUtf8Body?: boolean;
+  };
 }
 
 /** Variables accepted by `useCreateRequestFromExample().mutate`. */
 export interface CreateRequestFromExampleVariables {
   exampleId: string;
   parentId: string;
+  analytics?: {
+    projectId: string;
+    collectionId: string;
+    source: ExamplePromotedSource;
+  };
 }
 
 // The default name mirrors the HTTP reason phrases used across the app
@@ -89,8 +118,11 @@ export const useDeleteExample = (): UseMutationResult<string, Error, DeleteExamp
   useDBMutation({
     mutationKey: ['example', 'delete'],
     scope: { id: 'example' },
-    mutationFn: async ({ exampleId }: DeleteExampleVariables) => {
+    mutationFn: async ({ exampleId, analytics }: DeleteExampleVariables) => {
       await services.example.remove(exampleId);
+      if (analytics) {
+        trackExampleDeleted({ ...analytics, exampleId });
+      }
       return exampleId;
     },
     onError: error => showError({ error }),
@@ -100,8 +132,13 @@ export const useDuplicateExample = (): UseMutationResult<Example, Error, Duplica
   useDBMutation({
     mutationKey: ['example', 'duplicate'],
     scope: { id: 'example' },
-    mutationFn: ({ exampleId, name }: DuplicateExampleVariables) =>
-      services.example.duplicate(exampleId, name ? { name } : {}),
+    mutationFn: async ({ exampleId, name, analytics }: DuplicateExampleVariables) => {
+      const example = await services.example.duplicate(exampleId, name ? { name } : {});
+      if (analytics) {
+        trackExampleDuplicated({ ...analytics, exampleId: example._id, requestId: example.parentId });
+      }
+      return example;
+    },
     onError: error => showError({ error }),
   });
 
@@ -114,14 +151,19 @@ export const useCreateExample = (): UseMutationResult<Example, Error, CreateExam
   useDBMutation({
     mutationKey: ['example', 'create'],
     scope: { id: 'example' },
-    mutationFn: ({ requestId, name, request, response }: CreateExampleVariables) =>
-      services.example.createFromRequest(requestId, {
+    mutationFn: async ({ requestId, name, request, response, analytics }: CreateExampleVariables) => {
+      const example = await services.example.createFromRequest(requestId, {
         name:
           name ??
           buildExampleName({ statusCode: response?.statusCode ?? 200, statusMessage: response?.statusMessage ?? '' }),
         request,
         response,
-      }),
+      });
+      if (analytics) {
+        trackExampleCreated(example, analytics);
+      }
+      return example;
+    },
     onError: error => showError({ error }),
   });
 
@@ -134,7 +176,12 @@ export const useCreateRequestFromExample = (): UseMutationResult<Request, Error,
   useDBMutation({
     mutationKey: ['example', 'create-request'],
     scope: { id: 'example' },
-    mutationFn: ({ exampleId, parentId }: CreateRequestFromExampleVariables) =>
-      services.request.createFromExample(exampleId, parentId),
+    mutationFn: async ({ exampleId, parentId, analytics }: CreateRequestFromExampleVariables) => {
+      const request = await services.request.createFromExample(exampleId, parentId);
+      if (analytics) {
+        trackExamplePromotedToRequest(request, { ...analytics, exampleId });
+      }
+      return request;
+    },
     onError: error => showError({ error }),
   });

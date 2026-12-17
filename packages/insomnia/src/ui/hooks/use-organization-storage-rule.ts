@@ -4,9 +4,8 @@ import { useParams } from 'react-router';
 
 import { DEFAULT_STORAGE_RULES, fetchAndCacheOrganizationStorageRule } from '~/common/organization-storage-rules';
 import { useServerDataQueryClient } from '~/ui/context/app/server-data-context';
+import { organizationServerKeys } from '~/ui/hooks/data/organization-server-keys';
 import { useServerQuery } from '~/ui/hooks/use-query';
-
-const organizationStorageRuleKey = (organizationId: string) => ['organization-storage-rule', organizationId] as const;
 
 /**
  * @param organizationIdParam optional explicit organization ID; defaults to the
@@ -23,7 +22,7 @@ export function useOrganizationStorageRule(organizationIdParam?: string): Storag
   const organizationId = organizationIdParam ?? params.organizationId ?? '';
 
   const { data } = useServerQuery({
-    queryKey: organizationStorageRuleKey(organizationId),
+    queryKey: organizationServerKeys.storageRule(organizationId),
     queryFn: () => fetchAndCacheOrganizationStorageRule(organizationId, true),
     enabled: !!organizationId,
   });
@@ -35,7 +34,8 @@ export function useOrganizationStorageRule(organizationIdParam?: string): Storag
 export function useInvalidateOrganizationStorageRule() {
   const queryClient = useServerDataQueryClient();
   return useCallback(
-    (organizationId: string) => queryClient.invalidateQueries({ queryKey: organizationStorageRuleKey(organizationId) }),
+    (organizationId: string) =>
+      queryClient.invalidateQueries({ queryKey: organizationServerKeys.storageRule(organizationId) }),
     [queryClient],
   );
 }

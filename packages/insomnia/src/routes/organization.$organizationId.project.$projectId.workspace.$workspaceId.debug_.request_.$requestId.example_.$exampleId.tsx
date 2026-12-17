@@ -46,7 +46,9 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
 }
 
 const ExampleRoute = () => {
-  const { requestId, exampleId } = useParams() as {
+  const { projectId, workspaceId, requestId, exampleId } = useParams() as {
+    projectId: string;
+    workspaceId: string;
     requestId: string;
     exampleId: string;
   };
@@ -72,6 +74,7 @@ const ExampleRoute = () => {
   const { state: tryItState, run: runTryExample } = useTryExample({
     exampleId,
     requestId,
+    analytics: { projectId, collectionId: workspaceId },
   });
   const tryItResult = tryItState?.result ?? null;
   const isSending = Boolean(tryItState?.isPending);

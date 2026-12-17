@@ -10,6 +10,7 @@ import {
 } from 'insomnia-data/common';
 import { useEffect, useState } from 'react';
 import { Button, Tab, TabList, TabPanel, Tabs } from 'react-aria-components';
+import { useParams } from 'react-router';
 
 import { bodyBufferToUtf8 } from '~/common/utils/utf8-bytes';
 import { cancelRequestById } from '~/network/cancellation.renderer';
@@ -30,6 +31,7 @@ import { useExampleEditorContext } from '~/ui/context/example-editor-context';
 import type { ExampleTryResult } from '~/ui/hooks/use-example-try-it';
 import { useExecutionState } from '~/ui/hooks/use-execution-state';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
+import { trackExampleResponseApplied } from '~/ui/utils/example-telemetry';
 
 const { MAX_EXAMPLE_RESPONSE_BODY_BYTES, isExampleResponseBodyWithinLimit } = models.example;
 
@@ -41,6 +43,7 @@ interface ExampleResponsePaneProps {
 
 export const ExampleResponsePane = ({ tryItResult, isSending }: ExampleResponsePaneProps) => {
   const { exampleId, response, patchExampleResponse } = useExampleEditorContext()!;
+  const { projectId, workspaceId } = useParams() as { projectId: string; workspaceId: string };
   const { settings } = useRootLoaderData()!;
   const [view, setView] = useState<'canned' | 'actual'>('canned');
   const [previewMode, setPreviewMode] = useState<PreviewMode>(PREVIEW_MODE_FRIENDLY);
@@ -112,10 +115,10 @@ export const ExampleResponsePane = ({ tryItResult, isSending }: ExampleResponseP
     if (!tryItResult || tryItResult.response.error) {
       return;
     }
-    const response = tryItResult.response;
+    const actualResponse = tryItResult.response;
     // Reject from the metadata first: reading a multi-hundred-MB body only to report the limit
     // would freeze the renderer.
-    const responseBytes = Math.max(response.bytesContent, response.bytesRead);
+    const responseBytes = Math.max(actualResponse.bytesContent, actualResponse.bytesRead);
     if (responseBytes > models.example.MAX_EXAMPLE_RESPONSE_BODY_BYTES) {
       showError(
         new Error(
@@ -125,7 +128,7 @@ export const ExampleResponsePane = ({ tryItResult, isSending }: ExampleResponseP
       return;
     }
     try {
-      const bodyBuffer = await services.helpers.getResponseBodyBuffer(response);
+      const bodyBuffer = await services.helpers.getResponseBodyBuffer(actualResponse);
       // Same rule as saving a live response: force-decoding a binary body would silently
       // mojibake the stored example.
       if (typeof bodyBuffer !== 'string' && bodyBuffer !== undefined) {
@@ -142,14 +145,19 @@ export const ExampleResponsePane = ({ tryItResult, isSending }: ExampleResponseP
         return;
       }
       patchExampleResponse({
-        statusCode: response.statusCode,
-        statusMessage: response.statusMessage,
+        statusCode: actualResponse.statusCode,
+        statusMessage: actualResponse.statusMessage,
         // Same rule as saving a live response: session state must not be
         // stored in (or replayed from) a canned example.
-        headers: response.headers
+        headers: actualResponse.headers
           .filter(header => !models.example.EXAMPLE_RESPONSE_HEADER_DENYLIST.includes(header.name.toLowerCase()))
           .map(header => ({ name: header.name, value: header.value })),
         body,
+      });
+      trackExampleResponseApplied(response, actualResponse, body, {
+        projectId,
+        collectionId: workspaceId,
+        exampleId,
       });
       setView('canned');
     } catch (err) {

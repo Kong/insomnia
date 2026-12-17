@@ -1,5 +1,6 @@
 import type { ServiceError, StatusObject } from '@grpc/grpc-js';
 
+import type { GrpcMetadataEntry } from '~/common/network/grpc-metadata';
 import type { GrpcMethodInfo } from '~/main/ipc/grpc';
 
 const GRPC_CONNECTION_ERROR_STRINGS = {
@@ -76,4 +77,8 @@ export interface GrpcRequestState {
   status?: StatusObject;
   error?: ServiceError;
   methods: GrpcMethodInfo[];
+  /** Initial metadata entries as the main process reports them. */
+  responseHeaders?: GrpcMetadataEntry[];
+  /** Trailing metadata entries as the main process reports them. */
+  trailerHeaders?: GrpcMetadataEntry[];
 }

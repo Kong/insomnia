@@ -14,8 +14,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const testState = vi.hoisted(() => ({
   showError: vi.fn(),
+  trackAnalyticsEvent: vi.fn(),
   queryClient: null as QueryClient | null,
 }));
+
+window.main = { trackAnalyticsEvent: testState.trackAnalyticsEvent } as unknown as typeof window.main;
 
 vi.mock('~/ui/components/modals', () => ({
   showError: testState.showError,
@@ -87,6 +90,7 @@ describe('use-example-mutations', () => {
 
     testState.queryClient = new QueryClient();
     testState.showError.mockClear();
+    testState.trackAnalyticsEvent.mockClear();
   });
 
   it('names the example after its status', async () => {
@@ -107,10 +111,22 @@ describe('use-example-mutations', () => {
     const hook = renderHook(useDeleteExample);
 
     act(() => {
-      hook.result.mutate({ exampleId: example._id });
+      hook.result.mutate({
+        exampleId: example._id,
+        analytics: { projectId: 'prj_test', collectionId: 'wrk_test', requestId },
+      });
     });
     await settle();
 
+    expect(testState.trackAnalyticsEvent).toHaveBeenCalledWith({
+      event: 'Example Deleted',
+      properties: {
+        project_id: 'prj_test',
+        collection_id: 'wrk_test',
+        request_id: requestId,
+        example_id: example._id,
+      },
+    });
     expect(await services.example.getById(example._id)).toBeUndefined();
     hook.unmount();
   });

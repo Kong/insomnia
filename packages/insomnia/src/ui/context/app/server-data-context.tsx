@@ -1,16 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React, { createContext, type PropsWithChildren, useContext, useState } from 'react';
 
-// Cache client dedicated to server-backed (network) queries. Unlike the local
-// database cache (AppDataCacheProvider), freshness here is pull-based: queries
-// refetch when their key changes (e.g. switching organization) rather than
-// being pushed updates from `db.changes`. Network-appropriate defaults live
-// here so future server queries inherit them.
-//
-// A short default `staleTime` dedupes bursts of observer mounts on the same key (e.g. a hook read by
-// every editor), which would otherwise each trigger a refetch. It does not delay refreshes driven by
-// a key change (a new key has no data) or by `invalidateQueries`. A query that must refetch on every
-// mount opts in with `staleTime: 0`.
+// Cache client dedicated to server-backed (network) queries. Unlike AppDataCacheProvider, which
+// db.changes keeps up to date, this cache is refreshed by explicit invalidation (SSE handlers and
+// mutations call invalidateQueries). The default `staleTime` keeps a hook read by many components
+// from refetching on each mount. See "Server data freshness" in AGENTS.md.
 const SERVER_DATA_DEFAULT_STALE_TIME_MS = 60 * 1000;
 
 const createServerDataQueryClient = () =>

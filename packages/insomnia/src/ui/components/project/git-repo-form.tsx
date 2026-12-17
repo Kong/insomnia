@@ -25,6 +25,7 @@ import { Input } from '~/ui/components/base/input';
 import { MiddleTruncate } from '~/ui/components/base/middle-truncate';
 import { GitOauthAuthBanner } from '~/ui/components/git/git-oauth-auth-banner';
 import { GitCredentialSetup } from '~/ui/components/git-credentials/credential-setup';
+import { AzureDevOpsUrlHint, NativeCredentialHint } from '~/ui/components/git-credentials/git-credential-hints';
 import {
   type GitRemoteBranchesStatus,
   GitRemoteBranchSelect,
@@ -265,6 +266,7 @@ export const GitRepoForm: FC<Props> = ({
                 </Button>
               </div>
             </Popover>
+            {selectedCredential?.provider === 'native' && <NativeCredentialHint />}
           </Select>
           {sharedProject && !isCredentialInvalid && sharedRepoStatus === 'success' && (
             <span className="flex items-center gap-1.5 text-xs text-(--color-success)">
@@ -387,6 +389,7 @@ export const GitRepoForm: FC<Props> = ({
                   }}
                 />
               )}
+              {!selectedProvider.supportsFetchRepos && <AzureDevOpsUrlHint uri={projectData.uri || ''} />}
             </div>
           )}
 

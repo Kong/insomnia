@@ -5,6 +5,7 @@ import { Heading } from 'react-aria-components';
 import { useParams } from 'react-router';
 
 import { useGitCredentials } from '~/ui/hooks/use-git-credentials';
+import { useKonnectOAuthConnected } from '~/ui/hooks/use-konnect-oauth-connected';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 import { ProjectCreateForm } from '../project/project-create-form';
@@ -16,6 +17,7 @@ interface Props {
 export const NoProjectView: FC<Props> = ({ storageRules }) => {
   const { organizationId } = useParams() as { organizationId: string };
   const { settings } = useRootLoaderData()!;
+  const hasKonnectOAuth = useKonnectOAuthConnected();
   const { credentials, providers } = useGitCredentials();
 
   // Konnect projects come exclusively from sync, so there is nothing for the user to create here.
@@ -25,9 +27,9 @@ export const NoProjectView: FC<Props> = ({ storageRules }) => {
         <span className="text-xl font-semibold">No control planes synced yet</span>
         <span className="max-w-md text-(--hl)">
           Projects here mirror your Konnect control planes.
-          {settings.hasKonnectPat
+          {settings.hasKonnectPat || hasKonnectOAuth
             ? ' Sync from Konnect to pull them in.'
-            : ' Connect a Konnect personal access token from the sidebar to get started.'}
+            : ' Connect to Konnect from the sidebar to get started.'}
         </span>
       </div>
     );
