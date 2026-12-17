@@ -12,6 +12,9 @@ export const canDuplicate = true;
 
 export const canSync = false;
 
+// Kept when set, but not added to existing certificates by init()
+export const optionalKeys: (keyof ClientCertificate)[] = ['name'];
+
 // Temporary: replaced by `encrypted()` field marks once this model is migrated to a Zod schema
 export const encryptedFields = ['passphrase', 'cert', 'key', 'pfx'];
 

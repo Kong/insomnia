@@ -25,6 +25,7 @@ import { useCACertUpdateActionFetcher } from '~/routes/organization.$organizatio
 import { useClientCertDeleteActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.clientcert.delete';
 import { useClientCertNewActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.clientcert.new';
 import { useClientCertUpdateActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.clientcert.update';
+import { EditableInput } from '~/ui/components/editable-input';
 import { Tooltip } from '~/ui/components/tooltip';
 
 import { useWorkspaceLoaderData } from '../../../routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
@@ -95,12 +96,25 @@ const AddClientCertificateModal = ({ onClose }: { onClose: () => void }) => {
                       workspaceId,
                       patch: {
                         ...certificate,
+                        name: String(certificate.name ?? '').trim(),
                         isPrivate: certificate.isPrivate === 'on',
                       },
                     });
                   }}
                 >
                   <Input name="parentId" type="text" value={workspaceId} readOnly className="hidden" />
+                  <Label className="flex flex-col gap-1" aria-label="Name">
+                    <span className="text-sm">
+                      Name <span className="text-(--hl)">(optional)</span>
+                    </span>
+                    <Input
+                      name="name"
+                      type="text"
+                      placeholder="My staging certificate"
+                      data-testid="client-certificate-name-input"
+                      className="w-full rounded-xs border border-solid border-(--hl-sm) bg-(--color-bg) py-1 pr-7 pl-2 text-(--color-font) transition-colors focus:ring-1 focus:ring-(--hl-md) focus:outline-hidden"
+                    />
+                  </Label>
                   <Label className="flex flex-col gap-1" aria-label="Host">
                     <span className="text-sm">Host</span>
                     <Input
@@ -249,6 +263,7 @@ const ClientCertificateGridListItem = ({ certificate }: { certificate: ClientCer
   };
   const updateClientCertificateFetcher = useClientCertUpdateActionFetcher();
   const deleteClientCertificateFetcher = useClientCertDeleteActionFetcher();
+  const [isEditingName, setIsEditingName] = useState(false);
 
   return (
     <GridListItem className="flex flex-col items-center justify-between gap-2 p-4 outline-hidden ring-inset focus:ring-1 focus:ring-(--hl-md)">
@@ -263,7 +278,42 @@ const ClientCertificateGridListItem = ({ certificate }: { certificate: ClientCer
             <Icon icon="key" />
           </Tooltip>
         )}
-        <div className="flex-1 truncate text-sm text-(--color-font)">{certificate.host}</div>
+        <div className="flex min-w-0 flex-1 flex-col">
+          {certificate.name || isEditingName ? (
+            <EditableInput
+              value={certificate.name ?? ''}
+              editable={isEditingName}
+              onEditableChange={setIsEditingName}
+              ariaLabel="Client certificate name"
+              className="px-1 text-sm text-(--color-font)"
+              onSubmit={value => {
+                const name = value.trim();
+                if (name === (certificate.name ?? '')) {
+                  return;
+                }
+                updateClientCertificateFetcher.submit({
+                  organizationId,
+                  projectId,
+                  workspaceId,
+                  patch: {
+                    ...certificate,
+                    name,
+                  },
+                });
+              }}
+            />
+          ) : (
+            <Button
+              onPress={() => setIsEditingName(true)}
+              className="self-start rounded-xs px-1 text-sm text-(--hl) italic transition-all hover:bg-(--hl-xs) focus:ring-1 focus:ring-(--hl-md) focus:outline-hidden"
+            >
+              Add name
+            </Button>
+          )}
+          <div className="truncate px-1 text-xs text-(--hl)" data-testid="client-certificate-host">
+            {certificate.host}
+          </div>
+        </div>
         {certificate.passphrase && (
           <div className="flex items-center gap-2 truncate">
             <span className="text-sm">{'Password:'}</span>
