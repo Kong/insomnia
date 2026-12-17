@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-import { allowUpdatesInDev, isDevelopment, type UpdateStatus } from '../../common/constants';
+import { areUpdatesDisabledInDev, type UpdateStatus } from '../../common/constants';
 import { Icon } from './icon';
 import { showToast } from './toast-notification';
 import { Tooltip } from './tooltip';
@@ -33,7 +33,7 @@ export const CheckForUpdatesButton = () => {
     return () => clearTimeout(fallbackRef.current);
   }, [status]);
 
-  const updatesDisabledInDev = isDevelopment() && !allowUpdatesInDev();
+  const updatesDisabledInDev = areUpdatesDisabledInDev();
   const isBusy = status === 'checking' || status === 'downloading';
   const isReadyToRestart = status === 'readyToRestart';
 

@@ -12,7 +12,12 @@ import { invariant } from '~/common/utils/invariant';
 
 import appConfig from '../../config/config.json';
 import packageJSON from '../../package.json';
-import { CHECK_FOR_UPDATES_INTERVAL, isDevelopment, type UpdateStatus } from '../common/constants';
+import {
+  areUpdatesDisabledInDev,
+  CHECK_FOR_UPDATES_INTERVAL,
+  isDevelopment,
+  type UpdateStatus,
+} from '../common/constants';
 import { ipcMainOn } from './ipc/electron';
 
 const isUpdateSupported = () => {
@@ -43,6 +48,9 @@ const isUpdateSupported = () => {
 
 export const getUpdatesBaseURL = process.env.INSOMNIA_UPDATES_URL || 'https://updates.insomnia.rest';
 export const getUpdateUrl = (updateChannel: string): string | null => {
+  if (areUpdatesDisabledInDev()) {
+    return null;
+  }
   const fullUrl = new URL(
     process.platform === 'win32' ? getUpdatesBaseURL + '/updates/win' : getUpdatesBaseURL + '/builds/check/mac',
   );

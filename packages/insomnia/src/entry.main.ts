@@ -25,8 +25,9 @@ import { initRuntime } from '~/runtimes';
 import { nodeRuntime } from '~/runtimes/runtime.node';
 
 import { userDataFolder } from '../config/config.json';
+import { getDeepLinkArgs } from './common/cli-args';
 import { configureV3ClientDefaults } from './common/configure-v3-client';
-import { getAppVersion, getProductName, isDevelopment } from './common/constants';
+import { areUpdatesDisabledInDev, getAppVersion, getProductName, isDevelopment } from './common/constants';
 import { AnalyticsEvent, trackAnalyticsEvent } from './main/analytics';
 import { registerInsomniaProtocols } from './main/api.protocol';
 import { backupIfNewerVersionAvailable } from './main/backup';
@@ -273,7 +274,7 @@ const _launchApp = async () => {
   // Handle URLs sent via command line args
   ipcMainOnce('halfSecondAfterAppStart', async () => {
     console.log('[main] Window ready, handling command line arguments', process.argv);
-    const args = process.argv.slice(1).filter(a => a !== '.');
+    const args = getDeepLinkArgs(process.argv, app.isPackaged);
     console.log('[main] Check args and create windows', args);
     if (args.length) {
       window = windowUtils.createWindowsAndReturnMain();
@@ -282,8 +283,9 @@ const _launchApp = async () => {
       window.webContents.send('shell:open', folderDeepLink || args.join(','));
     }
   });
-  // Disable deep linking in playwright e2e tests in order to run multiple tests in parallel
-  if (!process.env.PLAYWRIGHT_TEST) {
+  // Playwright disables single-instance/deep-link handling so tests can run in parallel.
+  // Tests that exercise it opt back in with a per-test data path.
+  if (!process.env.PLAYWRIGHT_TEST || process.env.PLAYWRIGHT_TEST_DEEP_LINKS === 'true') {
     // Deep linking logic - https://www.electronjs.org/docs/latest/tutorial/launch-app-from-url-in-another-app
     const gotTheLock = app.requestSingleInstanceLock();
     if (!gotTheLock) {
@@ -300,7 +302,10 @@ const _launchApp = async () => {
           }
           window.focus();
         }
-        const lastArg = args.slice(-1).join(',');
+        const lastArg = getDeepLinkArgs(args, app.isPackaged).slice(-1).join(',');
+        if (!lastArg) {
+          return;
+        }
         console.log('[main] Open Deep Link URL sent from second instance', lastArg);
         const folderDeepLink = await toOpenFolderDeepLink(lastArg);
         window.webContents.send('shell:open', folderDeepLink || lastArg);
@@ -454,7 +459,7 @@ async function _trackStats() {
 
     const firstLaunch = launches === 1;
     const justUpdated = !firstLaunch && currentVersion !== lastVersion;
-    if (!justUpdated || !currentVersion) {
+    if (!justUpdated || !currentVersion || areUpdatesDisabledInDev()) {
       return;
     }
     console.log('[main] App update detected', currentVersion, lastVersion);

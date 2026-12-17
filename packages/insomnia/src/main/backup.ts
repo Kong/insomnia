@@ -13,12 +13,11 @@ import { assertPathWithinDir } from './safe-fs-write';
 export async function backupIfNewerVersionAvailable() {
   try {
     const settings = await services.settings.get();
-    console.log('[main] Checking for newer version than', version);
     const url = getUpdateUrl(settings.updateChannel);
     if (!url) {
-      console.log('[main] Update URL not found, skipping backup check');
       return;
     }
+    console.log('[main] Checking for newer version than', version);
     const response = await electron.net.fetch(url, {
       method: 'GET',
       headers: new Headers({
