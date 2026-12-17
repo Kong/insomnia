@@ -2,26 +2,12 @@ import type { ResponseHeader } from 'insomnia-data';
 
 import { buildAclPluginEntry, MAX_ACL_ERROR_BODY_BYTES } from './acl';
 import { buildCorsPluginEntry } from './cors';
-import type { ResponsePluginEntry, ResponsePluginEntryId } from './headers';
+import type { ResponsePluginEntry, ResponsePluginEntryId, ResponsePluginEntrySource } from './headers';
+import { RESPONSE_PLUGIN_IDS, RESPONSE_PLUGINS_BY_PROTOCOL } from './protocol-plugins';
 import { buildRateLimitPluginEntry } from './rate-limiting';
 
-export { MAX_ACL_ERROR_BODY_BYTES };
-export type { ResponsePluginEntry };
-
-/** Plugin ids the pane can detect, in display order. */
-export const RESPONSE_PLUGIN_IDS: readonly ResponsePluginEntryId[] = ['rate-limiting', 'cors', 'acl'];
-
-/**
- * Plugin ids that can run on each protocol the pane supports
- * (https://developer.konghq.com/gateway/entities/plugin/). A new detector is registered
- * here once, and every response pane keeps reading the same source of truth.
- */
-export const RESPONSE_PLUGINS_BY_PROTOCOL = {
-  http: RESPONSE_PLUGIN_IDS,
-  // Only the ACL plugin supports the ws/wss protocols; rate limiting and CORS do not run there.
-  ws: ['acl'],
-} as const satisfies Record<string, readonly ResponsePluginEntryId[]>;
-
+export { MAX_ACL_ERROR_BODY_BYTES, RESPONSE_PLUGINS_BY_PROTOCOL };
+export type { ResponsePluginEntry, ResponsePluginEntrySource };
 /**
  * Collects plugin diagnostic entries inferred from a response's headers, status code, and body.
  * `plugins` limits the detectors to the plugins that can run on the request's protocol.
