@@ -58,7 +58,13 @@ that quietly stopped running.
 Platforms are recorded from CI, because the baseline must describe the binary CI actually loads:
 
 1. Run the **libcurl contract** workflow with `mode=author` and `platforms=linux-x64,win32-x64`
-   (or include `darwin-arm64`).
+   (or include `darwin-arm64`):
+   ```bash
+   gh workflow run libcurl-contract.yml --ref <branch> \
+     -f mode=author -f platforms='linux-x64,win32-x64'
+   ```
+   Until the workflow is merged into the default branch, the Actions UI's *Run workflow* button does
+   not list it; `--ref` through the CLI (or the API) is the way to trigger it from a feature branch.
 2. Each job runs `npm run test:l2:author -w insomnia` and uploads
    `l2-snapshots-<platform>` (one `meta/<platform>.json` plus the three case files). A job fails if
    anything other than a new file appears — authoring cannot rewrite.
@@ -72,8 +78,10 @@ Platforms are recorded from CI, because the baseline must describe the binary CI
    (`grep -c $'\r'` must be 0), and `git status` showing additions only.
 5. Commit. The gate workflow then re-runs on that commit, this time comparing.
 
-If the platform turns out to be fully recorded already, the author job fails at the upload step
-(nothing new to upload). That is the expected signal, not a problem: skip authoring and verify the
+If the platform turns out to be fully recorded already, the author job fails at the
+`Only additions are allowed, and there is one` step: nothing was written, so there is no new file to
+upload (the artifact paths exist in the tree regardless, which is exactly why that step asserts an
+untracked file appeared). That is the expected signal, not a problem — skip authoring and verify the
 platform with the gate run instead.
 
 Locally you can author your own platform the same way (`npm run test:l2:author -w insomnia`); the new

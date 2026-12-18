@@ -53,6 +53,10 @@ jobs:
             platform: linux-x64
           - os: windows-latest
             platform: win32-x64
+          # `macos-latest` currently maps to arm64. The baseline directory is `<os>-<arch>`, so if
+          # that mapping ever becomes x64 the platform name changes to `darwin-x64` and the gate fails
+          # explicitly ("no baseline for darwin-x64", via `L2_REQUIRE_BASELINE=1`) instead of silently
+          # comparing against the wrong baseline — the matrix and a new baseline then change together.
           - os: macos-latest
             platform: darwin-arm64
     runs-on: ${{ matrix.os }}
@@ -112,6 +116,10 @@ jobs:
             platform: linux-x64
           - os: windows-latest
             platform: win32-x64
+          # `macos-latest` currently maps to arm64. The baseline directory is `<os>-<arch>`, so if
+          # that mapping ever becomes x64 the platform name changes to `darwin-x64` and the gate fails
+          # explicitly ("no baseline for darwin-x64", via `L2_REQUIRE_BASELINE=1`) instead of silently
+          # comparing against the wrong baseline — the matrix and a new baseline then change together.
           - os: macos-latest
             platform: darwin-arm64
     runs-on: ${{ matrix.os }}
@@ -150,15 +158,21 @@ jobs:
         if: contains(format(',{0},', inputs.platforms), format(',{0},', matrix.platform))
         run: npm run test:l2:author -w insomnia
 
-      # `L2_AUTHOR=1` writes missing files only — existing snapshots are still compared — so anything
-      # that shows up as a modification means a committed baseline disagrees with the binary: that is
-      # a finding, not something to upload and merge.
-      - name: Only additions are allowed
+      # Three checks, and all three matter:
+      # 1. the run may only *add* files: `L2_AUTHOR=1` never touches an existing snapshot, so any
+      #    modification means a committed baseline disagrees with the binary — a finding, not
+      #    something to upload and merge;
+      # 2. there must be at least one new file. The upload paths below exist in the tree whether or
+      #    not anything was authored, so without this an author run on an already-recorded platform
+      #    would be a green job that uploads the committed files — indistinguishable from success;
+      # 3. the listing above is printed either way, so a failing run says exactly what appeared.
+      - name: Only additions are allowed, and there is one
         if: contains(format(',{0},', inputs.platforms), format(',{0},', matrix.platform))
         shell: bash
         run: |
           git status --porcelain --untracked-files=all -- packages/insomnia/test/libcurl-l2/__snapshots__
           ! git diff --name-only -- packages/insomnia/test/libcurl-l2/__snapshots__ | grep .
+          test -n "$(git ls-files --others --exclude-standard -- packages/insomnia/test/libcurl-l2/__snapshots__)"
 
       - name: Upload snapshots (${{ matrix.platform }})
         if: contains(format(',{0},', inputs.platforms), format(',{0},', matrix.platform))
