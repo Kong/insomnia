@@ -102,7 +102,7 @@ export const WorkspaceDeleteModal = ({ workspace, project, organizationId, onClo
                       <>
                         Do you wish to remove your local copy of the{' '}
                         <strong className="break-all whitespace-pre-wrap">{workspaceName}</strong>{' '}
-                        {getWorkspaceLabel(workspace).singular}? This will not affect anything in Konnect, or any other
+                        {getWorkspaceLabel(workspace).singular}? This will not affect anything in Kong API Gateway, or any other
                         users.
                       </>
                     ) : (
