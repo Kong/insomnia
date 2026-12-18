@@ -24,7 +24,7 @@ export class NavigationSidebar {
   }
 
   async openControlPlanesOrganization(): Promise<void> {
-    await this.selectOrganization('Control Planes');
+    await this.selectOrganization('Kong API Gateway');
   }
 
   // ===========================================================================
