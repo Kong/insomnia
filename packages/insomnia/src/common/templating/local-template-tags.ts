@@ -756,7 +756,9 @@ const localTemplatePlugins: { templateTag: PluginTemplateTag }[] = [
             throw new Error('Must pass an XPath query.');
           }
           try {
-            const selectedValues = (await import('xpath')).select(sanitizedFilter, document as unknown as Node); // https://github.com/xmldom/xmldom/issues/724
+            // Templating runs in a worker without the DOM, so there's no global `Node` to read node types from.
+            const xpath = await import('xpath');
+            const selectedValues = xpath.select(sanitizedFilter, document as unknown as Node); // https://github.com/xmldom/xmldom/issues/724
 
             let results: { outer: string; inner: string | null }[] = [];
 
@@ -770,21 +772,16 @@ const localTemplatePlugins: { templateTag: PluginTemplateTag }[] = [
               results = [{ outer: str, inner: str }];
             } else {
               results = (selectedValues as Node[])
-                .filter(
-                  sv =>
-                    sv.nodeType === Node.ATTRIBUTE_NODE ||
-                    sv.nodeType === Node.ELEMENT_NODE ||
-                    sv.nodeType === Node.TEXT_NODE,
-                )
+                .filter(sv => xpath.isAttribute(sv) || xpath.isElement(sv) || xpath.isTextNode(sv))
                 .map(selectedValue => {
                   const outer = selectedValue.toString().trim();
-                  if (selectedValue.nodeType === Node.ATTRIBUTE_NODE) {
+                  if (xpath.isAttribute(selectedValue)) {
                     return { outer, inner: selectedValue.nodeValue };
                   }
-                  if (selectedValue.nodeType === Node.ELEMENT_NODE) {
+                  if (xpath.isElement(selectedValue)) {
                     return { outer, inner: selectedValue.childNodes.toString() };
                   }
-                  if (selectedValue.nodeType === Node.TEXT_NODE) {
+                  if (xpath.isTextNode(selectedValue)) {
                     return { outer, inner: selectedValue.toString().trim() };
                   }
                   return { outer, inner: null };
