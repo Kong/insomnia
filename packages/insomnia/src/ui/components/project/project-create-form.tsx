@@ -128,6 +128,20 @@ export const ProjectCreateForm: FC<Props> = ({
     if (onDirtyChange) onDirtyChange(changedFieldCount > 1);
   }, [changedFieldCount, onDirtyChange]);
 
+  // A failed scan (e.g. repo blocked by the org's git policy) is shown in the form's error area, on the form view,
+  // rather than falling through to the "no Insomnia files found" results view.
+  useEffect(() => {
+    if (initCloneGitRepositoryFetcher.state !== 'idle') {
+      setError(null);
+      return;
+    }
+    const scanData = initCloneGitRepositoryFetcher.data;
+    if (scanData && 'errors' in scanData && scanData.errors?.length) {
+      setError(scanData.errors.join(' '));
+      setActiveView('project');
+    }
+  }, [initCloneGitRepositoryFetcher.data, initCloneGitRepositoryFetcher.state, setActiveView]);
+
   useEffect(() => {
     if (newProjectFetcher.state === 'idle' && newProjectFetcher.data && newProjectFetcher.data?.error) {
       setError(newProjectFetcher.data.error);
