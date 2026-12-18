@@ -95,7 +95,6 @@ export type HandleChannels =
   | 'git.stagePartialContent'
   | 'git.discardPartialContent'
   | 'git.updateGitRepo'
-  | 'git.checkGitRepoPolicy'
   | 'git.listGitProviders'
   | 'git.initSignInToGitProvider'
   | 'git.completeSignInToGitProvider'

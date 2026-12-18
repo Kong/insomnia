@@ -7,6 +7,7 @@ import { ProjectDropdown, type WorkspaceSortOrder } from '~/ui/components/dropdo
 import { useInsomniaEventStreamContext } from '~/ui/context/app/insomnia-event-stream-context';
 import { useServerQuery } from '~/ui/hooks/use-query';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
+import { git } from '~/ui/ipc';
 
 import { AvatarGroup } from '../../avatar';
 import { Icon } from '../../icon';
@@ -45,7 +46,7 @@ export const ProjectNode = ({
   const gitUri = models.project.isGitProject(doc) ? doc.gitRepository?.uri : undefined;
   const { data: policyResult } = useServerQuery({
     queryKey: ['git-repo-policy', organizationId, gitUri],
-    queryFn: () => window.main.git.checkGitRepoPolicy({ organizationId, uri: gitUri! }),
+    queryFn: () => git.checkGitRepoPolicy({ organizationId, uri: gitUri! }),
     enabled: Boolean(gitUri),
     staleTime: 5 * 60 * 1000,
     retry: false,
