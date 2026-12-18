@@ -100,6 +100,7 @@ export enum AnalyticsEvent {
   konnectPluginEditInKonnectClicked = 'Konnect Plugin Edit in Konnect Clicked',
   konnectPluginDeckCommandClicked = 'Konnect Plugin decK Command Clicked',
   konnectPluginViewAllPluginsClicked = 'Konnect Plugin View All Plugins Clicked',
+  konnectPluginsPaneToggled = 'Konnect Plugins Pane Toggled',
   konnectDebugSessionStarted = 'Konnect Debugger Session Started',
   konnectDebugSessionFinished = 'Konnect Debugger Session Finished',
 
@@ -157,6 +158,13 @@ export enum AnalyticsEvent {
   // Generic experiment-assignment event (reusable across experiments). Emitted on
   // each assignment change; feeds the warehouse `experiment_assignments` model.
   experimentAssigned = 'Experiment Assigned',
+  environmentVariableMarkedConfidential = 'Environment Variable Marked Confidential',
+  environmentVariableMarkedNotConfidential = 'Environment Variable Marked Not Confidential',
+  exportOpenApiSpecClicked = 'Export OpenAPI Spec Clicked',
+  gitVisualModeOpened = 'Git Visual Mode Opened',
+  gitChangeStaged = 'Git Change Staged',
+  gitChangeDiscarded = 'Git Change Discarded',
+  externalFileChangeDetected = 'External File Change Detected',
 }
 
 export enum InsoEvent {
