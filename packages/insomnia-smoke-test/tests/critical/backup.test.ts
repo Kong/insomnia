@@ -5,6 +5,8 @@ import { expect } from '@playwright/test';
 
 import { test } from '../../playwright/test';
 
+test.use({ allowUpdatesInDev: true });
+
 test('can backup data on new version available', async ({ app, page }) => {
   const dataPath = await app.evaluate(async ({ app }) => app.getPath('userData'));
   await page.getByRole('button', { name: 'Create request collection' }).click();

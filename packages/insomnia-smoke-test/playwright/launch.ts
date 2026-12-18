@@ -23,6 +23,7 @@ export interface EnvOptions {
   KONNECT_API_REGIONS?: string;
   KONNECT_CLOUD_ORIGIN?: string;
   KONG_DOCS_ORIGIN?: string;
+  ALLOW_UPDATES_IN_DEV?: string;
 }
 
 /**
@@ -31,6 +32,9 @@ export interface EnvOptions {
  */
 export const liveApps = new Set<ElectronApplication>();
 
+export const getLaunchArgs = (extraArgs: string[] = []) =>
+  bundleType() === 'package' ? ['--no-sandbox', ...extraArgs] : ['--no-sandbox', mainPath, ...extraArgs];
+
 /**
  * Launches Insomnia with the given env options. Extracted from the `app` fixture
  * so tests can perform a real process-level relaunch (see InsomniaApp.relaunch).
@@ -38,12 +42,13 @@ export const liveApps = new Set<ElectronApplication>();
 export async function launchInsomnia(
   playwright: PlaywrightWorkerArgs['playwright'],
   envOptions: EnvOptions,
+  extraArgs: string[] = [],
 ): Promise<ElectronApplication> {
   const { ELECTRON_RUN_AS_NODE: _ignored, ...launchEnv } = process.env;
   const app = await playwright._electron.launch({
     cwd,
     executablePath,
-    args: bundleType() === 'package' ? ['--no-sandbox'] : ['--no-sandbox', mainPath],
+    args: getLaunchArgs(extraArgs),
     env: {
       ...launchEnv,
       ...envOptions,

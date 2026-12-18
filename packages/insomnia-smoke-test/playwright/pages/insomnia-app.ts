@@ -1,6 +1,6 @@
-import type { ElectronApplication, Page } from '@playwright/test';
+import type { ElectronApplication, Page, PlaywrightWorkerArgs } from '@playwright/test';
 
-import { launchInsomnia } from '../launch';
+import { type EnvOptions, launchInsomnia } from '../launch';
 import { ExportModal } from './components/export-modal';
 import { NavigationSidebar } from './components/navigation-sidebar';
 import { StatusbarComponent } from './components/statusbar';
@@ -14,12 +14,12 @@ import { WorkspacePage } from './workspace';
  * appear inside `relaunch()` and `launchClone()`.
  */
 type StashedApp = ElectronApplication & {
-  __launchEnv?: Record<string, string>;
-  __playwright?: any;
+  __launchEnv?: EnvOptions;
+  __playwright?: PlaywrightWorkerArgs['playwright'];
 };
 
 /** Attach launch-env metadata to an `ElectronApplication` instance. */
-function stashLaunchEnv(app: ElectronApplication, env: Record<string, string>, playwright: any) {
+function stashLaunchEnv(app: ElectronApplication, env: EnvOptions, playwright: PlaywrightWorkerArgs['playwright']) {
   const s = app as StashedApp;
   s.__launchEnv = env;
   s.__playwright = playwright;
@@ -110,7 +110,7 @@ export class InsomniaApp {
   }
 
   /** Read the stashed launch env/playwright from the underlying Electron app, or throw. */
-  private _unstash(): { env: Record<string, string>; playwright: any } {
+  private _unstash(): { env: EnvOptions; playwright: PlaywrightWorkerArgs['playwright'] } {
     const s = this._app as StashedApp;
     const env = s.__launchEnv;
     const playwright = s.__playwright;
@@ -156,11 +156,11 @@ export class InsomniaApp {
    * The launch env is stashed on the app instance by the `app` fixture in
    * `playwright/test.ts`; callers don't need to pass anything.
    */
-  async relaunch(): Promise<void> {
+  async relaunch(extraArgs: string[] = []): Promise<void> {
     const { env, playwright } = this._unstash();
     await this._app.close();
 
-    const next = await launchInsomnia(playwright, env as any);
+    const next = await launchInsomnia(playwright, env, extraArgs);
     stashLaunchEnv(next, env, playwright);
 
     this._app = next;
@@ -180,9 +180,9 @@ export class InsomniaApp {
    */
   async launchClone(newDataPath: string, envOverrides: Record<string, string> = {}): Promise<InsomniaApp> {
     const { env, playwright } = this._unstash();
-    const cloneEnv = { ...env, INSOMNIA_DATA_PATH: newDataPath, ...envOverrides };
+    const cloneEnv: EnvOptions = { ...env, INSOMNIA_DATA_PATH: newDataPath, ...envOverrides };
 
-    const next = await launchInsomnia(playwright, cloneEnv as any);
+    const next = await launchInsomnia(playwright, cloneEnv);
     stashLaunchEnv(next, cloneEnv, playwright);
 
     const page = await next.firstWindow({ timeout: 60_000 });

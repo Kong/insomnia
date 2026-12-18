@@ -46,6 +46,7 @@ export const getAppBundlePlugins = () => appConfig.bundlePlugins;
 export const getAppEnvironment = () => env.INSOMNIA_ENV || process.env.INSOMNIA_ENV || 'production';
 export const isDevelopment = () => getAppEnvironment() === 'development';
 export const allowUpdatesInDev = () => Boolean(env.ALLOW_UPDATES_IN_DEV);
+export const areUpdatesDisabledInDev = () => isDevelopment() && !allowUpdatesInDev();
 export const getSegmentWriteKey = () =>
   appConfig.segmentWriteKeys[isDevelopment() || env.PLAYWRIGHT_TEST ? 'development' : 'production'];
 export const getSentryDsn = () => appConfig.sentryDsn;
