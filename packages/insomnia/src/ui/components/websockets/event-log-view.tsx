@@ -1,6 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { format } from 'date-fns';
-import React, { type FC, useEffect, useMemo, useRef, useState } from 'react';
+import React, { type FC, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   Cell,
@@ -183,6 +183,37 @@ const getMessage = (event: EventTypes, isLoading: boolean): string | JSX.Element
   }
 };
 
+/** height of a row, both rendered and given to the virtualizer */
+const ROW_HEIGHT = 30;
+/** duration of the scroll to a linked event, in ms */
+const SCROLL_DURATION = 200;
+
+/**
+ * The scrollTop that centers row `index` in the space below the sticky header, clamped to what the element can
+ * actually scroll, so e.g. the last row scrolls to the bottom.
+ */
+const getCenteredRowScrollTop = (element: HTMLElement, index: number, headerHeight: number) => {
+  // the row's top is headerHeight + index * ROW_HEIGHT, move it to headerHeight + half the space left below the header
+  const centered = index * ROW_HEIGHT - (element.clientHeight - headerHeight - ROW_HEIGHT) / 2;
+  return Math.max(0, Math.min(centered, element.scrollHeight - element.clientHeight));
+};
+
+/** Scrolls `element` to `to` in SCROLL_DURATION with an ease-out, returns a function that cancels the scroll */
+const animateScrollTop = (element: HTMLElement, to: number) => {
+  const from = element.scrollTop;
+  const startTime = performance.now();
+  let frame = 0;
+  const step = (now: number) => {
+    const progress = Math.min((now - startTime) / SCROLL_DURATION, 1);
+    element.scrollTop = from + (to - from) * (1 - (1 - progress) ** 3);
+    if (progress < 1) {
+      frame = requestAnimationFrame(step);
+    }
+  };
+  frame = requestAnimationFrame(step);
+  return () => cancelAnimationFrame(frame);
+};
+
 export const EventLogView: FC<Props> = ({
   events,
   onSelect,
@@ -191,16 +222,32 @@ export const EventLogView: FC<Props> = ({
   protocol,
   readyState,
 }) => {
-  const parentRef = useRef<HTMLTableSectionElement>(null);
+  // the wrapping div is what scrolls, not the table body, so the virtualizer has to read and set its scroll position
+  const scrollRef = useRef<HTMLDivElement>(null);
   const [pendingEvents, setPendingEvents] = useState<string[]>([]);
+  // the sticky header sits above the rows inside the scrolled div, the virtualizer needs its height as scrollMargin,
+  // otherwise its row offsets (and the furthest it scrolls, e.g. to the last row) are short by that height.
+  // Its height is fixed by its text, so measuring it once on mount is enough.
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const cancelScrollRef = useRef<() => void>(undefined);
+
+  useLayoutEffect(() => {
+    setHeaderHeight(scrollRef.current?.querySelector('thead')?.offsetHeight ?? 0);
+    return () => cancelScrollRef.current?.();
+  }, []);
 
   const virtualizer = useVirtualizer({
-    getScrollElement: () => parentRef.current,
+    getScrollElement: () => scrollRef.current,
     count: events.length,
-    estimateSize: React.useCallback(() => 30, []),
+    estimateSize: React.useCallback(() => ROW_HEIGHT, []),
     overscan: 30,
+    scrollMargin: headerHeight,
     getItemKey: index => events[index]._id,
   });
+  const virtualItems = virtualizer.getVirtualItems();
+  // the item offsets include the scrollMargin, the spacer rows are inside the body so they don't
+  const paddingTop = (virtualItems[0]?.start ?? headerHeight) - headerHeight;
+  const paddingBottom = virtualizer.getTotalSize() - ((virtualItems.at(-1)?.end ?? headerHeight) - headerHeight);
 
   // For mcp, map each request/response event to its counterpart so a row can jump to it
   const linkedEvents = useMemo(() => {
@@ -229,9 +276,21 @@ export const EventLogView: FC<Props> = ({
       onSelect(linked);
     }
     const index = events.findIndex(e => e._id === linked._id);
-    if (index !== -1) {
-      virtualizer.scrollToIndex(index);
+    const element = scrollRef.current;
+    if (index === -1 || !element) {
+      return;
     }
+    // Not virtualizer.scrollToIndex, because:
+    // - it clamps the offset to `getTotalSize() + scrollMargin - viewport`, and it measures the viewport as the
+    //   scroll element's border box, which includes the border and the horizontal scrollbar, so it stops short of
+    //   the bottom (e.g. linking to the last row doesn't reveal it fully);
+    // - with `behavior: 'smooth'` it checks one frame later whether the offset was reached and scrolls again if not
+    //   (up to 10 times), which restarts the smooth scroll on each frame;
+    // - the native smooth scroll takes longer the further it goes, and the linked row (so its highlight) is only
+    //   rendered once it's reached.
+    // So the offset is computed from the DOM (exact, as rows have a fixed height) and scrolled to in a fixed time.
+    cancelScrollRef.current?.();
+    cancelScrollRef.current = animateScrollTop(element, getCenteredRowScrollTop(element, index, headerHeight));
   };
 
   useEffect(() => {
@@ -252,7 +311,10 @@ export const EventLogView: FC<Props> = ({
 
   return (
     <>
-      <div className="max-h-96 w-full flex-1 overflow-hidden overflow-x-auto overflow-y-auto border border-solid border-(--hl-sm) select-none">
+      <div
+        ref={scrollRef}
+        className="max-h-96 w-full flex-1 overflow-hidden overflow-x-auto overflow-y-auto border border-solid border-(--hl-sm) select-none"
+      >
         <Table
           selectionMode="single"
           selectedKeys={selectionId ? [selectionId] : []}
@@ -283,11 +345,14 @@ export const EventLogView: FC<Props> = ({
               </Column>
             )}
           </TableHeader>
+          {/* only the visible rows are rendered, the space of the rows above and below them is kept by two spacer
+              rows (the body's ::before / ::after), so the rows stay in the table layout */}
           <TableBody
-            style={{ height: virtualizer.getTotalSize() }}
-            ref={parentRef}
-            className="divide divide-solid divide-(--hl-sm)"
-            items={virtualizer.getVirtualItems()}
+            style={{ '--spacer-top': `${paddingTop}px`, '--spacer-bottom': `${paddingBottom}px` } as React.CSSProperties}
+            className="divide divide-solid divide-(--hl-sm) before:table-row before:h-(--spacer-top) before:content-[''] after:table-row after:h-(--spacer-bottom) after:content-['']"
+            items={virtualItems}
+            // rows render from `events` and the selection, which change without changing the row keys
+            dependencies={[events, selectionId, pendingEvents, linkedEvents, readyState]}
           >
             {item => {
               const event = events[item.index];
@@ -301,7 +366,11 @@ export const EventLogView: FC<Props> = ({
               const icon = getIcon(event);
               const link = linkedEvents.get(event._id);
               return (
-                <Row data-testid="event-row" className={`group transition-colors ${rowExtraClasses}`}>
+                <Row
+                  data-testid="event-row"
+                  style={{ height: ROW_HEIGHT }}
+                  className={`group transition-colors ${rowExtraClasses}`}
+                >
                   <Cell
                     data-testid="event-cell-icon"
                     className="border-b border-solid border-(--hl-sm) pl-2 align-middle text-sm font-medium whitespace-nowrap group-last-of-type:border-none focus:outline-hidden"
