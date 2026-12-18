@@ -45,9 +45,9 @@ export const KonnectOrgMigrationModal = ({
             </div>
 
             <p className="text-sm text-(--hl)">
-              Kong API Gateway data is now stored once per account in the <strong>Control Planes</strong> organization, but this
-              computer has Kong API Gateway data under more than one organization. Pick the one you want to keep Insomnia
-              connected to.
+              Kong API Gateway data is now stored once per account in the <strong>Kong API Gateway</strong>{' '}
+              organization, but this computer has Kong API Gateway data under more than one organization. Pick the one
+              you want to keep Insomnia connected to.
             </p>
 
             <RadioGroup
