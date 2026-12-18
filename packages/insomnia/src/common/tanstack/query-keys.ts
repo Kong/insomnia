@@ -12,16 +12,17 @@ export const cloudCredentialKeys = {
   all: ['cloudCredentials'],
 };
 
+// Git repositories connected to a local project in any organization.
+export const connectedGitRepoKeys = {
+  all: ['connectedGitRepos'],
+};
+
 export const untrackedProjectsKeys = {
   all: ['untracked-projects'],
   byTrackedOrganizationIds: (trackedOrganizationIds: string[]) => [
     ...untrackedProjectsKeys.all,
     ...trackedOrganizationIds,
   ],
-};
-
-export const settingsKeys = {
-  all: ['insomnia-settings'],
 };
 
 // A single request read by id. The database change listener keeps cached entries
@@ -50,7 +51,6 @@ export const exampleTryKeys = {
   byExample: (exampleId: string) => [...exampleTryKeys.all, exampleId],
 };
 
-// Git repositories connected to a local project in any organization.
-export const connectedGitRepoKeys = {
-  all: ['connectedGitRepos'],
+export const settingsKeys = {
+  all: ['insomnia-settings'],
 };
