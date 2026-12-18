@@ -54,8 +54,15 @@ jobs:
       matrix:
         include:
           - os: macos-15-large
+            inso_arch: x64
             csc_link_secret: DESIGNER_MAC_CSC_LINK
             csc_key_password_secret: DESIGNER_MAC_CSC_KEY_PASSWORD
+          # Native arm64 runner. It builds only the inso CLI: the app packaging steps are
+          # restricted to X64, and pkg cannot cross-build the native node-libcurl binding.
+          - os: macos-15
+            inso_arch: arm64
+            csc_link_secret: ''
+            csc_key_password_secret: ''
           - os: windows-latest
             csc_link_secret: ''
             csc_key_password_secret: ''
@@ -117,7 +124,7 @@ jobs:
 
       # If this step fails its possible apple has new license terms which need to be accepted by logging into https://developer.apple.com/account
       - name: Package app (MacOS only)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && runner.arch == 'X64'
         shell: bash
         run: npm run app-package
         env:
@@ -344,7 +351,7 @@ jobs:
         env:
           MACOS_CERTIFICATE: ${{ secrets.DESIGNER_MAC_CSC_LINK }}
           MACOS_CERTIFICATE_PWD: ${{ secrets.DESIGNER_MAC_CSC_KEY_PASSWORD }}
-          PKG_NAME: inso-${{ matrix.os }}-${{ env.INSO_VERSION }}
+          PKG_NAME: inso-macos-${{ env.INSO_VERSION }}-${{ matrix.inso_arch }}
           BUNDLE_ID: com.insomnia.inso
           VERSION: ${{ env.INSO_VERSION }}
 
@@ -355,7 +362,7 @@ jobs:
           APPLE_ID_PASSWORD: ${{ secrets.DESIGNER_APPLE_ID_PASSWORD }}
         run: |
           xcrun notarytool submit \
-            "./packages/${{ env.INSO_PACKAGE_NAME }}/artifacts/inso-${{ matrix.os }}-${{ env.INSO_VERSION }}.pkg" \
+            "./packages/${{ env.INSO_PACKAGE_NAME }}/artifacts/inso-macos-${{ env.INSO_VERSION }}-${{ matrix.inso_arch }}.pkg" \
             --apple-id "$APPLE_ID" \
             --password "$APPLE_ID_PASSWORD" \
             --team-id FX44YY62GV \
@@ -366,7 +373,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           xcrun stapler staple \
-            "./packages/${{ env.INSO_PACKAGE_NAME }}/artifacts/inso-${{ matrix.os }}-${{ env.INSO_VERSION }}.pkg"
+            "./packages/${{ env.INSO_PACKAGE_NAME }}/artifacts/inso-macos-${{ env.INSO_VERSION }}-${{ matrix.inso_arch }}.pkg"
 
       - name: Notarize Inso CLI binary (macOS only)
         if: runner.os == 'macOS'
@@ -431,8 +438,12 @@ jobs:
             packages/insomnia/dist/*.AppImage
             packages/insomnia/dist/*.tar.gz
             packages/insomnia-inso/artifacts/*
+            # Anchors the uploaded tree at packages/ on legs that build no app artifacts,
+            # so every leg nests under <artifact>/insomnia-inso/artifacts/.
+            packages/insomnia/package.json
 
       - name: Upload source assets for Sentry
+        if: runner.arch == 'X64'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ runner.os }}-${{ runner.arch }}-sentry
@@ -441,10 +452,89 @@ jobs:
             packages/insomnia/build/**/*.map
             !packages/insomnia/build/yarn-standalone.js
 
-  update-pull-request:
+  # `inso-macos-<version>.zip` is the asset behind
+  # https://updates.insomnia.rest/downloads/mac/latest?app=com.insomnia.inso&channel=stable
+  # and behind the Homebrew cask. Neither can probe the CPU, so the archive carries both
+  # architectures. pkg locates its payload by byte offset, so the two builds cannot be
+  # lipo-merged into a universal binary; a shell launcher picks one at runtime instead.
+  combine-inso-macos:
     if: startsWith(github.ref_name, 'release/')
     timeout-minutes: ${{ fromJSON(vars.GHA_DEFAULT_TIMEOUT) }}
     needs: build-and-upload-release-artifacts
+    runs-on: macos-15
+    permissions:
+      contents: read
+    env:
+      INSO_PACKAGE_NAME: insomnia-inso
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@bf7454d06d71f1098171f2acdf0cd4708d7b5920 # v2.20.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: macOS-*-artifacts
+          path: downloaded
+
+      # Ships the exact bytes each per-architecture job signed and notarized; nothing is
+      # rebuilt here. The archive carries the launcher plus both binaries.
+      - name: Assemble canonical macOS archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(jq .version ./packages/${{ env.INSO_PACKAGE_NAME }}/package.json -rj)"
+          X64_ZIP="./downloaded/macOS-X64-artifacts/${{ env.INSO_PACKAGE_NAME }}/artifacts/inso-macos-${VERSION}-x64.zip"
+          ARM64_ZIP="./downloaded/macOS-ARM64-artifacts/${{ env.INSO_PACKAGE_NAME }}/artifacts/inso-macos-${VERSION}-arm64.zip"
+
+          # Each per-arch archive holds a single entry named `inso`, so extract them apart
+          # and assert both architectures before they meet in the staging directory.
+          mkdir -p extract/x64 extract/arm64 stage combined/${{ env.INSO_PACKAGE_NAME }}/artifacts
+          ditto -x -k "$X64_ZIP" extract/x64
+          ditto -x -k "$ARM64_ZIP" extract/arm64
+
+          test "$(lipo -archs extract/x64/inso)" = "x86_64"
+          test "$(lipo -archs extract/arm64/inso)" = "arm64"
+
+          install -m 0755 extract/x64/inso stage/inso-x64
+          install -m 0755 extract/arm64/inso stage/inso-arm64
+          install -m 0755 ./packages/${{ env.INSO_PACKAGE_NAME }}/src/scripts/inso-launcher.sh stage/inso
+          xattr -cr stage
+
+          ARCHIVE="combined/${{ env.INSO_PACKAGE_NAME }}/artifacts/inso-macos-${VERSION}.zip"
+          ditto -c -k stage/ "$ARCHIVE"
+
+          entries="$(zipinfo -1 "$ARCHIVE" | sort | tr '\n' ' ')"
+          echo "archive entries: ${entries}"
+          test "${entries}" = "inso inso-arm64 inso-x64 "
+          for entry in inso inso-x64 inso-arm64; do
+            zipinfo -l "$ARCHIVE" | grep -qE "^-rwxr-xr-x .* ${entry}\$"
+          done
+
+          # The launcher is what every consumer of the archive runs first.
+          mkdir -p verify
+          ditto -x -k "$ARCHIVE" verify
+          test "$(./verify/inso --version)" = "${VERSION}"
+
+      # Uploaded as a directory so the artifact keeps the insomnia-inso/artifacts/ layout
+      # that release-publish.yml globs for.
+      - name: Upload canonical archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          if-no-files-found: error
+          name: macOS-combined-artifacts
+          path: combined/
+
+  update-pull-request:
+    if: startsWith(github.ref_name, 'release/')
+    timeout-minutes: ${{ fromJSON(vars.GHA_DEFAULT_TIMEOUT) }}
+    needs: [build-and-upload-release-artifacts, combine-inso-macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
