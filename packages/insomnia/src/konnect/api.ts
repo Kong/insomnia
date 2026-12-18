@@ -239,7 +239,7 @@ export async function* fetchAllControlPlanes(
     const response = await fetchWithRetry(url, pat, signal);
 
     if (!response.ok) {
-      throw new Error(`Kong API Gateway API error ${response.status} fetching control planes`);
+      throw new Error(`Kong API Gateway error ${response.status} fetching control planes`);
     }
 
     const body = await response.json();
