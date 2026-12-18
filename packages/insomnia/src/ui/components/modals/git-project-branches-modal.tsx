@@ -314,9 +314,6 @@ export const GitProjectBranchesModal: FC<Props> = ({ currentBranch, branches, on
       data-testid="git-project-branches-modal-overlay"
     >
       <Modal
-        onOpenChange={isOpen => {
-          !isOpen && onClose();
-        }}
         className="flex max-h-full w-full max-w-4xl flex-col rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) p-(--padding-lg) text-(--color-font)"
       >
         <Dialog className="flex h-full flex-1 flex-col overflow-hidden outline-hidden">

@@ -25,9 +25,6 @@ export const CreatePluginModal = ({ onClose, onComplete }: Props) => {
       className="fixed top-0 left-0 z-10 flex h-(--visual-viewport-height) w-full items-center justify-center bg-black/30"
     >
       <Modal
-        onOpenChange={isOpen => {
-          !isOpen && onClose();
-        }}
         className="flex h-max max-h-[calc(100%-var(--padding-xl))] w-full max-w-3xl flex-col rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) p-(--padding-lg) text-(--color-font)"
       >
         <Dialog className="flex h-full flex-1 flex-col overflow-hidden outline-hidden">

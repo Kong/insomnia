@@ -46,9 +46,6 @@ export const CLICommandModal = ({
     >
       <Modal
         className="flex max-h-[80vh] w-full max-w-2xl flex-col overflow-auto rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) p-(--padding-lg) text-(--color-font)"
-        onOpenChange={isOpen => {
-          !isOpen && onClose();
-        }}
       >
         <Dialog className="flex h-full flex-1 flex-col overflow-hidden outline-hidden">
           {({ close }) => (

@@ -93,7 +93,7 @@ export const HeaderPlanIndicator = ({ isMinimal }: Props) => {
         className="max-h-[85vh] min-w-max overflow-y-auto rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) py-2 text-sm shadow-lg select-none focus:outline-hidden"
         placement="bottom end"
       >
-        <Dialog className="focus:outline-hidden">
+        <Dialog aria-label="Plan and usage" className="focus:outline-hidden">
           <div className="mt-2 flex w-[250px] flex-col text-(--color-font)">
             <div className="flex items-center justify-between px-3">
               <div className="flex flex-col gap-1">
