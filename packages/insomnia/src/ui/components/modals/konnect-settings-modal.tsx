@@ -21,6 +21,7 @@ import { markKonnectOAuthNoticeSeen } from '~/konnect/konnect-oauth-utils';
 import { getProjectFilter, setProjectFilter } from '~/konnect/project-filter';
 import { AnalyticsEvent } from '~/ui/analytics';
 import uiEventBus, { KONNECT_AUTH_CHANGE, KONNECT_SYNC_TRIGGER } from '~/ui/event-bus';
+import { useSettings } from '~/ui/hooks/data/use-settings';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 import { useSettingsPatcher } from '../../hooks/use-request';
@@ -44,7 +45,8 @@ export const KonnectSettingsModal = ({
   // Whether the modal is only for updating the Konnect Auth, without affecting sync settings.
   onlyUpdateKonnectAuth?: boolean;
 }) => {
-  const { settings, userSession } = useRootLoaderData()!;
+  const { userSession } = useRootLoaderData()!;
+  const { settings } = useSettings();
   const patchSettings = useSettingsPatcher();
   const konnectOrganizationId = getKonnectOrganizationIdForAccount(userSession.accountId);
 
@@ -299,8 +301,8 @@ export const KonnectSettingsModal = ({
               {showDisconnectConfirm ? (
                 <>
                   <p className="text-sm">
-                    Disconnecting will remove your Kong API Gateway credentials and delete related project data. This action
-                    cannot be undone. Are you sure?
+                    Disconnecting will remove your Kong API Gateway credentials and delete related project data. This
+                    action cannot be undone. Are you sure?
                   </p>
                   {disconnectError && <p className="text-sm text-(--color-danger)">{disconnectError}</p>}
                   <div className="flex items-center justify-end gap-3 pt-2">

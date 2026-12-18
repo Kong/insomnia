@@ -8,11 +8,11 @@ import { useFetcher, useNavigate, useParams } from 'react-router';
 import { bodyBufferToUtf8 } from '~/common/utils/utf8-bytes';
 import { AnalyticsEvent } from '~/ui/analytics';
 import { KongLogo } from '~/ui/components/kong-logo';
+import { useSettings } from '~/ui/hooks/data/use-settings';
 import { useCreateExample } from '~/ui/hooks/use-example-mutations';
 import { buildResourceUrl } from '~/ui/hooks/use-insomnia-navigation';
 import { useOpenKonnectDebuggerTab } from '~/ui/hooks/use-insomnia-tab';
 import { useKonnectPluginsPane } from '~/ui/hooks/use-konnect-plugins-pane';
-import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 import { getSetCookieHeaders } from '../../../common/misc';
 import { MAX_ACL_ERROR_BODY_BYTES, readResponsePluginEntries } from '../../../konnect/response-diagnostics';
@@ -61,8 +61,8 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
   const patchRequestMeta = useRequestMetaPatcher();
   const createExampleMutation = useCreateExample();
   const navigate = useNavigate();
-  const { settings } = useRootLoaderData()!;
   const openKonnectDebuggerTab = useOpenKonnectDebuggerTab();
+  const { settings } = useSettings();
   const previewMode = activeRequestMeta.previewMode || PREVIEW_MODE_SOURCE;
   const isKonnectRequest = 'konnectRouteKey' in activeRequest && !!activeRequest.konnectRouteKey;
   const aclResponseBodyText =
@@ -209,10 +209,7 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
               headers: activeResponse.headers
                 // Session state must not be stored in (or replayed from) a
                 // canned example.
-                .filter(
-                  header =>
-                    !models.example.EXAMPLE_RESPONSE_HEADER_DENYLIST.includes(header.name.toLowerCase()),
-                )
+                .filter(header => !models.example.EXAMPLE_RESPONSE_HEADER_DENYLIST.includes(header.name.toLowerCase()))
                 .map(header => ({ name: header.name, value: header.value })),
               body,
             },
@@ -246,9 +243,8 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
               {sensitiveHeaders.length > 0 && (
                 <p>
                   The response contains sensitive header
-                  {sensitiveHeaders.length > 1 ? 's' : ''}{' '}
-                  {sensitiveHeaders.map(header => header.name).join(', ')}, which will be stored in the example and
-                  included in Git history and exports.
+                  {sensitiveHeaders.length > 1 ? 's' : ''} {sensitiveHeaders.map(header => header.name).join(', ')},
+                  which will be stored in the example and included in Git history and exports.
                 </p>
               )}
               {isNonUtf8 && <p>The response body is not valid UTF-8 text; saving it will produce mojibake.</p>}
@@ -450,9 +446,7 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
           </ErrorBoundary>
         </TabPanel>
       </Tabs>
-      {pluginsPane.show && (
-        <KonnectPluginsPane entries={pluginEntries} onHide={() => pluginsPane.setHidden(true)} />
-      )}
+      {pluginsPane.show && <KonnectPluginsPane entries={pluginEntries} onHide={() => pluginsPane.setHidden(true)} />}
       <ErrorBoundary errorClassName="font-error pad text-center">
         {(isExecuting || isRequestSending) && (
           <ResponseTimer
