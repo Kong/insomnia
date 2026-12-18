@@ -9,5 +9,6 @@ export * from './organizations';
 export * from './spaces';
 export * from './mock';
 export * from './vcs';
+export * from './git-projects';
 
 export { configureFetch, type FetchConfig, ResponseFailError, isApiError } from './fetch';
