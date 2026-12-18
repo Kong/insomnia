@@ -197,6 +197,21 @@ describe('findLatestListResult', () => {
     expect(findLatestListResult(events, METHOD_LIST_TOOLS)).toEqual({ error: { title: 'Error: Method not found' } });
   });
 
+  it('ignores a server-initiated request whose id collides with the client request id', () => {
+    const result = { tools: [validTool('a')] };
+    const serverRootsRequest = {
+      ...BASE,
+      type: 'message',
+      direction: 'INCOMING',
+      method: 'roots/list',
+      data: { jsonrpc: '2.0', id: 1, method: 'roots/list' },
+    } as McpEvent;
+    // latest-first: the colliding server request is newer than the tools/list response
+    const events = [serverRootsRequest, incomingResult(METHOD_LIST_TOOLS, 1, result), outgoing(METHOD_LIST_TOOLS, 1)];
+
+    expect(findLatestListResult(events, METHOD_LIST_TOOLS)).toEqual({ data: result });
+  });
+
   it('returns the result untouched when it matches the schema', () => {
     const result = { tools: [validTool('a'), validTool('b')] };
     const events = [outgoing(METHOD_LIST_TOOLS, 1), incomingResult(METHOD_LIST_TOOLS, 1, result)];
