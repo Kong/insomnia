@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { buildMeta, preflight } from '../helpers/runtime';
-import { metaSnapshotPath, shouldSkip, stableStringify } from '../helpers/snapshot';
+import { expectSnapshot, metaSnapshotPath, shouldSkip, stableStringify } from '../helpers/snapshot';
 
 // The metadata baseline is a separate file on purpose: when curl is upgraded, this is the one file
 // whose diff states "the runtime moved", instead of every case file repeating the same version line.
@@ -15,6 +15,6 @@ describe('l2 metadata', () => {
     // Recorded, but never *silently*: the snapshot is only meaningful under the app's ABI.
     expect(meta.abi).toBe('electron');
 
-    await expect(stableStringify(meta)).toMatchFileSnapshot(metaSnapshotPath());
+    await expectSnapshot(stableStringify(meta), metaSnapshotPath());
   });
 });

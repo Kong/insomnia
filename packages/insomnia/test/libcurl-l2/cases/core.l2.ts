@@ -8,7 +8,7 @@ import { startLoopback } from '../helpers/loopback';
 import { bodyFact, pickHeaders, tokenizePorts } from '../helpers/normalize';
 import { assertRegistered } from '../helpers/registry';
 import { readBody, send } from '../helpers/request';
-import { shouldSkip, snapshotPath, stableStringify } from '../helpers/snapshot';
+import { expectSnapshot, shouldSkip, snapshotPath, stableStringify } from '../helpers/snapshot';
 
 // The three cases below are the visible part of PR-2: negotiation, parsing, and the decompression
 // error branch. They are plain loopback traffic — no TLS, no proxy, no external host — so a failure
@@ -84,7 +84,7 @@ describe('l2 core cases', () => {
         },
       };
 
-      await expect(stableStringify(facts)).toMatchFileSnapshot(snapshotPath('core/get-echo'));
+      await expectSnapshot(stableStringify(facts), snapshotPath('core/get-echo'));
     } finally {
       await server.close();
     }
@@ -139,7 +139,7 @@ describe('l2 core cases', () => {
         },
       };
 
-      await expect(stableStringify(facts)).toMatchFileSnapshot(snapshotPath('encoding/gzip'));
+      await expectSnapshot(stableStringify(facts), snapshotPath('encoding/gzip'));
     } finally {
       await server.close();
     }
@@ -199,7 +199,7 @@ describe('l2 core cases', () => {
         },
       };
 
-      await expect(stableStringify(facts)).toMatchFileSnapshot(snapshotPath('error/unknown-encoding-retry'));
+      await expectSnapshot(stableStringify(facts), snapshotPath('error/unknown-encoding-retry'));
     } finally {
       await server.close();
     }
