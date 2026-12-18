@@ -12,11 +12,7 @@ import { useSettings } from '~/ui/hooks/data/use-settings';
 import { useCreateExample } from '~/ui/hooks/use-example-mutations';
 import { buildResourceUrl } from '~/ui/hooks/use-insomnia-navigation';
 import { useOpenKonnectDebuggerTab } from '~/ui/hooks/use-insomnia-tab';
-<<<<<<< HEAD
 import { useKonnectPluginsPane } from '~/ui/hooks/use-konnect-plugins-pane';
-import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
-=======
->>>>>>> 5a22762ad (migrate cloud credential action to tanstack mutation)
 
 import { getSetCookieHeaders } from '../../../common/misc';
 import { MAX_ACL_ERROR_BODY_BYTES, readResponsePluginEntries } from '../../../konnect/response-diagnostics';
@@ -450,9 +446,7 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
           </ErrorBoundary>
         </TabPanel>
       </Tabs>
-      {pluginsPane.show && (
-        <KonnectPluginsPane entries={pluginEntries} onHide={() => pluginsPane.setHidden(true)} />
-      )}
+      {pluginsPane.show && <KonnectPluginsPane entries={pluginEntries} onHide={() => pluginsPane.setHidden(true)} />}
       <ErrorBoundary errorClassName="font-error pad text-center">
         {(isExecuting || isRequestSending) && (
           <ResponseTimer
