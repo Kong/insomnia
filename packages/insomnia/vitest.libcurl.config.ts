@@ -14,11 +14,12 @@ import { defineConfig } from 'vitest/config';
 // the run serial (one fork, files back to back), which keeps the addon's global state from leaking
 // between files — it matters because preflight asserts process-wide runtime properties.
 //
-// Snapshot behaviour is left at vitest's defaults on purpose: locally (no `CI`) a missing snapshot is
-// written and the run passes, which is how a new platform is recorded; with `CI=true` a missing
-// snapshot fails and nothing is written. Do not add `snapshotFormat`/`resolveSnapshotPath` here —
-// `helpers/snapshot.ts` owns the paths, and the raw-string comparison is what makes the trailing
-// newline part of the contract.
+// Snapshot write policy is **not** configured here. vitest 3.2.4 has no user-settable
+// `snapshotOptions.updateSnapshot` (its value is hardcoded from `isCI` and the `--update` flag, so it
+// can only be "compare" or "rewrite everything"), so the middle ground the contract needs — write
+// only what is missing, never overwrite — is implemented in `helpers/snapshot.ts#expectSnapshot`.
+// Do not add `snapshotFormat`/`resolveSnapshotPath` here either: the same helper owns the paths, and
+// the raw-string comparison is what makes the trailing newline part of the contract.
 export default defineConfig({
   define: {
     __IS_RENDERER__: JSON.stringify(false),

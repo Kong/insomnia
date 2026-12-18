@@ -1,6 +1,10 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { expect } from 'vitest';
+
+import { decide, isAuthorMode, type L2Mode } from './mode';
 
 // Snapshot paths are the one place the on-disk layout is encoded.
 //
@@ -48,33 +52,31 @@ const warnOnce = (message: string): void => {
   console.warn(`[L2] ${message}`);
 };
 
-// Whether to compare, author, or skip — decided by "has this platform been recorded".
+// Which behaviour this run is under. The decision itself lives in `mode.ts` (pure, unit-tested);
+// this wrapper only supplies the two facts it needs.
 //
-// - recorded            -> compare (both locally and in CI).
-// - not recorded + CI   -> skip. `CI=true` makes vitest use `updateSnapshot: 'none'`, so running the
-//   cases would fail on the missing files; skipping keeps "not recorded yet" from becoming either a
-//   false red or a silent write.
-// - not recorded, no CI -> author. vitest's default `new` mode writes the snapshot files, which is
-//   the first run on a new platform/architecture; the files appear as untracked and are committed
-//   after review.
-// `L2_REQUIRE_BASELINE=1` turns the CI skip into a failure (see `manifest.l2.ts`), so the blind spot
-// is temporary and cannot be forgotten by accident.
+// - recorded                          -> compare.
+// - not recorded, `L2_AUTHOR=1`       -> author (missing files are written by `expectSnapshot`, and
+//   every existing file is still compared).
+// - not recorded, no `L2_AUTHOR`      -> skip, with a warning naming the authoring command.
+//   `L2_REQUIRE_BASELINE=1` upgrades this from "temporary blind spot" to a failure
+//   (`manifest.l2.ts`), which is what CI sets.
+export const currentMode = (): L2Mode => decide({ hasBaseline: hasPlatformBaseline(), author: isAuthorMode() });
+
 export const shouldSkip = (): boolean => {
-  if (hasPlatformBaseline()) {
+  const mode = currentMode();
+
+  if (mode === 'compare') {
     return false;
   }
 
   const hint =
     `no L2 baseline recorded for ${platformDir()}; ` +
-    `run \`npm run -w insomnia test:l2\` with CI unset and commit __snapshots__/`;
+    'run `npm run -w insomnia test:l2:author` (or the author workflow) and commit __snapshots__/';
 
-  if (process.env.CI) {
-    warnOnce(`skipping l2 cases: ${hint}`);
-    return true;
-  }
+  warnOnce(mode === 'author' ? `authoring l2 snapshots: ${hint}` : `skipping l2 cases: ${hint}`);
 
-  warnOnce(`authoring l2 snapshots: ${hint}`);
-  return false;
+  return mode === 'skip';
 };
 
 export const caseSnapshotDir = (): string => path.join(SUITE_ROOT, '__snapshots__', 'cases', platformDir());
@@ -95,6 +97,50 @@ const sortKeys = (value: unknown): unknown => {
   }
 
   return value;
+};
+
+// `expect(...).toMatchFileSnapshot()` with an explicit write policy.
+//
+// The write policy lives here, enforced by this wrapper, and does not depend on vitest's
+// `updateSnapshot` at all: in vitest 3.2.4 that value is not user-configurable (it is hardcoded to
+// `isCI && !UPDATE_SNAPSHOT ? 'none' : UPDATE_SNAPSHOT ? 'all' : 'new'` in
+// `vitest/dist/chunks/coverage.*.js`, and under GitHub Actions `isCI` is always true), so relying on
+// it would give us only "compare" or "rewrite everything". The middle ground — write what is
+// missing, never touch what exists — is what follows.
+//
+// The policy is keyed on the `L2_AUTHOR` flag, not on the derived mode: authoring is a property of
+// the *run* ("fill in what is missing"), while `decide()` only answers whether the cases may run at
+// all when the platform has no baseline yet. Keying it on the mode would make a single deleted case
+// file unrecoverable on a recorded platform, which is precisely the upgrade-day workflow.
+//
+// - file missing + `L2_AUTHOR=1` -> write it, then compare (which now trivially passes);
+// - file missing + gate          -> fail here, with the recording command, and write nothing;
+// - file present                 -> compare only. That is what makes an author run unable to launder
+//   a regression, and a gate run unable to rewrite a baseline.
+export const expectSnapshot = async (value: string, relativePath: string): Promise<void> => {
+  const testFile = expect.getState().testPath;
+
+  if (!testFile) {
+    throw new Error('expectSnapshot() must be called from inside a test');
+  }
+
+  // Same rule vitest uses for `toMatchFileSnapshot`: relative to the test file, not the cwd.
+  const absolutePath = path.resolve(path.dirname(testFile), relativePath);
+  const exists = existsSync(absolutePath);
+
+  if (!exists && isAuthorMode()) {
+    mkdirSync(path.dirname(absolutePath), { recursive: true });
+    writeFileSync(absolutePath, value);
+  }
+
+  if (!exists && !isAuthorMode()) {
+    throw new Error(
+      `missing snapshot: ${relativePath}\n` +
+        'Record it with `npm run -w insomnia test:l2:author` (or the author workflow) and commit it.',
+    );
+  }
+
+  await expect(value).toMatchFileSnapshot(relativePath);
 };
 
 // Sorted keys + 2 spaces + exactly one trailing newline.
