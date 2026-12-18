@@ -53,7 +53,7 @@ jobs:
             platform: linux-x64
           - os: windows-latest
             platform: win32-x64
-          - os: macos-14
+          - os: macos-latest
             platform: darwin-arm64
     runs-on: ${{ matrix.os }}
     permissions:
@@ -92,62 +92,28 @@ jobs:
         env:
           L2_REQUIRE_BASELINE: '1'
 
-      # A gate run must not produce files: `updateSnapshot: 'none'` is set in the config, and this
-      # catches any future change that starts writing (a rewritten baseline is not a passing gate).
+      # A gate run must not produce files: without `L2_AUTHOR=1`, `expectSnapshot()` refuses to write
+      # a missing snapshot, and this catches any future change that starts writing (a rewritten
+      # baseline is not a passing gate).
       - name: No snapshot writes during a gate run
         shell: bash
         run: |
           git diff --exit-code -- packages/insomnia/test/libcurl-l2/__snapshots__
           test -z "$(git status --porcelain --untracked-files=all -- packages/insomnia/test/libcurl-l2/__snapshots__)"
 
-  # The requested platform list is resolved into a matrix instead of being checked inside each leg:
-  # a job-level `if` cannot read `matrix` (that context only exists once the legs do), so an
-  # unselected platform would still take a runner and pay for a full `npm ci`. Building the matrix
-  # here means unselected platforms never start at all.
-  select:
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'author'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions: {}
-    outputs:
-      matrix: ${{ steps.build.outputs.matrix }}
-    steps:
-      - name: Resolve platforms to a matrix
-        id: build
-        shell: bash
-        env:
-          PLATFORMS: ${{ inputs.platforms }}
-        run: |
-          set -euo pipefail
-          include=""
-          IFS=',' read -ra requested <<< "$PLATFORMS"
-          for raw in "${requested[@]}"; do
-            platform="$(echo "$raw" | tr -d '[:space:]')"
-            [ -z "$platform" ] && continue
-            case "$platform" in
-              linux-x64) os=ubuntu-24.04 ;;
-              win32-x64) os=windows-latest ;;
-              darwin-arm64) os=macos-14 ;;
-              *)
-                echo "::error::unknown platform '$platform' (expected linux-x64, win32-x64 or darwin-arm64)"
-                exit 1
-                ;;
-            esac
-            include="${include}${include:+,}{"os":"$os","platform":"$platform"}"
-          done
-          if [ -z "$include" ]; then
-            echo "::error::inputs.platforms selected no platforms"
-            exit 1
-          fi
-          echo "matrix={"include":[$include]}" >> "$GITHUB_OUTPUT"
-
   author:
-    needs: select
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'author'
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x64
+          - os: windows-latest
+            platform: win32-x64
+          - os: macos-latest
+            platform: darwin-arm64
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -173,6 +139,7 @@ jobs:
           scope: '@kong'
 
       - name: Install packages
+        if: contains(format(',{0},', inputs.platforms), format(',{0},', matrix.platform))
         run: npm ci
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -180,18 +147,21 @@ jobs:
 
       # No L2_REQUIRE_BASELINE here: the whole point is that the baseline is about to be created.
       - name: Author snapshots (${{ matrix.platform }})
+        if: contains(format(',{0},', inputs.platforms), format(',{0},', matrix.platform))
         run: npm run test:l2:author -w insomnia
 
-      # `updateSnapshot: 'new'` writes missing files only, so anything that shows up as a modification
-      # means a committed baseline disagrees with the binary — that is a finding, not something to
-      # upload and merge.
+      # `L2_AUTHOR=1` writes missing files only — existing snapshots are still compared — so anything
+      # that shows up as a modification means a committed baseline disagrees with the binary: that is
+      # a finding, not something to upload and merge.
       - name: Only additions are allowed
+        if: contains(format(',{0},', inputs.platforms), format(',{0},', matrix.platform))
         shell: bash
         run: |
           git status --porcelain --untracked-files=all -- packages/insomnia/test/libcurl-l2/__snapshots__
           ! git diff --name-only -- packages/insomnia/test/libcurl-l2/__snapshots__ | grep .
 
       - name: Upload snapshots (${{ matrix.platform }})
+        if: contains(format(',{0},', inputs.platforms), format(',{0},', matrix.platform))
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: l2-snapshots-${{ matrix.platform }}
