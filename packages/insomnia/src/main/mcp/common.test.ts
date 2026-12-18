@@ -100,6 +100,32 @@ describe('getIncomingMessageHttpInfo', () => {
   it('ignores notifications', () => {
     expect(getIncomingMessageHttpInfo(makeHttpContext(), { method: 'notifications/progress' })).toBeUndefined();
   });
+
+  it('masks the value of a sensitive incoming response header', () => {
+    const context = {
+      httpResponsesByJsonRpcId: new Map([
+        [
+          4,
+          {
+            statusCode: 200,
+            statusMessage: 'OK',
+            responseHeaders: [
+              { name: 'set-cookie', value: 'session=abc' },
+              { name: 'x-exchange', value: 'tools/list' },
+            ],
+          },
+        ],
+      ]),
+    } as unknown as ConnectionContext;
+
+    expect(getIncomingMessageHttpInfo(context, { id: 4 })).toEqual({
+      summary: '200 OK',
+      headers: [
+        { name: 'set-cookie', value: CONFIDENTIAL_MASK_VALUE },
+        { name: 'x-exchange', value: 'tools/list' },
+      ],
+    });
+  });
 });
 
 describe('buildMcpRequestCurl', () => {
