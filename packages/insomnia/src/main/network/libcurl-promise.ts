@@ -341,6 +341,68 @@ export function parseResolvedProxy(pacString: string | undefined): { proxyUrl: s
   return { proxyUrl: proxyAddr, proxyType: curlProxyType };
 }
 
+// The four helpers below are shared by `createConfiguredCurlInstance` and the SSE handler in
+// `api.protocol.ts`. They exist because both call sites had byte-identical blocks (proxy application,
+// manual-proxy resolution, ACCEPT_ENCODING/CAINFO_BLOB/SSL_OPTIONS); everything else in those two
+// paths differs on purpose and is *not* unified — see the `// NOTE:` markers at the call sites.
+
+// Only the `setOpt` seam, so tests can pass a recorder instead of a native handle.
+export type CurlOptionSink = Pick<Curl, 'setOpt'>;
+export type ResolvedProxy = NonNullable<ReturnType<typeof parseResolvedProxy>>;
+export interface ManualProxySettings {
+  httpProxy: string;
+  httpsProxy: string;
+  noProxy: string;
+}
+
+// Pure: picks the manual proxy for a URL and reports the bypass list unchanged (curl still needs the
+// raw list for IP/CIDR entries it understands and `shouldBypassProxyForHost` does not).
+export const resolveManualProxy = (url: string, settings: ManualProxySettings): { proxy: string; noProxy: string } => {
+  const { protocol, hostname } = urlParse(url);
+  const proxyHost = protocol === 'https:' ? settings.httpsProxy : settings.httpProxy;
+  const proxy = !shouldBypassProxyForHost(hostname, settings.noProxy) && proxyHost ? setDefaultProtocol(proxyHost) : '';
+
+  return { proxy, noProxy: settings.noProxy };
+};
+
+// A null result means "direct connection": PROXY is cleared, and PROXYTYPE is left alone.
+export const applyResolvedProxy = (curl: CurlOptionSink, resolved: ResolvedProxy | null): void => {
+  if (!resolved) {
+    curl.setOpt(Curl.option.PROXY, '');
+    return;
+  }
+
+  curl.setOpt(Curl.option.PROXYTYPE, resolved.proxyType);
+  curl.setOpt(Curl.option.PROXY, resolved.proxyUrl);
+};
+
+export const applyManualProxy = (curl: CurlOptionSink, manual: { proxy: string; noProxy: string }): void => {
+  curl.setOpt(Curl.option.PROXY, manual.proxy);
+
+  if (manual.proxy) {
+    curl.setOpt(Curl.option.PROXYAUTH, CurlAuth.Any);
+  }
+
+  // also pass the raw list to curl, which still correctly handles IP/CIDR entries (e.g. "192.168.0.0/16")
+  if (manual.noProxy) {
+    curl.setOpt(Curl.option.NOPROXY, manual.noProxy);
+  }
+};
+
+export const applyBaseTransportOptions = (
+  curl: CurlOptionSink,
+  { caCert, noDecompress = false }: { caCert: string | null; noDecompress?: boolean },
+): void => {
+  // whether to decompress response content
+  curl.setOpt(Curl.option.ACCEPT_ENCODING, noDecompress ? null : '');
+  // fallback to root certificates or leave unset to use keychain on macOS
+  if (caCert) {
+    curl.setOpt(Curl.option.CAINFO_BLOB, caCert);
+  }
+  // Use the system's native CA store for SSL certificate verification
+  curl.setOpt(Curl.option.SSL_OPTIONS, CurlSslOpt.NativeCa);
+};
+
 export const createConfiguredCurlInstance = async ({
   req,
   settings,
@@ -368,14 +430,9 @@ export const createConfiguredCurlInstance = async ({
   curl.setOpt(Curl.option.VERBOSE, true);
   // True so curl doesn't print progress
   curl.setOpt(Curl.option.NOPROGRESS, true);
-  // whether to decompress response content
-  curl.setOpt(Curl.option.ACCEPT_ENCODING, noDecompress ? null : '');
-  // fallback to root certificates or leave unset to use keychain on macOS
-  if (caCert) {
-    curl.setOpt(Curl.option.CAINFO_BLOB, caCert);
-  }
-  // Use the system's native CA store for SSL certificate verification
-  curl.setOpt(Curl.option.SSL_OPTIONS, CurlSslOpt.NativeCa);
+  applyBaseTransportOptions(curl, { caCert, noDecompress });
+  // NOTE: client certificates, validateSSL and their timeline entries are HTTP-only; SSE sets none of
+  // them, so they stay out of the shared helpers instead of growing default-valued parameters.
   certificates.forEach(validCert => {
     const { passphrase, cert, key, pfx } = validCert;
     if (cert) {
@@ -420,33 +477,24 @@ export const createConfiguredCurlInstance = async ({
 
   if (!settings.proxyEnabled) {
     // When proxy is not explicitly configured, fall back to system proxy
-    let resolved: ReturnType<typeof parseResolvedProxy> = null;
+    let resolved: ResolvedProxy | null = null;
     try {
       const systemProxy = await electron.session.defaultSession.resolveProxy(finalUrl);
       resolved = parseResolvedProxy(systemProxy);
     } catch {
       // If resolveProxy fails (e.g. invalid URL, session issues), fall back to direct connection
     }
+    applyResolvedProxy(curl, resolved);
+    // NOTE: the timeline message stays at the call site; helpers only touch setOpt.
     if (resolved) {
-      curl.setOpt(Curl.option.PROXYTYPE, resolved.proxyType);
-      curl.setOpt(Curl.option.PROXY, resolved.proxyUrl);
       debugTimeline.push({ value: `Using system proxy: ${resolved.proxyUrl}`, name: 'Text', timestamp: Date.now() });
-    } else {
-      curl.setOpt(Curl.option.PROXY, '');
     }
   } else {
-    const { protocol, hostname } = urlParse(finalUrl);
-    const { httpProxy, httpsProxy, noProxy } = settings;
-    const proxyHost = protocol === 'https:' ? httpsProxy : httpProxy;
-    const proxy = !shouldBypassProxyForHost(hostname, noProxy) && proxyHost ? setDefaultProtocol(proxyHost) : '';
-    curl.setOpt(Curl.option.PROXY, proxy);
-    if (proxy) {
-      debugTimeline.push({ value: `Using proxy: ${proxy}`, name: 'Text', timestamp: Date.now() });
-      curl.setOpt(Curl.option.PROXYAUTH, CurlAuth.Any);
-    }
-    // also pass the raw list to curl, which still correctly handles IP/CIDR entries (e.g. "192.168.0.0/16")
-    if (noProxy) {
-      curl.setOpt(Curl.option.NOPROXY, noProxy);
+    const manual = resolveManualProxy(finalUrl, settings);
+    applyManualProxy(curl, manual);
+    // NOTE: the timeline message stays at the call site; helpers only touch setOpt.
+    if (manual.proxy) {
+      debugTimeline.push({ value: `Using proxy: ${manual.proxy}`, name: 'Text', timestamp: Date.now() });
     }
   }
   const { timeout } = settings;
