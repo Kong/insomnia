@@ -2,7 +2,7 @@ import {
   exportGlobalEnvironmentToFile,
   exportMcpClientToFile,
   exportMockServerToFile,
-} from 'insomnia/src/ui/components/settings/import-export';
+} from 'insomnia/src/ui/components/settings/export';
 import type { ApiSpec, MockServer, Project, Workspace } from 'insomnia-data';
 import { models } from 'insomnia-data';
 import React, { type FC, Fragment, useCallback, useState } from 'react';
@@ -301,7 +301,7 @@ export const WorkspaceCardDropdown: FC<Props> = props => {
                           <>
                             Do you wish to remove your local copy of the{' '}
                             <strong className="break-all whitespace-pre-wrap">{workspace?.name}</strong>{' '}
-                            {getWorkspaceLabel(workspace).singular}? This will not affect anything in Konnect, or any
+                            {getWorkspaceLabel(workspace).singular}? This will not affect anything in Kong API Gateway, or any
                             other users.
                           </>
                         ) : (

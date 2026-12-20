@@ -2,6 +2,13 @@ import type { CurlRequestOptions } from '../main/network/libcurl-promise';
 
 const cancelRequestFunctionMap = new Map<string, () => void>();
 
+/** The message every cancelled send settles with. */
+export const REQUEST_CANCELLED_MESSAGE = 'Request was cancelled';
+
+/** A send that stopped because the user cancelled it, not because it failed. */
+export const isRequestCancelled = (error: unknown) =>
+  error instanceof Error && error.message === REQUEST_CANCELLED_MESSAGE;
+
 export async function cancelRequestById(requestId: string) {
   window.main.completeExecutionStep({ requestId });
   const cancel = cancelRequestFunctionMap.get(requestId);
@@ -26,7 +33,7 @@ export const cancellableExecution = async (options: { id: string; fn: Promise<an
     });
   } catch (err) {
     if (err.name === 'AbortError') {
-      throw new Error('Request was cancelled');
+      throw new Error(REQUEST_CANCELLED_MESSAGE);
     }
     console.log('[network] Error', err);
     throw err;
@@ -48,7 +55,7 @@ export const cancellableCurlRequest = async (requestOptions: CurlRequestOptions)
     return result;
   } catch (err) {
     if (err.name === 'AbortError') {
-      return { statusMessage: 'Cancelled', error: 'Request was cancelled' };
+      return { statusMessage: 'Cancelled', error: REQUEST_CANCELLED_MESSAGE };
     }
     console.log('[network] Error', err);
     return { statusMessage: 'Error', error: err.message || 'Something went wrong trying to create curl request' };

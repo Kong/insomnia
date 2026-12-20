@@ -10,34 +10,67 @@ import {
   dialog,
   ipcMain,
   Menu,
+  type MenuItem,
   type MenuItemConstructorOptions,
   MessageChannelMain,
   screen,
   shell,
 } from 'electron';
+import { models, services } from 'insomnia-data';
 import { isLinux, isMac } from 'insomnia-data/common';
 
 import { invariant } from '~/common/utils/invariant';
 import { AnalyticsEvent, trackAnalyticsEvent } from '~/main/analytics';
 
 import { getAppBuildDate, getAppVersion, getProductName, isDevelopment, MNEMONIC_SYM } from '../common/constants';
+import { type ChangeBufferEvent, database as db } from '../common/database';
 import { docsBase } from '../common/documentation';
 import { getElectronStorage } from './electron-storage';
 import { ipcMainOn } from './ipc/electron';
 import { getLogDirectory } from './log';
 import { createPluginWindow, destroyPluginWindow, getPluginWindow } from './plugin-window';
 import { isTrustedAppOrigin } from './trusted-origin';
+import { browserWindows } from './window-registry';
 import { MAIN_WINDOW_SECURITY } from './window-security';
 
 const DEFAULT_WIDTH = 1280;
 const DEFAULT_HEIGHT = 720;
 const MINIMUM_WIDTH = 500;
 const MINIMUM_HEIGHT = 400;
-const browserWindows = new Map<'Insomnia' | 'HiddenBrowserWindow', ElectronBrowserWindow>();
-export function getMainWindow(): ElectronBrowserWindow | null {
-  return browserWindows.get('Insomnia') ?? null;
-}
 let hiddenWindowIsBusy = false;
+
+// Every open window has its own copy of the menu, so keep them all in sync with the Debug Mode setting.
+const debugModeMenuItems = new Set<MenuItem>();
+let isWatchingDebugMode = false;
+
+const getDebugModeLabel = (debugMode: boolean) => `${debugMode ? 'Disable' : 'Enable'} Debug Mode`;
+
+function trackDebugModeMenuItem(menuItem: MenuItem | null, window: ElectronBrowserWindow) {
+  if (!menuItem) {
+    return;
+  }
+  debugModeMenuItems.add(menuItem);
+  window.on('closed', () => debugModeMenuItems.delete(menuItem));
+
+  services.settings.get().then(({ debugMode }) => {
+    menuItem.label = getDebugModeLabel(debugMode);
+  });
+
+  if (isWatchingDebugMode) {
+    return;
+  }
+  isWatchingDebugMode = true;
+  db.onChange(async (changes: ChangeBufferEvent[]) => {
+    for (const [event, doc] of changes) {
+      if (event === 'update' && models.settings.isSettings(doc)) {
+        debugModeMenuItems.forEach(item => {
+          item.label = getDebugModeLabel(doc.debugMode);
+        });
+      }
+    }
+  });
+}
+
 interface Bounds {
   height?: number;
   width?: number;
@@ -513,6 +546,14 @@ export function createWindow(): ElectronBrowserWindow {
         },
       },
       {
+        id: 'toggle-debug-mode',
+        label: getDebugModeLabel(false),
+        click: async () => {
+          const { debugMode } = await services.settings.get();
+          await services.settings.patch({ debugMode: !debugMode });
+        },
+      },
+      {
         type: 'separator',
       },
       {
@@ -707,6 +748,18 @@ export function createWindow(): ElectronBrowserWindow {
           w.webContents.send('reload-plugins');
         },
       },
+      {
+        label: `${MNEMONIC_SYM}Clear All Response History`,
+        click: () => {
+          const w = BrowserWindow.getFocusedWindow();
+
+          if (!w || !w.webContents) {
+            return;
+          }
+
+          w.webContents.send('clear-all-response-history');
+        },
+      },
     ],
   };
   const template: MenuItemConstructorOptions[] = [];
@@ -734,12 +787,14 @@ export function createWindow(): ElectronBrowserWindow {
     template.push(developerMenu);
   }
 
+  const menu = Menu.buildFromTemplate(template);
   if (isMac) {
-    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+    Menu.setApplicationMenu(menu);
   } else {
     // setMenu only works for Windows and Linux
-    mainBrowserWindow.setMenu(Menu.buildFromTemplate(template));
+    mainBrowserWindow.setMenu(menu);
   }
+  trackDebugModeMenuItem(menu.getMenuItemById('toggle-debug-mode'), mainBrowserWindow);
 
   return mainBrowserWindow;
 }

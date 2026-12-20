@@ -4,8 +4,9 @@ import React, { type FC } from 'react';
 import { Heading } from 'react-aria-components';
 import { useParams } from 'react-router';
 
-import { useRootLoaderData } from '~/root';
 import { useGitCredentials } from '~/ui/hooks/use-git-credentials';
+import { useKonnectOAuthConnected } from '~/ui/hooks/use-konnect-oauth-connected';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 import { ProjectCreateForm } from '../project/project-create-form';
 
@@ -16,6 +17,7 @@ interface Props {
 export const NoProjectView: FC<Props> = ({ storageRules }) => {
   const { organizationId } = useParams() as { organizationId: string };
   const { settings } = useRootLoaderData()!;
+  const hasKonnectOAuth = useKonnectOAuthConnected();
   const { credentials, providers } = useGitCredentials();
 
   // Konnect projects come exclusively from sync, so there is nothing for the user to create here.
@@ -24,10 +26,10 @@ export const NoProjectView: FC<Props> = ({ storageRules }) => {
       <div className="flex h-full w-full flex-col items-center gap-3 pt-[15%] text-center text-(--color-font)">
         <span className="text-xl font-semibold">No control planes synced yet</span>
         <span className="max-w-md text-(--hl)">
-          Projects here mirror your Konnect control planes.
-          {settings.hasKonnectPat
-            ? ' Sync from Konnect to pull them in.'
-            : ' Connect a Konnect personal access token from the sidebar to get started.'}
+          Projects here mirror your Kong API Gateway control planes.
+          {settings.hasKonnectPat || hasKonnectOAuth
+            ? ' Sync from Kong API Gateway to pull them in.'
+            : ' Connect to Kong API Gateway from the sidebar to get started.'}
         </span>
       </div>
     );

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ChangeBufferEvent } from 'insomnia-data';
-import React, { createContext, type PropsWithChildren, useContext, useEffect, useState } from 'react';
+import React, { createContext, type PropsWithChildren, useContext, useEffect } from 'react';
 
 import { updateAppDataOnDbChanges } from '~/common/app-data';
 
@@ -15,23 +15,27 @@ const createAppDataQueryClient = () =>
         networkMode: 'always',
         refetchOnWindowFocus: false,
       },
+      mutations: {
+        // Local database mutations should run regardless of network connectivity.
+        networkMode: 'always',
+      },
     },
   });
+
+export const dbQueryClient = createAppDataQueryClient();
 
 const DBQueryClientContext = createContext<QueryClient | null>(null);
 
 export const AppDataCacheProvider = ({ children }: PropsWithChildren) => {
-  const [queryClient] = useState(createAppDataQueryClient);
-
   useEffect(() => {
     return window.main.on('db.changes', (_, changes: ChangeBufferEvent[]) => {
-      updateAppDataOnDbChanges(queryClient, changes);
+      updateAppDataOnDbChanges(dbQueryClient, changes);
     });
-  }, [queryClient]);
+  }, []);
 
   return (
-    <DBQueryClientContext.Provider value={queryClient}>
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    <DBQueryClientContext.Provider value={dbQueryClient}>
+      <QueryClientProvider client={dbQueryClient}>{children}</QueryClientProvider>
     </DBQueryClientContext.Provider>
   );
 };

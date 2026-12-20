@@ -9,6 +9,7 @@ export type {
   CloudProviderName,
   AWSFileCredential,
   AWSTemporaryCredential,
+  GCPCredential,
   HCPCredential,
   HCPVaultDedicatedAppRoleCredential,
   HCPVaultDedicatedTokenCredential,
@@ -38,6 +39,7 @@ export type { ProtoDirectory } from './proto-directory';
 export type { ProtoFile } from './proto-file';
 export type { Cookie, CookieJar } from './cookie-jar';
 export type { Environment, EnvironmentKvPairData, UserUploadEnvironment } from './environment';
+export type { Example, ExamplePatch, ExampleRequest, ExampleResponse, ExampleSummary } from './example';
 // Keep these enums in the shared entrypoint: unlike type-only exports, enums also exist at runtime,
 // so they must be re-exported as values here to preserve a single import path for both type and value usage.
 export { EnvironmentType, EnvironmentKvPairDataType } from './environment';
@@ -80,7 +82,14 @@ export type {
   ResponseInfo,
   RunnerResultPerRequestPerIteration,
 } from './runner-test-result';
-export type { Project, LocalProject, RemoteProject, GitProject, KonnectDeploymentType } from './project';
+export type {
+  Project,
+  LocalProject,
+  RemoteProject,
+  GitProject,
+  KonnectProject,
+  KonnectDeploymentType,
+} from './project';
 export type { ProjectLintRuleset } from './project-lint-ruleset';
 export type { Settings, ThemeSettings } from './settings';
 export type { Stats } from './stats';

@@ -5,7 +5,7 @@ import { models, services } from 'insomnia-data';
 import type { GitAuth } from 'isomorphic-git';
 import { v4 } from 'uuid';
 
-import { getApiBaseURL, getAppWebsiteBaseURL, PLAYWRIGHT_TEST } from '~/common/constants';
+import { getApiBaseURL, getApiSwimlaneHeaders, getAppWebsiteBaseURL, PLAYWRIGHT_TEST } from '~/common/constants';
 import { expiresAtFromOAuthExpiresIn } from '~/sync/git/utils';
 
 import type {
@@ -306,6 +306,7 @@ export class GitHubProvider implements GitRemoteProvider<GitHubProviderConfig> {
         }),
         headers: {
           'Content-Type': 'application/json',
+          ...getApiSwimlaneHeaders(),
         },
       });
 

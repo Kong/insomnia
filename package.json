@@ -46,7 +46,8 @@
     "test:crit:dev": "npm run test:dev -w insomnia-smoke-test -- --project=Critical",
     "postinstall": "patch-package && npm run verify-bundle-plugins -w insomnia && npm run install-libcurl-electron",
     "check-cycle-references": "node scripts/circular-references/check-cycle-references.mjs",
-    "check-cycle-references:baseline": "node scripts/circular-references/check-cycle-references.mjs --update-baseline"
+    "check-cycle-references:baseline": "node scripts/circular-references/check-cycle-references.mjs --update-baseline",
+    "generate:plugins": "node scripts/plugins/generate-manifests.mjs"
   },
   "devDependencies": {
     "@develohpanda/fluent-builder": "^2.1.2",
@@ -83,14 +84,20 @@
     },
     "jshint": {
       "lodash": "4.18.1"
-    }
+    },
+    "domutils@<4.1.0": "4.1.0",
+    "@scalar/json-magic@<0.20.0": "0.20.0",
+    "httpsnippet": {
+      "form-data": "4.0.6"
+    },
+    "jsonpath-plus": "^11.3.0"
   },
   "dependencies": {
-    "@getinsomnia/node-libcurl": "3.3.0",
-    "ajv": "^8.17.1"
+    "@getinsomnia/node-libcurl": "3.3.2",
+    "ajv": "^8.20.0"
   },
   "allowScripts": {
-    "@getinsomnia/node-libcurl@3.3.0": true,
+    "@getinsomnia/node-libcurl@3.3.2": true,
     "@scarf/scarf@1.4.0": true,
     "electron-winstaller@5.4.0": true,
     "esbuild@0.25.12": true,
@@ -98,6 +105,6 @@
     "fsevents@2.3.2": true,
     "fsevents@2.3.3": true,
     "node-llama-cpp@3.18.1": true,
-    "protobufjs@7.6.4": true
+    "protobufjs@7.6.6": true
   }
 }

@@ -36,19 +36,28 @@ import YAML, { parse } from 'yaml';
 import { invariant } from '~/common/utils/invariant';
 import { GitVCSOperationErrors } from '~/sync/git/git-vcs-operation-errors';
 import {
-  gitRemoteProviderRegistry,
   initializeGitRemoteProviders,
   type ProviderEmail,
   type ProviderRepository,
 } from '~/sync/git/providers';
-import type { FileIssue, FileIssueKind } from '~/sync/git/repo-file-watcher';
+import { gitRemoteProviderRegistry } from '~/sync/git/providers/registry';
+import type { FileIssue, WorkspaceFileIssue } from '~/sync/git/repo-file-watcher';
 
-import { INSOMNIA_GITLAB_API_URL } from '../common/constants';
+import { getAppVersion, INSOMNIA_GITLAB_API_URL } from '../common/constants';
 import { database } from '../common/database';
 import { InsomniaFileSchema, InsomniaFileTypeValues } from '../common/import-v5-parser';
 import { migrateToLatestYaml } from '../common/insomnia-schema-migrations';
 import { insomniaSchemaTypeToScope } from '../common/insomnia-v5';
-import { fsClient } from '../sync/git/fs-client';
+import { buildInsomniaChangeReport, type InsomniaChangeReport } from '../common/insomnia-v5-change-report';
+import { checkStrictSchemaMatch } from '../common/zod/check-schema-mismatch';
+import { findUnknownFieldRanges, type UnknownFieldRange } from '../common/zod/find-unknown-field-ranges';
+import {
+  canonicalizeInsomniaFileContent,
+  getInsomniaFileFormatIssue,
+  type InsomniaFileFormatIssue,
+  isUndiscardableChange,
+} from '../sync/git/canonical-file';
+import { type BlockedWrite, type BlockedWriteHandler, fsClient } from '../sync/git/fs-client';
 import { CURRENT_MIGRATION_VERSION, migrateRepoStructureIfNeeded } from '../sync/git/git-repo-migration';
 import GitVCS, {
   fetchRemoteBranches,
@@ -69,7 +78,9 @@ import { RepoFileWatcherRegistry, type WatcherNotifier } from '../sync/git/repo-
 import { routableFSClient } from '../sync/git/routable-fs-client';
 import { shallowClone } from '../sync/git/shallow-clone';
 import { AnalyticsEvent, trackAnalyticsEvent } from './analytics';
+import { enforceGitRepoPolicy, notifyGitRepoPolicyUnverified, readGitOriginUrl } from './git-repo-policy';
 import { ipcMainHandle } from './ipc/electron';
+import { writeFileWithinDir } from './safe-fs-write';
 
 // Initialize Git Remote Providers on module load
 initializeGitRemoteProviders();
@@ -100,6 +111,7 @@ function createElectronNotifier(): WatcherNotifier {
 const _electronNotifier = createElectronNotifier();
 const conflictFilteringNotifier: WatcherNotifier = {
   onDbSynced: () => _electronNotifier.onDbSynced(),
+  onExternalFileChange: payload => trackAnalyticsEvent(AnalyticsEvent.externalFileChangeDetected, { ...payload }),
   onProblemsChanged: payload => {
     _electronNotifier.onProblemsChanged({
       ...payload,
@@ -172,14 +184,6 @@ export function getErrorMessage(error: unknown): string {
 }
 export function vcsEventProperties(type: 'git', action: VCSAction, error?: string) {
   return { type, action, error };
-}
-
-export interface WorkspaceFileIssue {
-  workspaceId: string;
-  gitRepositoryId: string;
-  relPath: string;
-  kind: FileIssueKind;
-  message: string;
 }
 
 interface GetProjectGitFileIssuesOptions {
@@ -632,16 +636,43 @@ async function getGitFSClient({
     }
   }
 
+  // While a pull is in flight, GitVCS.pullWithConflictSupport collects
+  // blocked writes via startCollectBlockedWrites to fold into that pull's own
+  // result. Otherwise (branch checkout, clone, merge), report it as a file
+  // problem so it's still visible via the Git-Sync dropdown's listener.
+  let blockedWrites: BlockedWrite[] | null = null;
+  // `relPath` is relative to whichever client's own base reported it (e.g.
+  // the "other" data client below is rooted at `baseDir/other`, not
+  // `baseDir`) — bind the handler to that base so the recorded absolute
+  // path matches the real target.
+  const makeOnBlockedWrite = (clientBase: string): BlockedWriteHandler => (relPath, message) => {
+    if (blockedWrites) {
+      blockedWrites.push({ relPath, message });
+    } else {
+      repoFileWatcherRegistry.reportWriteBlocked(gitRepositoryId, path.join(clientBase, relPath), relPath, message);
+    }
+  };
+  const onBlockedWrite = makeOnBlockedWrite(baseDir);
+  const collectBlockedWrites = {
+    startCollectBlockedWrites: (target: BlockedWrite[]) => {
+      blockedWrites = target;
+    },
+    stopCollectBlockedWrites: () => {
+      blockedWrites = null;
+    },
+  };
+
   // Workspace FS Client - used when working with a specific workspace
   if (workspaceId) {
     // All app data is stored within a namespaced GIT_INSOMNIA_DIR directory at the root of the repository and is read/written from the local NeDB database
     const neDbClient = NeDBClient.createClient(workspaceId, projectId);
 
     // All git metadata in the GIT_INTERNAL_DIR directory is stored in a git/ directory on the filesystem
-    const gitDataClient = fsClient(baseDir);
+    const gitDataClient = fsClient(baseDir, onBlockedWrite);
 
     // All data outside the directories listed below will be stored in an 'other' directory. This is so we can support files that exist outside the ones the app is specifically in charge of.
-    const otherDataClient = fsClient(path.join(baseDir, 'other'));
+    const otherBaseDir = path.join(baseDir, 'other');
+    const otherDataClient = fsClient(otherBaseDir, makeOnBlockedWrite(otherBaseDir));
 
     // The routable FS client directs isomorphic-git to read/write from the database or from the correct directory on the file system while performing git operations.
     const routableFS = routableFSClient(otherDataClient, {
@@ -649,17 +680,17 @@ async function getGitFSClient({
       [GIT_INTERNAL_DIR]: gitDataClient,
     });
 
-    return routableFS;
+    return { ...routableFS, ...collectBlockedWrites };
   }
 
   // Project FS Client
   // All git metadata in the GIT_INTERNAL_DIR directory is stored in a .git/ directory on the filesystem
-  const gitDataClient = fsClient(baseDir);
+  const gitDataClient = fsClient(baseDir, onBlockedWrite);
 
   // All files (YAML + non-YAML) are stored at the repository root so that
   // native Git tools can operate directly on the repository directory.
   // The RepoFileWatcher is solely responsible for syncing YAML ↔ NeDB.
-  const diskClient = fsClient(baseDir);
+  const diskClient = fsClient(baseDir, onBlockedWrite);
 
   // The routable FS client routes prefix-matched paths (e.g. .git) to
   // specialised FS clients; everything else goes to the disk client.
@@ -667,7 +698,7 @@ async function getGitFSClient({
     [GIT_INTERNAL_DIR]: gitDataClient,
   });
 
-  return routableFS;
+  return { ...routableFS, ...collectBlockedWrites };
 }
 
 /**
@@ -927,7 +958,16 @@ export const getGitBranches = async ({
   }
 };
 
-export const gitFetchAction = async ({ projectId, workspaceId }: { projectId: string; workspaceId?: string }) => {
+export const gitFetchAction = async ({
+  projectId,
+  workspaceId,
+  background = false,
+}: {
+  projectId: string;
+  workspaceId?: string;
+  /** Periodic fetch without user action: must not start interactive sign-ins. */
+  background?: boolean;
+}) => {
   try {
     await assertBranchOnOrigin('fetch');
     const gitRepository = await getGitRepository({ projectId, workspaceId });
@@ -935,6 +975,7 @@ export const gitFetchAction = async ({ projectId, workspaceId }: { projectId: st
       singleBranch: true,
       depth: 1,
       credentialsId: gitRepository.credentialsId,
+      interactive: !background,
     });
 
     return {
@@ -974,22 +1015,19 @@ export const gitLogLoader = async ({ projectId, workspaceId }: { projectId: stri
   }
 };
 
+export interface ChangeEntry {
+  name: string;
+  path: string;
+  status: Status;
+  type: GitFileStatus;
+  symbol: GitFileStatusSymbol;
+  originHasUnknownFields?: boolean;
+}
+
 export interface GitChangesLoaderData {
   changes: {
-    staged: {
-      name: string;
-      path: string;
-      status: Status;
-      type: GitFileStatus;
-      symbol: GitFileStatusSymbol;
-    }[];
-    unstaged: {
-      name: string;
-      path: string;
-      status: Status;
-      type: GitFileStatus;
-      symbol: GitFileStatusSymbol;
-    }[];
+    staged: ChangeEntry[];
+    unstaged: ChangeEntry[];
   };
   branch: string;
   gitRepository?: GitRepository | null;
@@ -1015,9 +1053,39 @@ export const gitChangesLoader = async ({
       hasUncommittedChanges,
     });
 
+    // Check HEAD version of YAML files containing unknown fields.
+    const addUnknownFieldsCheck = async (entries: ChangeEntry[]) =>
+      Promise.all(
+        entries.map(async entry => {
+          if (!entry.path.endsWith('.yaml') || entry.type === 'deleted') {
+            return entry;
+          }
+          const originContents = await GitVCS.readFileAtHead(entry.path);
+          let originHasUnknownFields = false;
+          if (originContents) {
+            try {
+              const document = parse(migrateToLatestYaml(originContents));
+              // Only Insomnia files carry unknown fields; unrelated YAML (e.g. OpenAPI specs) must not be flagged.
+              if (InsomniaFileSchema.safeParse(document).success) {
+                originHasUnknownFields = checkStrictSchemaMatch(InsomniaFileSchema, document).mismatch;
+              }
+            } catch {
+              originHasUnknownFields = false;
+            }
+          }
+          return {
+            ...entry,
+            originHasUnknownFields,
+          };
+        }),
+      );
+
     return {
       branch,
-      changes,
+      changes: {
+        staged: await addUnknownFieldsCheck(changes.staged),
+        unstaged: await addUnknownFieldsCheck(changes.unstaged),
+      },
       gitRepository,
     };
   } catch {
@@ -1121,7 +1189,13 @@ async function containsLegacyInsomniaDir({ fsClient }: { fsClient: PromiseFsClie
  * @param projectId - The project ID to associate migrated workspaces with
  * @returns Object containing changes made during migration or errors
  */
-export async function importLegacyInsomniaFolder({ fsClient, projectId }: { fsClient: PromiseFsClient; projectId: string }) {
+export async function importLegacyInsomniaFolder({
+  fsClient,
+  projectId,
+}: {
+  fsClient: PromiseFsClient;
+  projectId: string;
+}) {
   const changes: { path: string; status: Status }[] = [];
   try {
     // Check if the legacy .insomnia directory exists
@@ -1280,6 +1354,7 @@ const recursivelyFindInsomniaFiles = async (
 
 // Actions
 export const initGitRepoCloneAction = async ({
+  organizationId,
   uri,
   credentialsId,
   ref,
@@ -1294,6 +1369,7 @@ export const initGitRepoCloneAction = async ({
         scope: WorkspaceScope;
         name: string;
         path: string;
+        hasUnknownFields?: boolean;
       }[];
       legacyInsomniaFile?: {
         scope: WorkspaceScope;
@@ -1304,6 +1380,11 @@ export const initGitRepoCloneAction = async ({
       errors: string[];
     }
 > => {
+  const policy = await enforceGitRepoPolicy({ organizationId, uri });
+  if (policy.errors) {
+    return { errors: policy.errors };
+  }
+
   const repoSettingsPatch: Partial<GitRepository> = {};
   repoSettingsPatch.uri = parseGitToHttpsURL(uri);
 
@@ -1340,6 +1421,7 @@ export const initGitRepoCloneAction = async ({
     scope: WorkspaceScope;
     name: string;
     path: string;
+    hasUnknownFields?: boolean;
   }[] = [];
 
   for (const file of insomniaFiles) {
@@ -1355,6 +1437,7 @@ export const initGitRepoCloneAction = async ({
         scope: insomniaSchemaTypeToScope(insomniaFile.type),
         name: insomniaFile.name || 'Untitled',
         path: file,
+        hasUnknownFields: checkStrictSchemaMatch(InsomniaFileSchema, yamlDocument).mismatch,
       });
     }
   }
@@ -1395,6 +1478,14 @@ export const cloneGitRepoAction = async ({
   directory?: string | null;
 }) => {
   try {
+    const policy = await enforceGitRepoPolicy({ organizationId, uri });
+    if (policy.errors) {
+      return { errors: policy.errors };
+    }
+    if (policy.unverified) {
+      notifyGitRepoPolicyUnverified();
+    }
+
     const repoSettingsPatch: Partial<GitRepository> = {};
     repoSettingsPatch.uri = parseGitToHttpsURL(uri);
 
@@ -1535,16 +1626,35 @@ export const cloneGitRepoAction = async ({
       const repoBaseDir = await getRepoBaseDir(gitRepository._id, gitRepository.directory, gitRepository.folderSlug);
 
       if (gitRepository.needsFullClone) {
-        await GitVCS.initFromClone({
-          repoId: gitRepository._id,
-          url: uri,
-          credentialsId: gitRepository.credentialsId,
-          directory: GIT_CLONE_DIR,
-          fs: fsClient,
-          gitDirectory: GIT_INTERNAL_DIR,
-          ref,
-          repoPath: repoBaseDir,
-        });
+        // The watcher isn't started until after this block, so blocked-write
+        // reports would otherwise be dropped silently (reportWriteBlocked is
+        // a no-op with no watcher registered yet). Collect them directly so
+        // a clone whose commit holds an escaping symlink/path is reported as
+        // a failure instead of silently dropping the file and reporting success.
+        const cloneBlockedWrites: BlockedWrite[] = [];
+        fsClient.startCollectBlockedWrites(cloneBlockedWrites);
+        try {
+          await GitVCS.initFromClone({
+            repoId: gitRepository._id,
+            url: uri,
+            credentialsId: gitRepository.credentialsId,
+            directory: GIT_CLONE_DIR,
+            fs: fsClient,
+            gitDirectory: GIT_INTERNAL_DIR,
+            ref,
+            repoPath: repoBaseDir,
+          });
+        } finally {
+          fsClient.stopCollectBlockedWrites();
+        }
+
+        if (cloneBlockedWrites.length > 0) {
+          const errors =
+            cloneBlockedWrites.length === 1
+              ? [`Blocked write outside the repository: ${path.basename(cloneBlockedWrites[0].relPath)}`]
+              : [`Blocked ${cloneBlockedWrites.length} writes outside the repository`];
+          return { errors, gitRepository: repoSettingsPatch };
+        }
 
         await services.gitRepository.update(gitRepository, {
           needsFullClone: false,
@@ -1578,7 +1688,7 @@ export const cloneGitRepoAction = async ({
       const existingRuleset = await services.projectLintRuleset.getByParentId(project._id);
       if (existingRuleset) {
         const rulesetPath = path.join(cloneBaseDir, '.spectral.yaml');
-        await fs.promises.writeFile(rulesetPath, existingRuleset.rulesetContent, 'utf8');
+        await writeFileWithinDir(cloneBaseDir, rulesetPath, existingRuleset.rulesetContent);
       }
 
       await repoFileWatcherRegistry.startWatcher(gitRepository._id, cloneBaseDir, project._id);
@@ -1869,6 +1979,18 @@ export const openGitRepoAction = async ({
       return { errors: [`A project is already connected to this folder: ${resolvedDirectory}`] };
     }
 
+    // Checked read-only before anything is created, so a denied folder is left untouched.
+    const policy = await enforceGitRepoPolicy({
+      organizationId,
+      uri: await readGitOriginUrl(resolvedDirectory),
+    });
+    if (policy.errors) {
+      return { errors: policy.errors };
+    }
+    if (policy.unverified) {
+      notifyGitRepoPolicyUnverified();
+    }
+
     const bufferId = await database.bufferChanges();
 
     const gitRepository = await services.gitRepository.create({
@@ -2156,11 +2278,13 @@ export const updateGitRepoAction = async ({
 }) => {
   try {
     let gitRepositoryId: string | null | undefined = null;
+    let organizationId: string | undefined;
     const gitURI = parseGitToHttpsURL(uri);
 
     if (workspaceId) {
       const workspace = await services.workspace.getById(workspaceId);
       invariant(workspace, 'Workspace not found');
+      organizationId = (await services.project.getById(workspace.parentId))?.parentId;
 
       const workspaceMeta = await services.workspaceMeta.getByParentId(workspaceId);
       gitRepositoryId = workspaceMeta?.gitRepositoryId;
@@ -2168,7 +2292,19 @@ export const updateGitRepoAction = async ({
       const project = await services.project.getById(projectId);
       invariant(project, 'Project not found');
       gitRepositoryId = project.gitRepositoryId;
+      organizationId = project.parentId;
     }
+
+    const enforcePolicy = async () => {
+      if (!organizationId) {
+        return null;
+      }
+      const policy = await enforceGitRepoPolicy({ organizationId, uri });
+      if (!policy.errors && policy.unverified) {
+        notifyGitRepoPolicyUnverified();
+      }
+      return policy.errors ?? null;
+    };
 
     let gitRepository: GitRepository | undefined;
 
@@ -2176,7 +2312,20 @@ export const updateGitRepoAction = async ({
       const effectiveId = models.project.decodeRepoId(gitRepositoryId);
       gitRepository = await services.gitRepository.getById(effectiveId);
       invariant(gitRepository, 'GitRepository not found');
+
+      // Only enforce the policy when the repo URL changes, so credential or author updates on existing repos are not blocked
+      if (gitRepository.uri !== gitURI) {
+        const errors = await enforcePolicy();
+        if (errors) {
+          return { errors };
+        }
+      }
     } else {
+      const errors = await enforcePolicy();
+      if (errors) {
+        return { errors };
+      }
+
       const newRepo: Partial<GitRepository> = {
         uri: gitURI,
         credentialsId: credentialsId,
@@ -2238,6 +2387,11 @@ export const updateGitRepoAction = async ({
       errors: [e.message],
     };
   }
+};
+
+export const checkGitRepoPolicyAction = async ({ organizationId, uri }: { organizationId: string; uri: string }) => {
+  const { errors } = await enforceGitRepoPolicy({ organizationId, uri });
+  return { errors: errors ?? null };
 };
 
 export const resetGitRepoAction = async ({ projectId, workspaceId }: { projectId: string; workspaceId?: string }) => {
@@ -3050,10 +3204,12 @@ export async function pullFromGitRemote({ projectId, workspaceId }: { projectId:
     invariant(credentials, 'Git Credentials not found');
 
     const bufferId = await database.bufferChanges();
-    await GitVCS.pullWithConflictSupport(gitRepository.credentialsId);
+    const pullResult = await GitVCS.pullWithConflictSupport(gitRepository.credentialsId);
+    const hasBlockedWrites = 'blockedWrites' in pullResult && !!pullResult.blockedWrites?.length;
 
-    // Import all YAML files from disk into the DB after pull
-    await repoFileWatcherRegistry.importAllFiles(gitRepository._id);
+    // Import all YAML files from disk. Skip orphan removal on blocked writes,
+    // as disk state may be left inconsistent by refused replacements.
+    await repoFileWatcherRegistry.importAllFiles(gitRepository._id, { skipOrphanRemoval: hasBlockedWrites });
     clearConflictSuppression(repoId);
 
     trackAnalyticsEvent(AnalyticsEvent.vcsAction, {
@@ -3073,8 +3229,23 @@ export async function pullFromGitRemote({ projectId, workspaceId }: { projectId:
 
     await database.flushChanges(bufferId);
 
+    if ('blockedWrites' in pullResult && pullResult.blockedWrites?.length) {
+      const { blockedWrites } = pullResult;
+      const errors =
+        blockedWrites.length === 1
+          ? [`Blocked write outside the repository: ${path.basename(blockedWrites[0].relPath)}`]
+          : [`Blocked ${blockedWrites.length} writes outside the repository`];
+
+      return {
+        success: false,
+        errors,
+      };
+    }
+
     return {
       success: true,
+      // Non-Insomnia files whose conflicts were resolved without asking the user, so the UI can tell them
+      autoResolvedConflicts: 'autoResolvedConflicts' in pullResult ? pullResult.autoResolvedConflicts : undefined,
     };
   } catch (err: unknown) {
     if (err instanceof MergeConflictError) {
@@ -3335,6 +3506,65 @@ export const unstageChangesAction = async ({
   }
 };
 
+export const stagePartialContentAction = async ({
+  projectId,
+  workspaceId,
+  filepath,
+  content,
+}: {
+  projectId: string;
+  workspaceId?: string;
+  filepath: string;
+  // `null` removes the file from the index
+  content: string | null;
+}): Promise<{
+  errors?: string[];
+}> => {
+  try {
+    await getGitRepository({ workspaceId, projectId });
+    // `content` is spliced together by the visual diff; write it the way Git Sync would export it.
+    await GitVCS.stagePartialContent(
+      filepath,
+      content === null ? null : await canonicalizeInsomniaFileContent(content),
+    );
+    return {};
+  } catch (e) {
+    const errorMessage = e instanceof Error ? e.message : 'Error while staging changes';
+    return {
+      errors: [errorMessage],
+    };
+  }
+};
+
+export const discardPartialContentAction = async ({
+  projectId,
+  workspaceId,
+  filepath,
+  content,
+}: {
+  projectId: string;
+  workspaceId?: string;
+  filepath: string;
+  content: string;
+}): Promise<{
+  errors?: string[];
+}> => {
+  try {
+    const gitRepository = await getGitRepository({ workspaceId, projectId });
+    // `content` is spliced together by the visual diff; write it the way Git Sync would export it.
+    await GitVCS.discardPartialContent(filepath, await canonicalizeInsomniaFileContent(content));
+    // Sync the rewritten YAML back into the DB, otherwise the watcher's next
+    // DB -> disk flush would resurrect the discarded change.
+    await repoFileWatcherRegistry.importAllFiles(gitRepository._id);
+    return {};
+  } catch (e) {
+    const errorMessage = e instanceof Error ? e.message : 'Error while discarding changes';
+    return {
+      errors: [errorMessage],
+    };
+  }
+};
+
 function getPreviewItemNameAndScope(previewDiffItem: { before: string; after: string }) {
   let prevName = '';
   let nextName = '';
@@ -3373,6 +3603,24 @@ function getPreviewItemNameAndScope(previewDiffItem: { before: string; after: st
   };
 }
 
+export interface GitDiffDiagnostics {
+  appVersion: string;
+  filepath: string;
+  staged: boolean;
+  comparing: string;
+  beforeOid: string | null;
+  afterOid: string | null;
+  /**
+   * The diff editor renders HEAD/index after schema migration and property-order
+   * normalization against the working copy, which can hide reordering. True when
+   * that rewrite changed what is displayed.
+   */
+  displayNormalized: boolean;
+  /** Untouched committed blob, for support to export and share verbatim. */
+  committedYaml: string | null;
+  report: InsomniaChangeReport;
+}
+
 export type GitDiffResult =
   | {
       name: string;
@@ -3380,9 +3628,14 @@ export type GitDiffResult =
         before: string;
         after: string;
       };
+      diagnostics?: GitDiffDiagnostics;
+      // Lines of `diff.before` holding fields this version of Insomnia doesn't recognize.
+      unknownFieldRanges: UnknownFieldRange[];
       filepath: string;
       scope: WorkspaceScope;
       staged: boolean;
+      /** True when the unstaged change reappears after every discard and can only be resolved by committing it */
+      undiscardable?: boolean;
     }
   | {
       errors: string[];
@@ -3413,20 +3666,91 @@ export const diffFileLoader = async ({
           after: fileStatus.workdir,
         };
 
+    // The change analysis parses both files, so only pay for it when Debug Mode is on.
+    let diagnostics: GitDiffDiagnostics | undefined;
+    if ((await services.settings.get()).debugMode) {
+      // Analyse the untouched blobs so reordering isn't masked by the normalization
+      // applied for rendering.
+      const rawBefore = staged ? fileStatus.rawHead : fileStatus.rawStage || fileStatus.rawHead;
+      const rawAfter = staged ? fileStatus.rawStage : fileStatus.workdir;
+
+      diagnostics = {
+        appVersion: getAppVersion(),
+        filepath,
+        staged,
+        comparing: staged ? 'HEAD (last commit) → index (staged)' : 'index/HEAD (committed) → working copy (on disk)',
+        beforeOid: (staged ? fileStatus.oids.head : fileStatus.oids.stage || fileStatus.oids.head) ?? null,
+        afterOid: (staged ? fileStatus.oids.stage : fileStatus.oids.workdir) ?? null,
+        displayNormalized: (rawBefore ?? '') !== (diff.before ?? ''),
+        committedYaml: rawBefore ?? null,
+        report: buildInsomniaChangeReport(rawBefore, rawAfter),
+      };
+    }
+
     const { name, scope } = getPreviewItemNameAndScope(diff);
+
+    let undiscardable = false;
+    if (!staged) {
+      try {
+        // `diff.before` is migrated and reordered for display, but discard restores the raw index/HEAD content
+        undiscardable = await isUndiscardableChange({
+          filepath,
+          baselineContent: fileStatus.rawStage || fileStatus.rawHead,
+          workingCopyContent: fileStatus.workdir,
+        });
+      } catch (err) {
+        console.warn('[git] Failed to check whether the change can be discarded', filepath, err);
+      }
+    }
 
     return {
       name: name || filepath,
       diff,
+      diagnostics,
+      // Unknown fields live on the original side: saving from this version drops them from the modified side.
+      // When the whole file was removed there is nothing to be dropped, so skip the calculation.
+      unknownFieldRanges: diff.before && diff.after ? findUnknownFieldRanges(diff.before, InsomniaFileSchema) : [],
       filepath,
       scope,
       staged,
+      undiscardable,
     };
   } catch (e) {
     const errorMessage = e instanceof Error ? e.message : 'Error while unstaging changes';
     return {
       errors: [errorMessage],
     };
+  }
+};
+
+/**
+ * Whether either side of a file's diff isn't a file as Insomnia writes it (eg. edited by hand), which the
+ * Visual view can't reliably show or act on. Kept out of `diffFileLoader` so the import -> export replay it
+ * takes doesn't hold up showing the diff.
+ */
+export const fileFormatIssueLoader = async ({
+  projectId,
+  workspaceId,
+  filepath,
+  staged,
+}: {
+  projectId: string;
+  workspaceId?: string;
+  filepath: string;
+  staged: boolean;
+}): Promise<InsomniaFileFormatIssue | null> => {
+  try {
+    await getGitRepository({ workspaceId, projectId });
+    const fileStatus = await GitVCS.fileStatus(filepath);
+    // The raw contents: the diff's `before` is migrated and reordered for display
+    const sides = staged
+      ? [fileStatus.rawHead, fileStatus.rawStage]
+      : [fileStatus.rawStage || fileStatus.rawHead, fileStatus.workdir];
+    const issues = await Promise.all(sides.map(getInsomniaFileFormatIssue));
+    return issues.includes('invalid') ? 'invalid' : issues.includes('non-canonical') ? 'non-canonical' : null;
+  } catch (err) {
+    console.warn('[git] Failed to check the format of the file', filepath, err);
+    return null;
   }
 };
 
@@ -3490,7 +3814,11 @@ const getRepositoryDirectoryTree = async ({
     return emptyTree;
   }
 
-  const rootContents = await fs.promises.readdir(GIT_CLONE_DIR);
+  // Never expose the `.git` directory (or a submodule's `.git` file): it must not be selectable as a
+  // destination for workspace files, and walking its object store is expensive for large repositories.
+  const withoutGitDir = (entries: string[]) => entries.filter(entry => entry !== '.git');
+
+  const rootContents = withoutGitDir(await fs.promises.readdir(GIT_CLONE_DIR));
 
   const folderList: Record<string, string[]> = {
     '': rootContents,
@@ -3502,7 +3830,7 @@ const getRepositoryDirectoryTree = async ({
         const fileOrDirPath = path.join(parentPath, file);
         const stats = await fs.promises.lstat(fileOrDirPath);
         if (await stats.isDirectory()) {
-          const subDirectoryContents = await fs.promises.readdir(fileOrDirPath);
+          const subDirectoryContents = withoutGitDir(await fs.promises.readdir(fileOrDirPath));
           folderList[fileOrDirPath] = subDirectoryContents;
           return {
             id: fileOrDirPath,
@@ -3945,7 +4273,10 @@ export interface GitServiceAPI {
   diff: typeof diff;
   stageChanges: typeof stageChangesAction;
   unstageChanges: typeof unstageChangesAction;
+  stagePartialContent: typeof stagePartialContentAction;
+  discardPartialContent: typeof discardPartialContentAction;
   diffFileLoader: typeof diffFileLoader;
+  fileFormatIssueLoader: typeof fileFormatIssueLoader;
   getRepositoryDirectoryTree: typeof getRepositoryDirectoryTree;
   migrateLegacyInsomniaFolderToFile: typeof migrateLegacyInsomniaFolderToFile;
   fetchGitRemoteBranches: typeof fetchGitRemoteBranches;
@@ -4055,7 +4386,16 @@ export const registerGitServiceAPI = () => {
   ipcMainHandle('git.unstageChanges', (_, options: Parameters<typeof unstageChangesAction>[0]) =>
     unstageChangesAction(options),
   );
+  ipcMainHandle('git.stagePartialContent', (_, options: Parameters<typeof stagePartialContentAction>[0]) =>
+    stagePartialContentAction(options),
+  );
+  ipcMainHandle('git.discardPartialContent', (_, options: Parameters<typeof discardPartialContentAction>[0]) =>
+    discardPartialContentAction(options),
+  );
   ipcMainHandle('git.diffFileLoader', (_, options: Parameters<typeof diffFileLoader>[0]) => diffFileLoader(options));
+  ipcMainHandle('git.fileFormatIssueLoader', (_, options: Parameters<typeof fileFormatIssueLoader>[0]) =>
+    fileFormatIssueLoader(options),
+  );
   ipcMainHandle('git.getRepositoryDirectoryTree', (_, options: Parameters<typeof getRepositoryDirectoryTree>[0]) =>
     getRepositoryDirectoryTree(options),
   );

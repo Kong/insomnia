@@ -6,6 +6,8 @@ import { services } from 'insomnia-data';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { database as db } from '../../../common/database';
+import type * as InsomniaV5 from '../../../common/insomnia-v5';
+import { getInsomniaV5DataExport, tryImportV5Data } from '../../../common/insomnia-v5';
 import { RepoFileWatcherRegistry } from '../repo-file-watcher';
 
 vi.mock('../../../common/insomnia-v5', () => ({
@@ -75,6 +77,34 @@ describe('RepoFileWatcher orphan reconciliation', () => {
 
     const removed = await services.workspace.getById(workspace._id);
     expect(removed).toBeFalsy();
+  });
+
+  it.each(['.git/hooks/pre-commit.yaml', '.git./x.yaml'])(
+    'never writes a workspace whose gitFilePath points into .git (%s)',
+    async gitFilePath => {
+      await createWorkspaceWithMeta(gitFilePath, null);
+
+      await registry.startWatcher(REPO_ID, repoDir, PROJECT_ID);
+
+      const written = await fs.promises
+        .access(path.join(repoDir, gitFilePath))
+        .then(() => true)
+        .catch(() => false);
+      expect(written).toBe(false);
+    },
+  );
+
+  // Folders created from the new workspace modal only exist in the UI; the watcher must create them on write.
+  it('creates missing parent folders when writing a workspace into a new folder', async () => {
+    await createWorkspaceWithMeta('specs/v1/my-collection.yaml', null);
+
+    await registry.startWatcher(REPO_ID, repoDir, PROJECT_ID);
+
+    const written = await fs.promises
+      .access(path.join(repoDir, 'specs', 'v1', 'my-collection.yaml'))
+      .then(() => true)
+      .catch(() => false);
+    expect(written).toBe(true);
   });
 
   it('keeps a workspace whose YAML is present on disk', async () => {
@@ -253,4 +283,209 @@ describe('RepoFileWatcher ruleset import problems', () => {
     expect(await services.projectLintRuleset.getByParentId(PROJECT_ID)).toBeFalsy();
     expect(getRulesetImportIssue(REPO_ID)).not.toBeNull();
   });
+});
+
+describe('RepoFileWatcher symlink write containment', () => {
+  let repoDir: string;
+  let outsideDir: string;
+  let registry: RepoFileWatcherRegistry;
+  const RULESET_PATH = '.spectral.yaml';
+  const VALID_RULESET = 'extends:\n  - "spectral:oas"\nrules: {}\n';
+
+  beforeEach(async () => {
+    await db.init({ inMemoryOnly: true }, true);
+    repoDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'insomnia-repo-watcher-symlink-'));
+    outsideDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'insomnia-repo-watcher-outside-'));
+    registry = makeRegistry();
+  });
+
+  afterEach(async () => {
+    registry.stopAll();
+    await fs.promises.rm(repoDir, { recursive: true, force: true });
+    await fs.promises.rm(outsideDir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  // Regression for the Git-Sync symlink write-containment fix: a commit
+  // swaps .spectral.yaml (or a workspace's YAML file) for a symlink escaping
+  // the repo. Once the DB already holds a validated ruleset for the
+  // (now-stale) file, every automatic flush (git-status poll, app restart)
+  // must never write that content through the symlink to whatever it points
+  // at outside the repo.
+  it('never writes the project lint ruleset through a symlink escaping the repo', async () => {
+    const target = path.join(outsideDir, 'outside-file.txt');
+    const originalContent = 'this must never change\n';
+    await fs.promises.writeFile(target, originalContent, 'utf8');
+
+    const absPath = path.join(repoDir, RULESET_PATH);
+    // Simulate a prior valid import (commit 1) followed by the symlink swap
+    // (commit 2): the DB already holds validated content for a path that is
+    // now a symlink pointing outside the repo.
+    await services.projectLintRuleset.upsert(PROJECT_ID, { rulesetContent: VALID_RULESET });
+    await fs.promises.symlink(path.relative(repoDir, target), absPath);
+
+    await registry.startWatcher(REPO_ID, repoDir, PROJECT_ID);
+    await registry.flushNow(REPO_ID);
+
+    expect(await fs.promises.readFile(target, 'utf8')).toBe(originalContent);
+    // The symlink itself must be left alone too, not silently deleted/replaced.
+    const stat = await fs.promises.lstat(absPath);
+    expect(stat.isSymbolicLink()).toBe(true);
+  });
+
+  it('never writes a workspace export through a symlink escaping the repo', async () => {
+    const target = path.join(outsideDir, 'outside-workspace-file.txt');
+    const originalContent = 'this must never change either\n';
+    await fs.promises.writeFile(target, originalContent, 'utf8');
+
+    const gitFilePath = 'insomnia.wrk_symlinked.yaml';
+    const absPath = path.join(repoDir, gitFilePath);
+
+    // Simulate the real-world sequence: the workspace file is a normal,
+    // already-tracked file when the watcher starts (first clone) — then, in
+    // a later pull, a commit swaps it for a symlink escaping the repo.
+    // gitStatusAction's flushNow() runs on every status poll/restart WITHOUT
+    // re-running importAllFiles' orphan reconciliation in between, so this
+    // must be safe even though nothing re-scans the file first.
+    await fs.promises.writeFile(absPath, 'name: Original\n', 'utf8');
+    await createWorkspaceWithMeta(gitFilePath, Date.now());
+    await registry.startWatcher(REPO_ID, repoDir, PROJECT_ID);
+
+    await fs.promises.rm(absPath);
+    await fs.promises.symlink(path.relative(repoDir, target), absPath);
+
+    await registry.flushNow(REPO_ID);
+
+    expect(await fs.promises.readFile(target, 'utf8')).toBe(originalContent);
+    const stat = await fs.promises.lstat(absPath);
+    expect(stat.isSymbolicLink()).toBe(true);
+  });
+});
+
+describe('RepoFileWatcher external file change reporting', () => {
+  let repoDir: string;
+  let registry: RepoFileWatcherRegistry;
+  let onExternalFileChange: ReturnType<typeof vi.fn>;
+  let restoreInsomniaV5Mocks: () => void;
+
+  /** Longer than the watcher's report debounce (1500ms): a recorded change is only reported once it elapses. */
+  const waitPastReportDebounce = () => new Promise(resolve => setTimeout(resolve, 2000));
+
+  /** Creates a workspace that the watcher writes to `gitFilePath` when it starts. */
+  const createWorkspace = async (name: string, scope: 'collection' | 'design', gitFilePath: string) => {
+    const workspace = await services.workspace.create({ name, scope, parentId: PROJECT_ID });
+    await services.environment.getOrCreateForParentId(workspace._id);
+    await services.cookieJar.getOrCreateForParentId(workspace._id);
+    if (scope === 'design') {
+      await services.apiSpec.getOrCreateForParentId(workspace._id);
+    }
+    const meta = await services.workspaceMeta.getOrCreateByParentId(workspace._id);
+    await services.workspaceMeta.update(meta, { gitFilePath, gitFileLastSyncTime: null });
+    return workspace;
+  };
+
+  const renameInFile = async (absPath: string, from: string, to: string) => {
+    const content = await fs.promises.readFile(absPath, 'utf8');
+    expect(content).toContain(`name: ${from}`);
+    await fs.promises.writeFile(absPath, content.replace(`name: ${from}`, `name: ${to}`), 'utf8');
+  };
+
+  /** Starts the watcher, which writes the workspaces to disk, and checks that its own writes aren't reported. */
+  const startWatcher = async () => {
+    await registry.startWatcher(REPO_ID, repoDir, PROJECT_ID);
+    await registry.flushNow(REPO_ID);
+    await waitPastReportDebounce();
+    expect(onExternalFileChange).not.toHaveBeenCalled();
+  };
+
+  beforeEach(async () => {
+    // These tests need real workspace YAML: swap the file-level mocks for the actual Insomnia v5 export/import.
+    const actual = await vi.importActual<typeof InsomniaV5>('../../../common/insomnia-v5');
+    const mockedExport = vi.mocked(getInsomniaV5DataExport).getMockImplementation()!;
+    const mockedImport = vi.mocked(tryImportV5Data).getMockImplementation()!;
+    restoreInsomniaV5Mocks = () => {
+      vi.mocked(getInsomniaV5DataExport).mockImplementation(mockedExport);
+      vi.mocked(tryImportV5Data).mockImplementation(mockedImport);
+    };
+    vi.mocked(getInsomniaV5DataExport).mockImplementation(actual.getInsomniaV5DataExport);
+    vi.mocked(tryImportV5Data).mockImplementation(actual.tryImportV5Data);
+
+    await db.init({ inMemoryOnly: true }, true);
+    repoDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'insomnia-repo-watcher-external-'));
+    onExternalFileChange = vi.fn();
+    registry = new RepoFileWatcherRegistry({ onDbSynced: vi.fn(), onProblemsChanged: vi.fn(), onExternalFileChange });
+  });
+
+  afterEach(async () => {
+    registry.stopAll();
+    await fs.promises.rm(repoDir, { recursive: true, force: true });
+    restoreInsomniaV5Mocks();
+  });
+
+  it('reports external file changes, but not imports after in-app git operations', async () => {
+    await createWorkspace('ColA', 'collection', 'col-a.yaml');
+    await startWatcher();
+    const absPath = path.join(repoDir, 'col-a.yaml');
+
+    // In-app git operation: git rewrites the file, then git-service re-imports it with importAllFiles.
+    await renameInFile(absPath, 'ColA', 'ColA-checkout');
+    await registry.importAllFiles(REPO_ID);
+    // Let the fs watcher deliver its event for that write; flushNow then runs the pending debounced import right
+    // away. importAllFiles already recorded the file's mtime/hash, so it must be skipped rather than reported.
+    await new Promise(resolve => setTimeout(resolve, 500));
+    await registry.flushNow(REPO_ID);
+    await waitPastReportDebounce();
+    expect(onExternalFileChange).not.toHaveBeenCalled();
+
+    // An edit from outside Insomnia is picked up by the file watcher.
+    await renameInFile(absPath, 'ColA-checkout', 'ColA-external');
+    await vi.waitFor(
+      () => expect(onExternalFileChange).toHaveBeenCalledWith({ type: 'collection', fileCount: 1 }),
+      { timeout: 5000 },
+    );
+    expect(onExternalFileChange).toHaveBeenCalledTimes(1);
+  }, 20_000);
+
+  it('reports a burst of external edits once, with the number of files, and design documents as collection', async () => {
+    await createWorkspace('ColA', 'collection', 'col-a.yaml');
+    await createWorkspace('ColB', 'collection', 'col-b.yaml');
+    await createWorkspace('DesC', 'design', 'des-c.yaml');
+    await startWatcher();
+
+    await renameInFile(path.join(repoDir, 'col-a.yaml'), 'ColA', 'ColA2');
+    await renameInFile(path.join(repoDir, 'col-b.yaml'), 'ColB', 'ColB2');
+    await renameInFile(path.join(repoDir, 'des-c.yaml'), 'DesC', 'DesC2');
+
+    await vi.waitFor(() => expect(onExternalFileChange).toHaveBeenCalled(), { timeout: 5000 });
+    await waitPastReportDebounce();
+    expect(onExternalFileChange.mock.calls).toEqual([[{ type: 'collection', fileCount: 3 }]]);
+  }, 20_000);
+
+  it('reports external deletions, design documents as collection', async () => {
+    const collection = await createWorkspace('ColA', 'collection', 'col-a.yaml');
+    const design = await createWorkspace('DesC', 'design', 'des-c.yaml');
+    await startWatcher();
+
+    await fs.promises.rm(path.join(repoDir, 'col-a.yaml'));
+    await fs.promises.rm(path.join(repoDir, 'des-c.yaml'));
+
+    await vi.waitFor(() => expect(onExternalFileChange).toHaveBeenCalled(), { timeout: 5000 });
+    await waitPastReportDebounce();
+    expect(onExternalFileChange.mock.calls).toEqual([[{ type: 'collection', fileCount: 2 }]]);
+    expect(await services.workspace.getById(collection._id)).toBeFalsy();
+    expect(await services.workspace.getById(design._id)).toBeFalsy();
+  }, 20_000);
+
+  it('reports pending changes when the watcher stops', async () => {
+    await createWorkspace('ColA', 'collection', 'col-a.yaml');
+    await startWatcher();
+
+    await renameInFile(path.join(repoDir, 'col-a.yaml'), 'ColA', 'ColA2');
+    // Past the 300ms import debounce, but within the 1500ms report debounce.
+    await new Promise(resolve => setTimeout(resolve, 900));
+    expect(onExternalFileChange).not.toHaveBeenCalled();
+
+    registry.stopAll();
+    expect(onExternalFileChange).toHaveBeenCalledWith({ type: 'collection', fileCount: 1 });
+  }, 20_000);
 });

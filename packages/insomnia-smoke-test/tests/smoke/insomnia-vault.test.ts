@@ -159,6 +159,21 @@ test.describe('Check vault used in environment', () => {
     await page.getByText('Base Environment1').click();
     await page.locator('body').click();
 
+    // secret values are masked in the console by default; turn it off so the test can verify the decrypted values
+    await insomnia.statusbar.openPreferences();
+    const hideSecretsCheckbox = page
+      .getByRole('checkbox', { name: 'Hide Confidential values in Preview/Console' })
+      .first();
+    await hideSecretsCheckbox.click();
+    await expect.soft(hideSecretsCheckbox).not.toBeChecked();
+    // Turning the setting off raises a notice that confidential values now persist locally;
+    // dismiss it so its close button does not clash with the preferences dialog's own.
+    const visibilityNotice = page.getByText('Confidential Variables Are Now Visible', { exact: true });
+    await visibilityNotice.waitFor();
+    await page.getByRole('button', { name: 'Ok', exact: true }).click();
+    await visibilityNotice.waitFor({ state: 'hidden' });
+    await insomnia.preferencesPage.closePreferences();
+
     // activate request and validate newly created vault env has been applied
     await insomnia.navigationSidebar.clickRequestOrFolder('normal');
     await page.getByRole('button', { name: 'Send' }).click();
@@ -231,5 +246,51 @@ test.describe('Check vault used in environment', () => {
     await page.getByRole('button', { name: 'Send' }).click(); // Expect to see error message
     await expect.soft(page.getByText('Unexpected Request Failure')).toBeVisible();
     await expect.soft(page.getByText('Error: vault is a reserved')).toBeVisible();
+  });
+
+  test('switch JSON item to secret and back in global private sub environment', async ({ page, insomnia }) => {
+    const pageErrors: Error[] = [];
+    page.on('pageerror', error => pageErrors.push(error));
+
+    // create new global private environment from the sidebar project dropdown
+    await insomnia.navigationSidebar.selectProjectDropdownOption({
+      projectName: 'Personal Workspace',
+      actionName: 'Environment',
+    });
+    await page.getByPlaceholder('Enter a name for your Environment').fill('JSON To Secret Environment');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await page.getByTestId('AddPrivateSubEnvironment').click();
+    await page.getByRole('grid', { name: 'Environments' }).getByText('New Environment').click();
+
+    const kvTable = page.getByRole('listbox', { name: 'Environment Key Value Pair' });
+    const firstRow = kvTable.getByRole('option').first();
+    const firstKey = firstRow.getByTestId('OneLineEditor').first();
+    await firstKey.click();
+    await page.keyboard.type('jsonKey');
+    await expect.soft(firstKey).toContainText('jsonKey');
+
+    // switch to JSON type, the empty value becomes {}
+    await firstRow.getByRole('button', { name: 'Type Selection' }).click({ delay: 200 });
+    await page.getByRole('menuitemradio', { name: 'JSON' }).click();
+    await expect.soft(firstRow.getByText('Click to Edit')).toBeVisible();
+
+    // switch JSON to Secret
+    await firstRow.getByRole('button', { name: 'Type Selection' }).click({ delay: 200 });
+    await page.getByRole('menuitemradio', { name: 'Secret' }).click();
+    await expect.soft(firstRow.getByRole('button', { name: 'Type Selection' })).toHaveText('Secret');
+    await expect.soft(firstRow.locator('.fa-eye-slash')).toBeVisible();
+    // the original JSON value is kept as the decrypted secret value
+    await firstRow.locator('.fa-eye-slash').click();
+    await expect.soft(firstRow.getByTestId('OneLineEditor').nth(1)).toContainText('{}');
+
+    // switch Secret back to JSON
+    await firstRow.getByRole('button', { name: 'Type Selection' }).click({ delay: 200 });
+    await expect.soft(page.getByRole('menuitemradio', { name: 'JSON' })).toBeEnabled();
+    await page.getByRole('menuitemradio', { name: 'JSON' }).click();
+    await page.getByRole('button', { name: 'Change', exact: true }).click();
+    await expect.soft(firstRow.getByRole('button', { name: 'Type Selection' })).toHaveText('JSON');
+    await expect.soft(firstRow.getByText('Click to Edit')).toBeVisible();
+
+    expect.soft(pageErrors).toEqual([]);
   });
 });

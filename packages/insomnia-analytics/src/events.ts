@@ -34,6 +34,12 @@ export enum AnalyticsEvent {
   requestDeleted = 'Request Deleted',
   requestRenamed = 'Request Renamed',
   requestUrlCopied = 'Request URL Copied',
+  exampleCreated = 'Example Created',
+  exampleTryExecuted = 'Example Try It Executed',
+  exampleDeleted = 'Example Deleted',
+  exampleDuplicated = 'Example Duplicated',
+  examplePromotedToRequest = 'Example Promoted To Request',
+  exampleResponseApplied = 'Example Response Applied',
   collectionRunExecute = 'Collection Run Executed',
   projectLocalCreate = 'Local Project Created',
   projectLocalDelete = 'Local Project Deleted',
@@ -78,6 +84,7 @@ export enum AnalyticsEvent {
   copyAsCurl = 'Copied As cURL',
   themeChanged = 'Theme Changed',
   generateCodeClicked = 'Generate Code Clicked',
+  skillCopyPromptClicked = 'Skill Copy Prompt Clicked',
   generateCodeLanguageChanged = 'Generate Code Language Changed',
   filterCreatedHomePage = 'Filter Created From Home Page',
   filterCreatedProjects = 'Filter Created Projects',
@@ -88,6 +95,14 @@ export enum AnalyticsEvent {
   installPlugin = 'Plugin Installed',
   AppMenuPreferencesClicked = 'App Menu Preferences Clicked',
   keyboardShortcutUsed = 'Keyboard Shortcut Used',
+  konnectPluginDocsClicked = 'Konnect Plugin Docs Clicked',
+  konnectPluginAddInKonnectClicked = 'Konnect Plugin Add in Konnect Clicked',
+  konnectPluginEditInKonnectClicked = 'Konnect Plugin Edit in Konnect Clicked',
+  konnectPluginDeckCommandClicked = 'Konnect Plugin decK Command Clicked',
+  konnectPluginViewAllPluginsClicked = 'Konnect Plugin View All Plugins Clicked',
+  konnectPluginsPaneToggled = 'Konnect Plugins Pane Toggled',
+  konnectDebugSessionStarted = 'Konnect Debugger Session Started',
+  konnectDebugSessionFinished = 'Konnect Debugger Session Finished',
 
   homepageFiltered = 'homepage-filtered',
   quickSearchOpenedByKeyboard = 'quick-search-opened-by-keyboard',
@@ -130,6 +145,7 @@ export enum AnalyticsEvent {
   mcpRequestRootsNotifyClicked = 'mcp-request-roots-notify-clicked',
   mcpResponseHeadersCopyAllClicked = 'mcp-response-headers-copy-all-clicked',
   kongKonnectPatValidated = 'kong-konnect-pat-validated',
+  kongKonnectOAuthSignIn = 'kong-konnect-oauth-sign-in',
   kongKonnectSyncCompleted = 'kong-konnect-sync-completed',
   emptyStateSendRequestClicked = 'empty-state-send-request-clicked',
   emptyStateCreateDocumentClicked = 'empty-state-create-document-clicked',
@@ -142,6 +158,13 @@ export enum AnalyticsEvent {
   // Generic experiment-assignment event (reusable across experiments). Emitted on
   // each assignment change; feeds the warehouse `experiment_assignments` model.
   experimentAssigned = 'Experiment Assigned',
+  environmentVariableMarkedConfidential = 'Environment Variable Marked Confidential',
+  environmentVariableMarkedNotConfidential = 'Environment Variable Marked Not Confidential',
+  exportOpenApiSpecClicked = 'Export OpenAPI Spec Clicked',
+  gitVisualModeOpened = 'Git Visual Mode Opened',
+  gitChangeStaged = 'Git Change Staged',
+  gitChangeDiscarded = 'Git Change Discarded',
+  externalFileChangeDetected = 'External File Change Detected',
 }
 
 export enum InsoEvent {

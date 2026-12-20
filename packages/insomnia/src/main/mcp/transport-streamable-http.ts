@@ -9,9 +9,17 @@ import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { BrowserWindow } from 'electron';
 import type { McpResponse, RequestHeader } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
-import type { Dispatcher } from 'undici';
+import { type Dispatcher, fetch as undiciFetch } from 'undici';
 
-import { type ConnectionContext, getFetchDispatcher, writeEventLogAndNotify, writeTimeline } from '~/main/mcp/common';
+import { redactHeaders } from '~/common/network/sensitive-names';
+import { redactConfidentialText } from '~/common/network/sensitive-value-collector';
+import {
+  type ConnectionContext,
+  getFetchDispatcher,
+  parseAndLogMcpRequest,
+  writeEventLogAndNotify,
+  writeTimeline,
+} from '~/main/mcp/common';
 import { MCPAuthError, type McpOAuthClientProvider } from '~/main/mcp/oauth-client-provider';
 import type { McpAuthEventWithoutBase, OpenMcpHTTPClientConnectionOptions } from '~/main/mcp/types';
 
@@ -19,6 +27,11 @@ import type { McpAuthEventWithoutBase, OpenMcpHTTPClientConnectionOptions } from
 interface NodeRequestInit extends RequestInit {
   dispatcher?: Dispatcher;
 }
+
+// Use undici's own fetch: the global (Electron built-in) fetch ships an older undici whose handler API
+// is incompatible with dispatchers created by the installed undici.
+const dispatcherFetch = (url: string | URL, init: NodeRequestInit) =>
+  undiciFetch(url, init as Parameters<typeof undiciFetch>[1]) as unknown as Promise<Response>;
 
 export const createStreamableHTTPTransport = async (
   context: ConnectionContext,
@@ -100,16 +113,28 @@ const wrappedFetch = async (
       { value: `Preparing request to ${url.toString()}`, name: 'Text', timestamp: Date.now() },
       { value: `Current time is ${new Date().toISOString()}`, name: 'Text', timestamp: Date.now() },
     ];
-    initialTimelines.map(t => writeTimeline(context, JSON.stringify(t)));
+    initialTimelines.map(t => writeTimeline(context, t));
   }
   const requestHeaders: { name: string; value: string }[] = [...reqHeader.entries()].map(([name, value]) => ({
     name,
     value,
   }));
+  const isJsonRpcMessage = isJsonRequest && typeof requestBody === 'object' && !!init.body?.toString();
+  // Log the outgoing event here rather than in transport.send, so it carries the final request headers
+  // (incl. Mcp-Session-Id), which "Copy as cURL" rebuilds the request from.
+  // Skip the retry after auth, which resends the same message.
+  if (isJsonRpcMessage && !calledByAuth) {
+    parseAndLogMcpRequest(context, requestBody, {
+      summary: `${method.toUpperCase()} ${url.toString()}`,
+      headers: redactHeaders(requestHeaders),
+      method: method.toUpperCase(),
+      url: url.toString(),
+    });
+  }
   const requestMethodLine = `${method.toUpperCase()} ${url} ${isJsonRequest && requestBody?.method ? `\nJSON-RPC Method: ${requestBody.method}` : ''}`;
   const headersOut = requestHeaders.map(({ name, value }) => `${name}: ${value}`).join('\n');
   const start = performance.now();
-  const response = await fetch(url, {
+  const response = await dispatcherFetch(url, {
     ...init,
     dispatcher: await getFetchDispatcher(requestId),
   } as NodeRequestInit);
@@ -117,16 +142,24 @@ const wrappedFetch = async (
     `${requestMethodLine}\n${headersOut}`,
     response,
   );
-  timeline.map(t => writeTimeline(context, JSON.stringify(t)));
+  timeline.map(t => writeTimeline(context, t));
+  // Keyed by JSON-RPC id, so the server's response to this request can show the HTTP response that carried it.
+  // Only for client requests: a client response carries the id of a server request, which can equal a client
+  // request id. Recorded before returning, so before the SDK reads the body and delivers the response message.
+  if (isJsonRpcMessage && 'method' in requestBody && requestBody.id !== undefined && requestBody.id !== null) {
+    context.httpResponsesByJsonRpcId.set(requestBody.id, { statusCode, statusMessage, responseHeaders });
+  }
 
   if (isMcpInitializeRequest) {
     // Create response model only for initialize response
+    const { sensitiveValues } = context;
+    const responseUrl = url.toString();
     const responsePatch: Partial<McpResponse> = {
       _id: responseId,
       parentId: requestId,
       environmentId,
       headers: responseHeaders,
-      url: url.toString(),
+      url: sensitiveValues.size > 0 ? redactConfidentialText(responseUrl, [...sensitiveValues]) : responseUrl,
       statusCode,
       statusMessage,
       elapsedTime: performance.now() - start,
@@ -202,7 +235,7 @@ const wrappedFetch = async (
       };
       writeEventLogAndNotify(context, authRequestEvent);
       try {
-        const response = await fetch(url, {
+        const response = await dispatcherFetch(url, {
           ...init,
           dispatcher: await getFetchDispatcher(requestId),
         } as NodeRequestInit);

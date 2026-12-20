@@ -1,6 +1,6 @@
-import type { DefaultBrowserRedirectParam } from '~/common/misc';
+import { shell } from 'electron';
 
-const { shell } = require('electron');
+import type { DefaultBrowserRedirectParam } from '~/common/misc';
 
 let pendingOAuthResolver: ((param: DefaultBrowserRedirectParam) => void) | null = null;
 let pendingOAuthRejector: ((err: Error) => void) | null = null;

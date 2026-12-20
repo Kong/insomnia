@@ -3,9 +3,42 @@ import React, { createContext, type FC, type PropsWithChildren, useCallback, use
 import { useNavigate, useParams } from 'react-router';
 import * as reactUse from 'react-use';
 
-import type { BaseTab } from '~/ui/components/tabs/tab';
-import type { OrganizationTabs } from '~/ui/components/tabs/tab-list';
 import uiEventBus from '~/ui/event-bus';
+
+export type TabType =
+  | 'request'
+  | 'folder'
+  | 'environment'
+  | 'mockServer'
+  | 'mockRoute'
+  | 'example'
+  | 'document'
+  | 'collection'
+  | 'runner'
+  | 'konnectDebugger'
+  | 'test'
+  | 'testSuite';
+export interface BaseTab {
+  type: TabType;
+  name: string;
+  url: string;
+  organizationId: string;
+  projectId: string;
+  workspaceId: string;
+  projectName: string;
+  workspaceName: string;
+  id: string;
+  // tag is used to display the request method in the tab
+  // method is used to display the tag color
+  tag?: string;
+  method?: string;
+  temporary?: boolean;
+}
+
+export interface OrganizationTabs {
+  tabList: BaseTab[];
+  activeTabId?: string;
+}
 
 interface UpdateInsomniaTabParams {
   organizationId: string;
@@ -261,16 +294,16 @@ export const InsomniaTabProvider: FC<PropsWithChildren> = ({ children }) => {
       }
 
       const currentTabs = appTabsRef?.current?.[organizationId];
-      if (!currentTabs) {
+      const closingTabs = currentTabs?.tabList.filter(tab => deleteIds.includes(tab.id)) ?? [];
+      if (!currentTabs || closingTabs.length === 0) {
         return;
       }
 
       if (!options.removeFromClosedTabs) {
-        const closingTabs = currentTabs.tabList.filter(tab => deleteIds.includes(tab.id));
         addClosedTabs(closingTabs);
       }
 
-      if (currentTabs.tabList.every(tab => deleteIds.includes(tab.id))) {
+      if (closingTabs.length === currentTabs.tabList.length) {
         if (options.navigateOnAllClose !== false && !models.organization.isScratchpadOrganizationId(organizationId)) {
           navigate(`/organization/${organizationId}/project/${projectId}`);
         }

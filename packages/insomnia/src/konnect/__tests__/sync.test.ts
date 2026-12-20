@@ -1775,6 +1775,20 @@ describe('Feature: Control Plane Naming', () => {
     expect(result.controlPlanes.deleted).toBe(1);
     expect(konnectProjects(await insoservices.project.list({ konnectControlPlaneId: { $ne: null } }))).toHaveLength(0);
   });
+
+  it('Scenario: projectFilter syncs only matching CPs and removes existing projects of filtered-out CPs', async () => {
+    const cps = [makeCp({ id: 'cp-prod', name: 'Production' }), makeCp({ id: 'cp-stg', name: 'Staging' })];
+    vi.stubGlobal('fetch', mockFetch(cps, [], []));
+    await syncKonnect({ pat: 'kpat_test', organizationId: ORG_ID });
+    expect(konnectProjects(await insoservices.project.list({ konnectControlPlaneId: { $ne: null } }))).toHaveLength(2);
+
+    const result = await syncKonnect({ pat: 'kpat_test', organizationId: ORG_ID, projectFilter: 'stag' });
+
+    const projects = konnectProjects(await insoservices.project.list({ konnectControlPlaneId: { $ne: null } }));
+    expect(projects.map(p => p.konnectControlPlaneId)).toEqual(['cp-stg']);
+    expect(result.controlPlanes.total).toBe(1);
+    expect(result.controlPlanes.deleted).toBe(1);
+  });
 });
 
 // ─── Feature: Wildcard and Edge-Case Hosts ────────────────────────────────────
@@ -2276,5 +2290,34 @@ describe('Feature: Region fetch error resilience', () => {
     expect(result.controlPlanes.deleted).toBe(0);
     expect(result.skippedRegions).toHaveLength(1);
     expect(result.skippedRegions[0]).toMatch(/^eu:/);
+  });
+});
+
+// ─── Feature: Token refresh during a long sync ────────────────────────────────
+
+describe('Feature: Token refresh during a long sync', () => {
+  it('Scenario: a token that expires mid-sync is replaced and the sync completes', async () => {
+    const inner = mockFetch([makeCp()], [makeService()], [makeRoute()]);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: any) =>
+        init.headers.Authorization === 'Bearer stale' && url.includes('/services')
+          ? new Response('', { status: 401 })
+          : inner(url),
+      ),
+    );
+    let current = 'stale';
+    const pat = vi.fn(async (rejectedToken?: string) => {
+      if (rejectedToken === 'stale') {
+        current = 'fresh';
+      }
+      return { token: current, source: 'oauth' as const, expiresAt: null };
+    });
+
+    const result = await syncKonnect({ pat, organizationId: ORG_ID });
+
+    expect(result.success).toBe(true);
+    expect(result.services.created).toBe(1);
+    expect(pat).toHaveBeenCalledWith('stale');
   });
 });

@@ -21,6 +21,7 @@ import { models, services } from 'insomnia-data';
 
 import { getAppVersion, getProductName, REALTIME_EVENTS_CHANNELS } from '~/common/constants';
 import { getMcpMethodFromMessage, METHOD_NOTIFICATION_CANCELLED } from '~/common/mcp-utils';
+import { redactConfidentialText } from '~/common/network/sensitive-value-collector';
 import { invariant } from '~/common/utils/invariant';
 import { AnalyticsEvent, trackAnalyticsEvent } from '~/main/analytics';
 import {
@@ -47,11 +48,13 @@ import {
   writeTimeline,
 } from '~/main/mcp/common';
 import {
+  buildMcpRequestCurl,
   cancelRequest,
   clearAbortControllerForMcpRequest,
   clearConnectionContext,
   findMany,
   findNotifications,
+  getIncomingMessageHttpInfo,
   getMcpReadyState,
   hasRequestResponded,
   parseAndLogMcpRequest,
@@ -85,7 +88,7 @@ const _handleCloseMcpConnection = (context: ConnectionContext) => {
   };
   writeEventLogAndNotify(context, closeEvent);
 
-  writeTimeline(context, JSON.stringify({ value: 'Closed MCP connection', name: 'Text', timestamp: Date.now() }));
+  writeTimeline(context, { value: 'Closed MCP connection', name: 'Text', timestamp: Date.now() });
 
   clearConnectionContext(context);
 };
@@ -93,6 +96,10 @@ const _handleCloseMcpConnection = (context: ConnectionContext) => {
 const _handleMcpMessage = (context: ConnectionContext, message: JSONRPCMessage) => {
   let messageEvent: McpEventWithoutBase | McpErrorEventWithoutBase | McpNotificationEventWithoutBase;
   let channel = REALTIME_EVENTS_CHANNELS.NEW_EVENT;
+  // response headers of the HTTP response that delivered this message (HTTP transport only)
+  const httpInfo = isOpenMcpHTTPClientConnectionOptions(context.options)
+    ? getIncomingMessageHttpInfo(context, message as { id?: string | number; method?: string }, true)
+    : undefined;
   if (JSONRPCErrorSchema.safeParse(message).success) {
     // Error message
     const parsedError = JSONRPCErrorSchema.parse(message);
@@ -110,6 +117,7 @@ const _handleMcpMessage = (context: ConnectionContext, message: JSONRPCMessage) 
         message: errorMessage,
       },
       message: `MCP Error ${errorCode}`,
+      ...(httpInfo ? { httpInfo } : {}),
     };
     if (errorData) {
       messageEvent.error.data = errorData;
@@ -122,6 +130,7 @@ const _handleMcpMessage = (context: ConnectionContext, message: JSONRPCMessage) 
       direction: 'INCOMING',
       method: notificationMethod,
       data: ServerNotificationSchema.parse(message),
+      ...(httpInfo ? { httpInfo } : {}),
     };
     if (notificationMethod === METHOD_NOTIFICATION_CANCELLED) {
       // Write cancelled notification event to both event and notification channel
@@ -148,6 +157,7 @@ const _handleMcpMessage = (context: ConnectionContext, message: JSONRPCMessage) 
       method,
       data: message as JSONRPCResponse,
       direction: 'INCOMING',
+      ...(httpInfo ? { httpInfo } : {}),
     };
   }
   writeEventLogAndNotify(context, messageEvent, { channel });
@@ -188,7 +198,7 @@ const createErrorResponse = async (
     errorType?: string;
   },
 ) => {
-  const { requestId, responseId, environmentId, timelinePath, options } = context;
+  const { requestId, responseId, environmentId, timelinePath, options, sensitiveValues } = context;
   const settings = await services.settings.get();
   const responsePatch = {
     _id: responseId,
@@ -197,7 +207,7 @@ const createErrorResponse = async (
     timelinePath,
     status: 'danger',
     statusMessage: 'Error',
-    error: message,
+    error: sensitiveValues.size > 0 ? redactConfidentialText(message, [...sensitiveValues]) : message,
     errorType,
     transportType: options.transportType,
   };
@@ -220,8 +230,10 @@ const createTransportAndConnect = async (context: ConnectionContext, mcpClient: 
     transport.onmessage = message => _handleMcpMessage(context, message);
     const originalSend = transport.send.bind(transport);
     transport.send = (message: JSONRPCRequest) => {
-      // Log outgoing request
-      parseAndLogMcpRequest(context, message);
+      // Log outgoing request. Over HTTP it is logged by the transport's fetch, once the request headers are known
+      if (!isOpenMcpHTTPClientConnectionOptions(context.options)) {
+        parseAndLogMcpRequest(context, message);
+      }
       return originalSend(message).catch(err => {
         // Capture transport send error and log as MCP error event
         _handleTransportError(context, message, err);
@@ -485,6 +497,7 @@ export interface McpBridgeAPI {
     responseSamplingRequest: typeof responseSamplingRequest;
     hasRequestResponded: typeof hasRequestResponded;
     cancelRequest: typeof cancelRequest;
+    buildRequestCurl: typeof buildMcpRequestCurl;
   };
   readyState: {
     getCurrent: typeof getMcpReadyState;
@@ -543,6 +556,9 @@ export const registerMcpHandlers = () => {
   );
   ipcMainHandle('mcp.client.hasRequestResponded', (_, options: Parameters<typeof hasRequestResponded>[0]) =>
     hasRequestResponded(options),
+  );
+  ipcMainHandle('mcp.client.buildRequestCurl', (_, options: Parameters<typeof buildMcpRequestCurl>[0]) =>
+    buildMcpRequestCurl(options),
   );
   ipcMainHandle('mcp.client.cancelRequest', (_, options: Parameters<typeof cancelRequest>[0]) =>
     cancelRequest(options),

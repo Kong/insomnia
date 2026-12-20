@@ -5,40 +5,17 @@ import React, { useCallback } from 'react';
 import { Button, GridListItem } from 'react-aria-components';
 
 import { scopeToBgColorMap, scopeToIconMap, scopeToTextColorMap } from '~/common/get-workspace-label';
-import type { WorkspaceFileIssue } from '~/main/git-service';
+import type { WorkspaceFileIssue } from '~/sync/git/repo-file-watcher';
+import { KongLogo } from '~/ui/components/kong-logo';
 import { scrollElementIntoView } from '~/ui/utils';
 
-import { useInsomniaTabContext } from '../../context/app/insomnia-tab-context';
+import { type BaseTab, type TabType, useInsomniaTabContext } from '../../context/app/insomnia-tab-context';
 import { Icon } from '../icon';
 import { Tooltip } from '../tooltip';
-import { TAB_CONTEXT_MENU_COMMAND } from './tab-list';
 
-export type TabType =
-  | 'request'
-  | 'folder'
-  | 'environment'
-  | 'mockServer'
-  | 'mockRoute'
-  | 'document'
-  | 'collection'
-  | 'runner'
-  | 'test'
-  | 'testSuite';
-export interface BaseTab {
-  type: TabType;
-  name: string;
-  url: string;
-  organizationId: string;
-  projectId: string;
-  workspaceId: string;
-  projectName: string;
-  workspaceName: string;
-  id: string;
-  // tag is used to display the request method in the tab
-  // method is used to display the tag color
-  tag?: string;
-  method?: string;
-  temporary?: boolean;
+export const enum TAB_CONTEXT_MENU_COMMAND {
+  CLOSE_ALL = 'Close All',
+  CLOSE_OTHERS = 'Close Other Tabs',
 }
 
 const REQUEST_METHOD_STYLE_MAP: Record<string, string> = {
@@ -111,11 +88,21 @@ export const InsomniaTab = ({ tab, fileIssue }: { tab: BaseTab; fileIssue?: Work
       );
     }
 
+    if (type === 'example') {
+      // Examples are documents, not HTTP calls: match the sidebar node icon
+      // instead of reusing the request method badge.
+      return <Icon icon="code" />;
+    }
+
     if (type === 'folder') {
       return <Icon icon="folder" />;
     }
     if (type === 'runner') {
       return <Icon icon="play" />;
+    }
+
+    if (type === 'konnectDebugger') {
+      return <KongLogo />;
     }
 
     if (type === 'testSuite') {
@@ -175,7 +162,11 @@ export const InsomniaTab = ({ tab, fileIssue }: { tab: BaseTab; fileIssue?: Work
       ref={scrollIntoView}
     >
       {({ isSelected, isHovered }) => (
-        <Tooltip delay={1000} message={`${tab.projectName} / ${tab.workspaceName}`} className="h-full">
+        <Tooltip
+          delay={1000}
+          message={tab.workspaceName ? `${tab.projectName} / ${tab.workspaceName}` : tab.projectName}
+          className="h-full"
+        >
           <div
             onDoubleClick={handleDoubleClick}
             onAuxClick={e => handleAuxClick(e, tab.id)}
@@ -184,6 +175,7 @@ export const InsomniaTab = ({ tab, fileIssue }: { tab: BaseTab; fileIssue?: Work
           >
             {renderTabIcon(tab.type, tab.id)}
             <span
+              data-testid="tab-title"
               className={classNames('mx-[8px] overflow-hidden text-nowrap text-ellipsis', {
                 italic: tab.temporary,
               })}

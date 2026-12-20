@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ImportPostman, transformPostmanToNunjucksString } from './postman';
+import { ImportPostman, normaliseJsonPath, transformPostmanToNunjucksString } from './postman';
 import type { HttpsSchemaGetpostmanComJsonCollectionV210, Request1 } from './postman-2.1.types';
 
 describe('postman', () => {
@@ -49,6 +49,31 @@ describe('postman', () => {
       const output = "abc{{_['my-env-var']}}def{{_['here-and-here']}}ghi";
       expect(transformPostmanToNunjucksString(input)).toEqual(output);
       expect(transformPostmanToNunjucksString()).toEqual('');
+    });
+  });
+
+  describe('normaliseJsonPath', () => {
+    it('keeps valid identifiers untouched', () => {
+      expect(normaliseJsonPath('{{foo}} {{ _bar1 }} {{$randomInt}} {{中文字符}}')).toBe(
+        '{{foo}} {{ _bar1 }} {{$randomInt}} {{中文字符}}',
+      );
+    });
+
+    it('uses bracket notation for names that are not valid identifiers', () => {
+      expect(normaliseJsonPath('{{ arr-name }}')).toBe("{{_['arr-name']}}");
+      expect(normaliseJsonPath('{{my var}}')).toBe("{{_['my var']}}");
+      expect(normaliseJsonPath('{{ 1st }}')).toBe("{{_['1st']}}");
+      expect(normaliseJsonPath('{{user.name}}')).toBe("{{_['user.name']}}");
+      expect(normaliseJsonPath("{{it's}}")).toBe("{{_['it\\'s']}}");
+    });
+
+    it('only rewrites the invalid references in a string', () => {
+      expect(normaliseJsonPath('{{host}}/{{api version}}/{{id}}')).toBe("{{host}}/{{_['api version']}}/{{id}}");
+    });
+
+    it('leaves text without references alone', () => {
+      expect(normaliseJsonPath('no refs - here')).toBe('no refs - here');
+      expect(normaliseJsonPath('{{}}')).toBe('{{}}');
     });
   });
 
@@ -278,6 +303,21 @@ describe('postman', () => {
           version: 'Version',
         });
       });
+    });
+  });
+
+  describe('noauth', () => {
+    it('returns none so the request does not inherit the parent auth', () => {
+      const request: Request1 = {
+        method: 'POST',
+        url: 'https://example.com/login',
+        auth: { type: 'noauth' },
+      };
+      const schema = postmanSchema({ requests: [request], version: 'v2.1.0' });
+      const postman = new ImportPostman(schema);
+      const { authentication } = postman.importRequestItem({ request }, 'n/a');
+
+      expect(authentication).toEqual({ type: 'none' });
     });
   });
 
@@ -566,6 +606,48 @@ describe('postman', () => {
     });
   });
 
+  describe('collection', () => {
+    it('maps the collection to a workspace carrying its auth and scripts', () => {
+      const schema = {
+        ...postmanSchema({ version: 'v2.1.0' }),
+        auth: { type: 'bearer', bearer: [{ key: 'token', value: 'abc', type: 'string' }] },
+        event: [
+          { listen: 'prerequest', script: { exec: ['console.log("pre");'] } },
+          { listen: 'test', script: { exec: ['console.log("post");'] } },
+        ],
+      } as HttpsSchemaGetpostmanComJsonCollectionV210;
+      schema.info.description = 'Collection docs';
+
+      const result = new ImportPostman(schema).importCollection();
+      const workspaces = result.filter(i => i._type === 'workspace');
+
+      expect(workspaces).toHaveLength(1);
+      expect(workspaces[0]).toMatchObject({
+        _id: '__WORKSPACE_ID__',
+        parentId: null,
+        name: 'Postman Schema',
+        description: 'Collection docs',
+        scope: 'collection',
+        authentication: { type: 'bearer', token: 'abc' },
+      });
+      expect(workspaces[0].preRequestScript).toContain('console.log("pre");');
+      expect(workspaces[0].afterResponseScript).toContain('console.log("post");');
+    });
+
+    it('does not wrap the items in a folder named after the collection', () => {
+      const schema = {
+        ...postmanSchema(),
+        item: [{ name: 'Projects', item: [{ name: 'Request 1', request: {} }] }],
+      } as HttpsSchemaGetpostmanComJsonCollectionV210;
+
+      const result = new ImportPostman(schema).importCollection();
+
+      const topLevel = result.filter(i => i.parentId === '__WORKSPACE_ID__');
+      expect(topLevel.map(i => [i._type, i.name])).toEqual([['request_group', 'Projects']]);
+      expect(topLevel[0]._id).toBe('__GRP_1__');
+    });
+  });
+
   describe('descriptions', () => {
     it('unwraps the object form and keeps raw text as-is', () => {
       const schema = postmanSchema();
@@ -574,7 +656,8 @@ describe('postman', () => {
 
       const folder = { name: 'Users', description: { content: 'Folder docs', type: 'text/markdown' }, item: [] };
 
-      expect(postman.importCollection()[0].description).toBe('Collection docs');
+      const workspace = postman.importCollection().find(i => i._type === 'workspace');
+      expect(workspace?.description).toBe('Collection docs');
       expect(postman.importFolderItem(folder, 'n/a').description).toBe('Folder docs');
       expect(postman.importRequestItem({ request: { description: folder.description } }, 'n/a').description).toBe(
         'Folder docs',
@@ -607,6 +690,184 @@ describe('postman', () => {
 
       expect(postman.importFolderItem(folder, 'n/a').description).toBe('');
       expect(postman.importRequestItem({ request: { description: null } }, 'n/a').description).toBe('');
+    });
+  });
+
+  describe('examples', () => {
+    const collectionWithExamples = (responses: unknown[], version = 'v2.1.0') =>
+      ({
+        info: {
+          name: 'Postman Schema',
+          schema: `https://schema.getpostman.com/json/collection/${version}/collection.json`,
+        },
+        item: [
+          {
+            name: 'Request 1',
+            request: { method: 'POST', url: 'https://example.com/api' },
+            response: responses,
+          },
+        ],
+      }) as unknown as HttpsSchemaGetpostmanComJsonCollectionV210;
+
+    it('converts saved responses with originalRequest into example resources', () => {
+      const schema = collectionWithExamples([
+        {
+          name: 'Sample response',
+          code: 200,
+          status: 'OK',
+          header: [
+            { key: 'Content-Type', value: 'application/json' },
+            { key: 'X-Rate-Limit', value: '10' },
+          ],
+          body: '{"ok":true}',
+          originalRequest: {
+            method: 'POST',
+            url: {
+              raw: 'https://example.com/api?x=1',
+              query: [{ key: 'x', value: '1' }],
+            },
+            header: [{ key: 'Accept', value: 'application/json' }],
+            body: { mode: 'raw', raw: '{"a":1}', options: { raw: { language: 'json' } } },
+          },
+        },
+      ]);
+      const result = new ImportPostman(schema).importCollection();
+
+      const request = result.find(item => item._type === 'request');
+      const example = result.find(item => item._type === 'example');
+
+      expect(request).toBeDefined();
+      expect(example).toMatchObject({
+        parentId: request?._id,
+        _type: 'example',
+        name: 'Sample response',
+        request: {
+          method: 'POST',
+          url: 'https://example.com/api',
+          parameters: [{ name: 'x', value: '1', disabled: false }],
+          headers: [
+            { name: 'Accept', value: 'application/json' },
+            // Content-Type is added for raw bodies, same as for imported requests
+            { name: 'Content-Type', value: 'application/json' },
+          ],
+          body: { mimeType: 'application/json', text: '{"a":1}' },
+        },
+        response: {
+          statusCode: 200,
+          statusMessage: 'OK',
+          headers: [
+            { name: 'Content-Type', value: 'application/json' },
+            { name: 'X-Rate-Limit', value: '10' },
+          ],
+          body: '{"ok":true}',
+        },
+      });
+      expect(typeof example?.metaSortKey).toBe('number');
+    });
+
+    it('does not record authentication on imported examples', () => {
+      const schema = {
+        info: {
+          name: 'Postman Schema',
+          schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',
+        },
+        item: [
+          {
+            name: 'Request with auth',
+            request: {
+              method: 'GET',
+              url: 'https://example.com/api',
+              auth: { type: 'bearer', bearer: [{ key: 'token', value: 'parent-token', type: 'string' }] },
+            },
+            response: [
+              {
+                name: 'Inherits auth',
+                code: 200,
+                status: 'OK',
+                originalRequest: { method: 'GET', url: 'https://example.com/api' },
+              },
+              {
+                name: 'Own auth',
+                code: 401,
+                status: 'Unauthorized',
+                originalRequest: {
+                  method: 'GET',
+                  url: 'https://example.com/api',
+                  auth: { type: 'bearer', bearer: [{ key: 'token', value: 'own-token', type: 'string' }] },
+                },
+              },
+            ],
+          },
+        ],
+      } as unknown as HttpsSchemaGetpostmanComJsonCollectionV210;
+
+      const result = new ImportPostman(schema).importCollection();
+      const examples = result.filter(item => item._type === 'example');
+
+      expect(examples).toHaveLength(2);
+      // Examples record the request/response pair, not authentication.
+      expect(examples[0].request).not.toHaveProperty('authentication');
+      expect(examples[1].request).not.toHaveProperty('authentication');
+    });
+
+    it('skips responses without originalRequest', () => {
+      const schema = collectionWithExamples([
+        { name: 'Saved without original request', code: 200, status: 'OK', body: 'ok' },
+      ]);
+      const result = new ImportPostman(schema).importCollection();
+
+      expect(result.find(item => item._type === 'example')).toBeUndefined();
+      expect(result.filter(item => item._type === 'request')).toHaveLength(1);
+    });
+
+    it('falls back to "<code> <status>" and "Example" for missing response names', () => {
+      const schema = collectionWithExamples([
+        { code: 404, status: 'Not Found', originalRequest: { method: 'GET', url: 'https://example.com' } },
+        { originalRequest: { method: 'GET', url: 'https://example.com' } },
+      ]);
+      const examples = new ImportPostman(schema).importCollection().filter(item => item._type === 'example');
+
+      expect(examples.map(({ name }) => name)).toEqual(['404 Not Found', 'Example']);
+    });
+
+    it('defaults a null body to an empty string and defends against malformed headers', () => {
+      const schema = collectionWithExamples([
+        {
+          code: 200,
+          status: 'OK',
+          header: 'unexpected-string',
+          body: null,
+          originalRequest: { method: 'GET', url: 'https://example.com', header: 'unexpected-string' },
+        },
+        {
+          originalRequest: { method: 'GET', url: 'https://example.com' },
+          header: [null, 'plain-string-header', { key: 'Content-Type', value: 'text/html' }],
+        },
+      ]);
+      const examples = new ImportPostman(schema).importCollection().filter(item => item._type === 'example');
+
+      expect(examples).toHaveLength(2);
+      expect(examples[0].response).toEqual({
+        statusCode: 200,
+        statusMessage: 'OK',
+        headers: [],
+        body: '',
+      });
+      expect(examples[0].metaSortKey).not.toEqual(examples[1].metaSortKey);
+      expect(examples[1].response).toMatchObject({
+        statusCode: 200,
+        headers: [{ name: 'Content-Type', value: 'text/html' }],
+        body: '',
+      });
+    });
+
+    it('defaults the status code to 200 when the response has no code', () => {
+      const schema = collectionWithExamples([
+        { status: 'OK', originalRequest: { method: 'GET', url: 'https://example.com' } },
+      ]);
+      const example = new ImportPostman(schema).importCollection().find(item => item._type === 'example');
+
+      expect(example?.response).toMatchObject({ statusCode: 200, statusMessage: 'OK' });
     });
   });
 });

@@ -1,7 +1,6 @@
 import type { IconName } from '@fortawesome/fontawesome-svg-core';
 import type { Request, RequestBody, RequestHeader, RequestParameter } from 'insomnia-data';
-import { deconstructQueryStringToParams } from 'insomnia-data/common';
-import React, { type FC } from 'react';
+import React, { type FC, useMemo } from 'react';
 import {
   Button,
   Collection,
@@ -27,13 +26,14 @@ import {
   CONTENT_TYPE_XML,
   CONTENT_TYPE_YAML,
   getContentTypeName,
-  METHOD_POST,
 } from '../../../common/constants';
+import { updateMimeType } from '../../../common/request-mime-type';
 import {
   type RequestLoaderData,
   useRequestLoaderData,
 } from '../../../routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.request.$requestId';
 import { AnalyticsEvent } from '../../analytics';
+import { useExampleEditorContext } from '../../context/example-editor-context';
 import { useRequestPatcher } from '../../hooks/use-request';
 import { Icon } from '../icon';
 import { showModal } from '../modals';
@@ -41,10 +41,32 @@ import { AlertModal } from '../modals/alert-modal';
 
 const EMPTY_MIME_TYPE = null;
 
+/**
+ * The request route expands a mime type change into a complete body in its update
+ * action (`updateMimeType`); the example editor writes into the snapshot
+ * directly, so it has to produce the same full patch — a bare `{ body }` replaces
+ * the snapshot body and drops its text. Exported so a test can pin both modes.
+ */
+export const buildMimeTypePatch = (
+  request: Request,
+  mimeType: string | null,
+  writesSnapshot: boolean,
+): { body: RequestBody; headers?: RequestHeader[]; params?: RequestParameter[]; method?: string } =>
+  writesSnapshot ? updateMimeType(request, mimeType) : { body: { mimeType } };
+
 export const ContentTypeDropdown: FC = () => {
-  const { activeRequest } = useRequestLoaderData()! as RequestLoaderData;
-  const patchRequest = useRequestPatcher();
-  const { requestId } = useParams() as { requestId: string };
+  const exampleEditor = useExampleEditorContext();
+  const loaderData = useRequestLoaderData() as RequestLoaderData | undefined;
+  const routePatchRequest = useRequestPatcher();
+  const { requestId: routeRequestId } = useParams() as { requestId: string };
+  const activeRequest = exampleEditor ? exampleEditor.request : loaderData!.activeRequest;
+  const patchRequest = useMemo(
+    () => exampleEditor?.patchExampleRequest ?? ((patch: Partial<Request>) => routePatchRequest(routeRequestId, patch)),
+    [exampleEditor, routePatchRequest, routeRequestId],
+  );
+  const applyMimeType = (mimeType: string | null) => {
+    patchRequest(buildMimeTypePatch(activeRequest, mimeType, Boolean(exampleEditor)));
+  };
   const handleChangeMimeType = async (mimeType: string | null) => {
     const { body } = activeRequest;
     const hasMimeType = 'mimeType' in body;
@@ -74,7 +96,7 @@ export const ContentTypeDropdown: FC = () => {
         message: 'Current body will be lost. Are you sure you want to continue?',
         addCancel: true,
         onConfirm: async () => {
-          patchRequest(requestId, { body: { mimeType } });
+          applyMimeType(mimeType);
           window.main.trackAnalyticsEvent({
             event: AnalyticsEvent.requestBodyTypeSelect,
             properties: { type: mimeType },
@@ -82,7 +104,7 @@ export const ContentTypeDropdown: FC = () => {
         },
       });
     } else {
-      patchRequest(requestId, { body: { mimeType } });
+      applyMimeType(mimeType);
       window.main.trackAnalyticsEvent({ event: AnalyticsEvent.requestBodyTypeSelect, properties: { type: mimeType } });
     }
   };
@@ -226,61 +248,4 @@ export const ContentTypeDropdown: FC = () => {
       </Popover>
     </Select>
   );
-};
-
-export function newBodyGraphQL(rawBody: string): RequestBody {
-  try {
-    // Only strip the newlines if rawBody is a parsable JSON
-    JSON.parse(rawBody);
-    return {
-      mimeType: CONTENT_TYPE_GRAPHQL,
-      text: rawBody.replace(/\\\\n/g, ''),
-    };
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      return {
-        mimeType: CONTENT_TYPE_GRAPHQL,
-        text: rawBody,
-      };
-    }
-    throw error;
-  }
-}
-
-export const updateMimeType = (
-  request: Request,
-  mimeType: string | null,
-): { body: RequestBody; headers: RequestHeader[]; params?: RequestParameter[]; method?: string } => {
-  const withoutContentType = request.headers.filter(h => h?.name?.toLowerCase() !== 'content-type');
-  // 'No body' selected
-  if (typeof mimeType !== 'string') {
-    return {
-      body: {},
-      headers: withoutContentType,
-    };
-  }
-  if (mimeType === CONTENT_TYPE_GRAPHQL) {
-    return {
-      body: newBodyGraphQL(request.body.text || ''),
-      headers: [{ name: 'Content-Type', value: CONTENT_TYPE_JSON }, ...withoutContentType],
-      method: METHOD_POST,
-    };
-  }
-  if (mimeType === CONTENT_TYPE_FORM_URLENCODED || mimeType === CONTENT_TYPE_FORM_DATA) {
-    const params = request.body.params || deconstructQueryStringToParams(request.body.text);
-    return {
-      body: { mimeType, params },
-      headers: [{ name: 'Content-Type', value: mimeType || '' }, ...withoutContentType],
-    };
-  }
-  if (mimeType === CONTENT_TYPE_FILE) {
-    return {
-      body: { mimeType, fileName: '' },
-      headers: [{ name: 'Content-Type', value: mimeType || '' }, ...withoutContentType],
-    };
-  }
-  return {
-    body: { mimeType: mimeType.split(';')[0], text: request.body.text || '' },
-    headers: [{ name: 'Content-Type', value: mimeType || '' }, ...withoutContentType],
-  };
 };

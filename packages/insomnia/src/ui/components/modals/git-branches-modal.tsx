@@ -416,7 +416,7 @@ export const GitBranchesModal: FC<Props> = ({ currentBranch, branches, onClose }
                 </TextField>
                 {createNewBranchError && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-solid border-(--hl-md) bg-(--color-warning) p-(--padding-sm) text-(--color-font-warning)">
-                    <p className="text-base">
+                    <p data-testid="git-branch-create-error" className="text-base">
                       <Icon icon="exclamation-triangle" className="mr-2" />
                       {createNewBranchError}
                     </p>
@@ -442,6 +442,7 @@ export const GitBranchesModal: FC<Props> = ({ currentBranch, branches, onClose }
                       id={item.id}
                       key={item.key}
                       textValue={item.name}
+                      data-testid={`git-legacy-local-branch-${item.id}`}
                       className="w-full p-2 transition-colors focus:bg-(--hl-sm) focus:outline-hidden"
                     >
                       <LocalBranchItem

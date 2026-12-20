@@ -12,6 +12,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import electron from 'electron';
 import { BrowserWindow } from 'electron';
+import { HTTPSnippet } from 'httpsnippet';
 import { models, services } from 'insomnia-data';
 import { Agent } from 'undici';
 import { v4 as uuidV4 } from 'uuid';
@@ -28,12 +29,17 @@ import {
   unsupportedMethodPrefix,
 } from '~/common/mcp-utils';
 import { generateId } from '~/common/misc';
+import { redactHeaders } from '~/common/network/sensitive-names';
+import { redactConfidentialText, redactDeep } from '~/common/network/sensitive-value-collector';
 import { invariant } from '~/common/utils/invariant';
+import { convertHarRequestKeepingMask, encodeUrlKeepingMask } from '~/common/utils/url/confidential-mask';
+import { toCodeSnippetError } from '~/main/code-snippet';
 import type {
   CommonMcpOptions,
   McpClient,
   McpEvent,
   McpEventDirection,
+  McpEventHttpInfo,
   McpEventWithoutBase,
   McpNotificationEvent,
   McpReadyState,
@@ -66,6 +72,13 @@ export interface NotReadyConnectionContext {
  * Connection Context - Encapsulates all state for a single MCP connection
  * This ensures connections don't interfere with each other
  */
+export interface HttpResponseInfo {
+  /** filled in once the HTTP response arrives */
+  statusCode?: number;
+  statusMessage?: string;
+  responseHeaders?: { name: string; value: string }[];
+}
+
 export type ConnectionContext = {
   // Unique identifier for this connection attempt
   connectionId: string;
@@ -79,6 +92,9 @@ export type ConnectionContext = {
   eventLogStream: fs.WriteStream;
   timelineStream: fs.WriteStream;
   pendingEventIds: { jsonRPCId: string; eventId: string; direction: McpEventDirection }[];
+  // The HTTP response of each client request, keyed by its JSON-RPC id, so the server's response to it
+  // can show the headers of the HTTP response that carried it. Streamable HTTP only.
+  httpResponsesByJsonRpcId: Map<string | number, HttpResponseInfo>;
   mcpServerElicitationRequests: Map<
     string | number,
     { resolve: (value: ElicitResult) => void; reject: (reason?: any) => void }
@@ -94,6 +110,9 @@ export type ConnectionContext = {
   environmentId: string | null;
   // Connection options
   options: OpenMcpClientConnectionOptions;
+  // Confidential values to redact from timeline/event-log writes before they reach disk (T10).
+  // Monotonically grows for the lifetime of the connection; never shrinks.
+  sensitiveValues: Set<string>;
 } & (ConnectedState | ConnectingState | DisconnectedState);
 
 export const activeConnectionContexts = new Map<string, ConnectionContext | NotReadyConnectionContext>();
@@ -124,6 +143,7 @@ export const createConnectionContext = async (
   const timelineStream = fs.createWriteStream(timelinePath);
 
   const pendingEventIds: { jsonRPCId: string; eventId: string; direction: McpEventDirection }[] = [];
+  const httpResponsesByJsonRpcId = new Map<string | number, HttpResponseInfo>();
   const mcpServerElicitationRequests = new Map();
   const mcpServerSamplingRequests = new Map();
 
@@ -150,12 +170,14 @@ export const createConnectionContext = async (
     eventLogStream,
     timelineStream,
     pendingEventIds,
+    httpResponsesByJsonRpcId,
     abortController,
     environmentId,
     mcpServerElicitationRequests,
     mcpServerSamplingRequests,
     mcpRequestAbortControllers,
     options,
+    sensitiveValues: new Set(options.sensitiveValues),
     status: 'connecting',
     client: null,
   };
@@ -216,13 +238,19 @@ export function updateMcpConnectionState(
   }
 }
 
-export const writeTimeline = (context: ConnectionContext, chunk: string) => {
-  const { timelineStream } = context;
+export const writeTimeline = (
+  context: ConnectionContext,
+  entry: { value: string; name: string; timestamp: number },
+) => {
+  const { timelineStream, sensitiveValues } = context;
 
   // The write stream may be closed when closing the connection
-  if (!timelineStream.closed) {
-    timelineStream.write(chunk + '\n');
+  if (timelineStream.closed) {
+    return;
   }
+  const redactedValue =
+    sensitiveValues.size > 0 ? redactConfidentialText(entry.value, [...sensitiveValues]) : entry.value;
+  timelineStream.write(JSON.stringify({ ...entry, value: redactedValue }) + '\n');
 };
 
 export const writeEventLogAndNotify = (
@@ -236,7 +264,7 @@ export const writeEventLogAndNotify = (
     channel?: string;
   } = {},
 ) => {
-  const { requestId, responseId, eventLogStream, pendingEventIds } = context;
+  const { requestId, responseId, eventLogStream, pendingEventIds, sensitiveValues } = context;
 
   const eventData: McpEvent = {
     ...data,
@@ -244,7 +272,10 @@ export const writeEventLogAndNotify = (
     requestId,
     timestamp: Date.now(),
   };
-  const stringifiedData = JSON.stringify(eventData);
+  // Redact only the copy that gets written to disk; the pending-event bookkeeping below uses the
+  // original eventData so request/response ids used for JSON-RPC tracking are never mangled.
+  const redactedEventData = sensitiveValues.size > 0 ? redactDeep(eventData, [...sensitiveValues]) : eventData;
+  const stringifiedData = JSON.stringify(redactedEventData);
   const dataToWrite = newLine ? stringifiedData + '\n' : stringifiedData;
   // The write stream may be ended when closing the connection
   if (!eventLogStream.writableEnded) {
@@ -315,7 +346,7 @@ const _notifyMcpClientChange = (channel: string, value?: McpReadyState) => {
   }
 };
 
-export const parseAndLogMcpRequest = (context: ConnectionContext, message: any) => {
+export const parseAndLogMcpRequest = (context: ConnectionContext, message: any, httpInfo?: McpEventHttpInfo) => {
   if (message) {
     // Add request event
     let requestMethod = message?.method;
@@ -337,8 +368,23 @@ export const parseAndLogMcpRequest = (context: ConnectionContext, message: any) 
       type: 'message',
       direction: 'OUTGOING',
       data: message,
+      ...(httpInfo ? { httpInfo } : {}),
     };
     writeEventLogAndNotify(context, requestEvent);
+  }
+};
+
+// Events are written through an async WriteStream, so a read issued right after an MCP request resolves can miss the response line.
+const flushEventLog = async (responseId: string) => {
+  for (const context of activeConnectionContexts.values()) {
+    if (isContextReady(context) && context.responseId === responseId) {
+      const { eventLogStream } = context;
+      if (!eventLogStream.writableEnded) {
+        // Queue a zero-length write and wait for its callback to ensure all previous writes have been flushed.
+        await new Promise<void>(resolve => eventLogStream.write('', () => resolve()));
+      }
+      return;
+    }
   }
 };
 
@@ -347,6 +393,7 @@ const getAllEvents = async (options: { responseId: string }): Promise<McpEvent[]
   if (!response || !response.eventLogPath) {
     return [];
   }
+  await flushEventLog(options.responseId);
   const body = await fs.promises.readFile(response.eventLogPath);
   return (
     body
@@ -432,6 +479,70 @@ export const cancelRequest = async (options: { messageId: string } & CommonMcpOp
     abortController.abort();
     mcpRequestAbortControllers.delete(messageId);
   }
+};
+
+/**
+ * Builds a curl command for a logged outgoing JSON-RPC message, reusing the HAR -> httpsnippet generator
+ * of "Copy as cURL". Uses the method/url/headers recorded on the event when available, otherwise falls back
+ * to the response url with the standard MCP headers. The event was redacted when logged, and the
+ * confidential mask is kept in the command.
+ */
+export const buildMcpRequestCurl = async (options: {
+  data: unknown;
+  httpInfo?: McpEventHttpInfo;
+  fallbackUrl: string;
+}) => {
+  const { data, httpInfo, fallbackUrl } = options;
+  const body = JSON.stringify(data);
+  const headers = httpInfo?.headers || [
+    { name: 'content-type', value: 'application/json' },
+    { name: 'accept', value: 'application/json, text/event-stream' },
+  ];
+  const harRequest = {
+    method: httpInfo?.method || 'POST',
+    // Encode it like "Copy as cURL" does for HTTP requests, so e.g. a lone `%` passes HAR validation
+    url: encodeUrlKeepingMask(httpInfo?.url || fallbackUrl),
+    httpVersion: 'HTTP/1.1',
+    headers,
+    queryString: [],
+    cookies: [],
+    postData: { mimeType: 'application/json', text: body },
+    headersSize: -1,
+    bodySize: -1,
+  };
+  try {
+    return convertHarRequestKeepingMask(harRequest, har => new HTTPSnippet(har).convert('shell', 'curl') || '');
+  } catch (error) {
+    throw toCodeSnippetError(error);
+  }
+};
+
+/**
+ * HTTP headers that carried an incoming message: the response headers of the HTTP response of its request.
+ * Only a response (no `method`) to a client request has one. Server requests and notifications are left out:
+ * which HTTP response stream carried them is unknown, and their ids are numbered by the server, so they
+ * could match an unrelated client request. Attached to the event so they persist with the event log.
+ * Like the outgoing request headers, the value of a sensitive header is masked before it is logged.
+ */
+export const getIncomingMessageHttpInfo = (
+  context: ConnectionContext,
+  message: { id?: string | number | null; method?: string },
+  remove = false,
+): McpEventHttpInfo | undefined => {
+  if ('method' in message || message.id === undefined || message.id === null) {
+    return undefined;
+  }
+  const exchange = context.httpResponsesByJsonRpcId.get(message.id);
+  if (remove) {
+    context.httpResponsesByJsonRpcId.delete(message.id);
+  }
+  if (!exchange?.responseHeaders) {
+    return undefined;
+  }
+  return {
+    summary: `${exchange.statusCode ?? ''} ${exchange.statusMessage ?? ''}`.trim(),
+    headers: redactHeaders(exchange.responseHeaders),
+  };
 };
 
 // To support MCP requests with custom CA certificates

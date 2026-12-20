@@ -4,32 +4,20 @@ import type {
   Request,
   RequestGroup,
   RequestMeta,
-  RequestTestResult,
   ResponseInfo,
   RunnerResultPerRequestPerIteration,
   UserUploadEnvironment,
+  Workspace,
 } from 'insomnia-data';
 import { database as db, models, services } from 'insomnia-data';
 import { href, redirect } from 'react-router';
-import { v4 as uuidv4 } from 'uuid';
 
 import { CONTENT_TYPE_GRAPHQL } from '~/common/constants';
 import { getContentDispositionHeader } from '~/common/misc';
-import { parseGraphQLReqeustBody } from '~/common/utils/graph-ql';
 import { invariant } from '~/common/utils/invariant';
 import type { ResponsePatch } from '~/main/network/libcurl-promise';
-import type { TimingStep } from '~/main/network/request-timing';
-import {
-  defaultSendActionRuntime,
-  fetchRequestData,
-  responseTransform,
-  type SendActionRuntime,
-  sendCurlAndWriteTimeline,
-  tryToExecuteAfterResponseScript,
-  tryToExecutePreRequestScript,
-  tryToInterpolateRequest,
-  tryToTransformRequestWithPlugins,
-} from '~/network/network';
+import { executeHttpRequest, type RunnerContextForRequest } from '~/network/execute-http-request';
+import { fetchRequestData, type SendActionRuntime } from '~/network/network';
 import { AnalyticsEvent, type ImportAttribution, importAttributionKey } from '~/ui/analytics';
 import { recordAction } from '~/ui/utils/record-action';
 import { createFetcherSubmitHook } from '~/ui/utils/router';
@@ -56,18 +44,6 @@ export interface CollectionRunnerContext {
   done: boolean;
   responsesInfo: ResponseInfo[];
   transientVariables: Environment;
-}
-
-export interface RunnerContextForRequest {
-  requestId: string;
-  requestName: string;
-  requestUrl: string;
-  statusCode: number;
-  statusMessage: string;
-  duration: number; // millisecond
-  size: number;
-  results: RequestTestResult[];
-  responseId: string;
 }
 
 const writeToDownloadPath = async (
@@ -99,11 +75,9 @@ const writeToDownloadPath = async (
   return null;
 };
 
-// Can fail with errors from:
-// 1. pre-request script
-// 2. request sending
-// 3. after-response script
-// In each case we create a new response with the error message and set it to active response
+// Can fail with errors from the execution pipeline (pre-request script, sending,
+// after-response script); each error is persisted as a Response with the error
+// message and set as the active response.
 export const sendActionImplementation = async (options: {
   requestId: string;
   shouldPromptForPathAfterResponse: boolean | undefined;
@@ -123,196 +97,59 @@ export const sendActionImplementation = async (options: {
     testResultCollector,
     iteration,
     iterationCount,
-    transientVariables: nullableTransientVariables,
-    runtime = defaultSendActionRuntime,
+    transientVariables,
+    runtime,
   } = options;
 
-  window.main.startExecution({ requestId });
   const requestData = await fetchRequestData(requestId);
-  const requestMeta = await services.requestMeta.getOrCreateByParentId(requestId);
-  const transientVariables = nullableTransientVariables || {
-    ...models.environment.init(),
-    _id: uuidv4(),
-    type: models.environment.type,
-    parentId: requestData.environment.parentId,
-    modified: 0,
-    created: Date.now(),
-    name: 'Transient Environment',
-    data: {},
-  };
-
-  window.main.addExecutionStep({ requestId, stepName: 'Executing pre-request script' });
-  const mutatedContext = await tryToExecutePreRequestScript(
-    requestData,
+  const outcome = await executeHttpRequest(requestData, {
     transientVariables,
+    runtime,
+    ignoreUndefinedEnvVariable,
     userUploadEnvironment,
     iteration,
     iterationCount,
-    runtime,
-  );
-
-  if ('error' in mutatedContext) {
-    const createdResponse = await services.response.create(
-      {
-        _id: requestData.responseId,
-        parentId: requestId,
-        environmentId: requestData.environment._id,
-        statusMessage: 'Error',
-        error: mutatedContext.error,
-        timelinePath: requestData.timelinePath,
-      },
-      requestData.settings.maxHistoryResponses,
-    );
-    await services.requestMeta.updateOrCreateByParentId(requestId, { activeResponseId: createdResponse._id });
-    window.main.completeExecutionStep({ requestId });
-    return { nextRequestIdOrName: mutatedContext.execution?.nextRequestIdOrName };
-  }
-
-  if (mutatedContext.execution?.skipRequest) {
-    // cancel request running if skipRequest in pre-request script
-
-    // create and update response to activeResponse
-    const createdResponse = await services.response.create(
-      {
-        _id: requestData.responseId,
-        parentId: requestId,
-        environmentId: requestData.environment._id,
-        statusMessage: 'Cancelled',
-        error: 'Request was cancelled by pre-request script',
-        timelinePath: requestData.timelinePath,
-      },
-      requestData.settings.maxHistoryResponses,
-    );
-    await services.requestMeta.updateOrCreateByParentId(requestId, { activeResponseId: createdResponse._id });
-    window.main.completeExecutionStep({ requestId });
-    return { nextRequestIdOrName: mutatedContext.execution?.nextRequestIdOrName, skipped: true };
-  }
-
-  window.main.completeExecutionStep({ requestId });
-
-  // disable after-response script here to avoiding rendering it
-  // @TODO This should be handled in a better way. Maybe remove the key from the request object we pass in tryToInterpolateRequest
-  const afterResponseScript = mutatedContext.request.afterResponseScript
-    ? `${mutatedContext.request.afterResponseScript}`
-    : undefined;
-  mutatedContext.request.afterResponseScript = '';
-
-  window.main.addExecutionStep({ requestId, stepName: 'Rendering request' });
-  const renderedResult = await tryToInterpolateRequest({
-    request: mutatedContext.request,
-    environment: mutatedContext.environment,
-    purpose: 'send',
-    extraInfo: undefined,
-    baseEnvironment: mutatedContext.baseEnvironment,
-    userUploadEnvironment: mutatedContext.userUploadEnvironment,
-    transientVariables: mutatedContext.transientVariables,
-    ignoreUndefinedEnvVariable,
+    testResultCollector,
   });
-  const renderedRequest = await tryToTransformRequestWithPlugins(renderedResult);
-  window.main.completeExecutionStep({ requestId });
 
-  // TODO: remove this temporary hack to support GraphQL variables in the request body properly
-  parseGraphQLReqeustBody(renderedRequest);
-
-  window.main.addExecutionStep({ requestId, stepName: 'Sending request' });
-  const response = await sendCurlAndWriteTimeline(
-    renderedRequest,
-    mutatedContext.clientCertificates,
-    requestData.caCert,
-    mutatedContext.settings,
-    requestData.timelinePath,
-    requestData.responseId,
-    runtime,
-  );
-  window.main.completeExecutionStep({ requestId });
-
-  if ('error' in response) {
+  const persistError = async (statusMessage: string, error: string) => {
     const createdResponse = await services.response.create(
       {
         _id: requestData.responseId,
         parentId: requestId,
         environmentId: requestData.environment._id,
-        statusMessage: 'Error',
-        error: response.error,
+        statusMessage,
+        error,
         timelinePath: requestData.timelinePath,
       },
       requestData.settings.maxHistoryResponses,
     );
     await services.requestMeta.updateOrCreateByParentId(requestId, { activeResponseId: createdResponse._id });
-    window.main.completeExecutionStep({ requestId });
-    return { nextRequestIdOrName: mutatedContext.execution?.nextRequestIdOrName };
+    return { nextRequestIdOrName: outcome.nextRequestIdOrName };
+  };
+
+  if (outcome.kind === 'skipped') {
+    return { ...(await persistError('Cancelled', outcome.error)), skipped: true };
+  }
+  if (outcome.kind === 'error') {
+    return persistError('Error', outcome.error);
   }
 
-  const baseResponsePatch = await responseTransform(
-    response,
-    requestData.activeEnvironmentId,
-    renderedRequest,
-    renderedResult.context,
-  );
+  // Redacted by the executor so both write points below -- services.response.create
+  // and, when the body is saved to a file, writeToDownloadPath -- persist the same patch.
+  const responsePatch = outcome.responsePatch;
   const is2XXWithBodyPath =
-    baseResponsePatch.statusCode &&
-    baseResponsePatch.statusCode >= 200 &&
-    baseResponsePatch.statusCode < 300 &&
-    baseResponsePatch.bodyPath;
+    responsePatch.statusCode &&
+    responsePatch.statusCode >= 200 &&
+    responsePatch.statusCode < 300 &&
+    responsePatch.bodyPath;
   const shouldWriteToFile = shouldPromptForPathAfterResponse && is2XXWithBodyPath;
-
-  mutatedContext.request.afterResponseScript = afterResponseScript;
-  window.main.addExecutionStep({ requestId, stepName: 'Executing after-response script' });
-  const postMutatedContext = await tryToExecuteAfterResponseScript({
-    ...requestData,
-    ...mutatedContext,
-    transientVariables: mutatedContext.transientVariables || transientVariables,
-    response,
-    iteration,
-    iterationCount,
-    runtime,
-  });
-
-  if ('error' in postMutatedContext) {
-    const createdResponse = await services.response.create(
-      {
-        _id: requestData.responseId,
-        parentId: requestId,
-        environmentId: requestData.environment._id,
-        statusMessage: 'Error',
-        error: postMutatedContext.error,
-        timelinePath: requestData.timelinePath,
-      },
-      requestData.settings.maxHistoryResponses,
-    );
-    await services.requestMeta.updateOrCreateByParentId(requestId, { activeResponseId: createdResponse._id });
-    window.main.completeExecutionStep({ requestId });
-    return { nextRequestIdOrName: postMutatedContext.execution?.nextRequestIdOrName };
-  }
-
-  window.main.completeExecutionStep({ requestId });
-
-  const preTestResults = mutatedContext.requestTestResults || [];
-  const postTestResults = postMutatedContext?.requestTestResults || [];
-  if (testResultCollector) {
-    testResultCollector.results = [...testResultCollector.results, ...preTestResults, ...postTestResults];
-    const timingSteps = await window.main.getExecution({ requestId });
-    testResultCollector.duration = timingSteps.reduce((acc: number, cur: TimingStep) => {
-      return acc + (cur.duration || 0);
-    }, 0);
-    testResultCollector.responseId = response._id;
-    testResultCollector.requestUrl = renderedRequest.url || testResultCollector.requestUrl;
-    testResultCollector.statusCode = baseResponsePatch.statusCode || 0;
-    testResultCollector.statusMessage = baseResponsePatch.statusMessage || '';
-    testResultCollector.size = baseResponsePatch.bytesRead || 0;
-  }
-  const responsePatch = postMutatedContext
-    ? {
-        ...baseResponsePatch,
-        // both pre-request and after-response test results are collected
-        requestTestResults: [...preTestResults, ...postTestResults],
-      }
-    : baseResponsePatch;
+  const requestMeta = await services.requestMeta.getOrCreateByParentId(requestId);
 
   if (!shouldWriteToFile) {
     const response = await services.response.create(responsePatch, requestData.settings.maxHistoryResponses);
     await services.requestMeta.update(requestMeta, { activeResponseId: response._id });
-    return { nextRequestIdOrName: postMutatedContext.execution?.nextRequestIdOrName };
+    return { nextRequestIdOrName: outcome.nextRequestIdOrName };
   }
 
   if (requestMeta.downloadPath) {
@@ -326,7 +163,7 @@ export const sendActionImplementation = async (options: {
       requestMeta,
       requestData.settings.maxHistoryResponses,
     );
-    return { nextRequestIdOrName: postMutatedContext.execution?.nextRequestIdOrName };
+    return { nextRequestIdOrName: outcome.nextRequestIdOrName };
   }
   const defaultPath = window.localStorage.getItem('insomnia.sendAndDownloadLocation');
   const { filePath } = await window.dialog.showSaveDialog({
@@ -336,11 +173,11 @@ export const sendActionImplementation = async (options: {
     ...(defaultPath ? { defaultPath } : {}),
   });
   if (!filePath) {
-    return { nextRequestIdOrName: postMutatedContext.execution?.nextRequestIdOrName };
+    return { nextRequestIdOrName: outcome.nextRequestIdOrName };
   }
   window.localStorage.setItem('insomnia.sendAndDownloadLocation', filePath);
   await writeToDownloadPath(filePath, responsePatch, requestMeta, requestData.settings.maxHistoryResponses);
-  return { nextRequestIdOrName: postMutatedContext.execution?.nextRequestIdOrName };
+  return { nextRequestIdOrName: outcome.nextRequestIdOrName };
 };
 
 export async function clientAction({ request, params }: Route.ClientActionArgs) {
@@ -365,15 +202,18 @@ export async function clientAction({ request, params }: Route.ClientActionArgs) 
 
         if (activeRequest) {
           const [requestAndAncestors, clientCertificates] = await Promise.all([
-            db.withAncestors<Request | RequestGroup>(activeRequest as Request, [
+            db.withAncestors<Request | RequestGroup | Workspace>(activeRequest as Request, [
               models.request.type,
               models.requestGroup.type,
+              models.workspace.type,
             ]),
             services.clientCertificate.findByParentId(workspaceId),
           ]);
           const docsWithScripts = requestAndAncestors.filter(
-            (doc): doc is Request | RequestGroup =>
-              models.request.isRequest(doc) || models.requestGroup.isRequestGroup(doc),
+            (doc): doc is Request | RequestGroup | Workspace =>
+              models.request.isRequest(doc) ||
+              models.requestGroup.isRequestGroup(doc) ||
+              models.workspace.isWorkspace(doc),
           );
           const allPreScripts = docsWithScripts.map(doc => doc.preRequestScript).filter((s): s is string => !!s);
           const allPostScripts = docsWithScripts.map(doc => doc.afterResponseScript).filter((s): s is string => !!s);
@@ -391,7 +231,6 @@ export async function clientAction({ request, params }: Route.ClientActionArgs) 
               collection_id: workspaceId,
               request_key_id: requestId,
               preferredHttpVersion: settings.preferredHttpVersion,
-              // @ts-expect-error -- who cares
               authenticationType: activeRequest.authentication?.type,
               mimeType: activeRequest.body.mimeType,
               protocol: activeRequest.type,

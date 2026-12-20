@@ -1,16 +1,12 @@
-import type { ServiceError, StatusObject } from '@grpc/grpc-js';
 import type { ChangeBufferEvent, Request } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 import type { OpenAPIV3 } from 'openapi-types';
 import React, { useEffect, useRef, useState } from 'react';
 import { type ImperativePanelGroupHandle, Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
-import { href, redirect, useLoaderData, useMatch, useParams } from 'react-router';
+import { href, redirect, useLoaderData, useMatch, useParams, useSearchParams } from 'react-router';
 import YAML from 'yaml';
 
-import { getProductName } from '~/common/constants';
 import { generateId } from '~/common/misc';
-import type { GrpcMethodInfo } from '~/main/ipc/grpc';
-import { useRootLoaderData } from '~/root';
 import {
   useWorkspaceLoaderData,
   WORKSPACE_CONTENT_WRAPPER,
@@ -30,7 +26,6 @@ import { showModal } from '~/ui/components/modals';
 import { AskModal } from '~/ui/components/modals/ask-modal';
 import { ErrorModal } from '~/ui/components/modals/error-modal';
 import { GenerateCodeModal } from '~/ui/components/modals/generate-code-modal';
-import { ImportModal } from '~/ui/components/modals/import-modal/import-modal';
 import { PasteCurlModal } from '~/ui/components/modals/paste-curl-modal';
 import { PromptModal } from '~/ui/components/modals/prompt-modal';
 import { RequestSettingsModal } from '~/ui/components/modals/request-settings-modal';
@@ -47,30 +42,20 @@ import { RealtimeResponsePane } from '~/ui/components/websockets/realtime-respon
 import { WebSocketRequestPane } from '~/ui/components/websockets/websocket-request-pane';
 import WorkspacePaneHeader from '~/ui/components/workspace/workspace-pane-header';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
+import { usePaneDirection } from '~/ui/hooks/use-pane-direction';
 import { type CreateRequestType, useRequestMetaPatcher } from '~/ui/hooks/use-request';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { resolveGitRepoBaseDir } from '~/ui/utils/git-repo-path';
-import { getGrpcConnectionErrorDetails, isGrpcConnectionError } from '~/ui/utils/grpc';
+import {
+  getGrpcConnectionErrorDetails,
+  type GrpcRequestState,
+  isGrpcConnectionError,
+} from '~/ui/utils/grpc';
 
 import type { Route } from './+types/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug';
 
 const { isEventStreamRequest, isGraphqlSubscriptionRequest, isRequest, isRequestId } = models.request;
 const { isRequestGroupId } = models.requestGroup;
-
-export interface GrpcMessage {
-  id: string;
-  text: string;
-  created: number;
-}
-
-export interface GrpcRequestState {
-  requestId: string;
-  running: boolean;
-  requestMessages: GrpcMessage[];
-  responseMessages: GrpcMessage[];
-  status?: StatusObject;
-  error?: ServiceError;
-  methods: GrpcMethodInfo[];
-}
 
 const INITIAL_GRPC_REQUEST_STATE = {
   running: false,
@@ -79,6 +64,8 @@ const INITIAL_GRPC_REQUEST_STATE = {
   status: undefined,
   error: undefined,
   methods: [],
+  responseHeaders: [],
+  trailerHeaders: [],
 };
 
 export async function clientLoader({ params }: Route.ClientLoaderArgs) {
@@ -201,6 +188,9 @@ const Debug = () => {
     requestGroupId?: string;
     panel?: string;
   };
+  const [searchParams] = useSearchParams();
+  const collectionActiveTab = searchParams.get('collectionActiveTab') || 'spec';
+  const showSpecView = collectionActiveTab === 'spec';
 
   const isRunner = Boolean(
     useMatch('/organization/:organizationId/project/:projectId/workspace/:workspaceId/debug/runner'),
@@ -213,7 +203,6 @@ const Debug = () => {
     })),
   );
   const [isRequestSettingsModalOpen, setIsRequestSettingsModalOpen] = useState(false);
-  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
   const patchRequestMeta = useRequestMetaPatcher();
   useEffect(() => {
@@ -250,7 +239,20 @@ const Debug = () => {
   useEffect(
     () =>
       window.main.on('grpc.start', (_, id) => {
-        setGrpcStates(state => state.map(s => (s.requestId === id ? { ...s, running: true } : s)));
+        setGrpcStates(state =>
+          state.map(s =>
+            s.requestId === id
+              ? {
+                  ...s,
+                  running: true,
+                  status: undefined,
+                  error: undefined,
+                  responseHeaders: [],
+                  trailerHeaders: [],
+                }
+              : s,
+          ),
+        );
       }),
     [],
   );
@@ -298,6 +300,20 @@ const Debug = () => {
     () =>
       window.main.on('grpc.status', (_, id, status) => {
         setGrpcStates(state => state.map(s => (s.requestId === id ? { ...s, status } : s)));
+      }),
+    [],
+  );
+  useEffect(
+    () =>
+      window.main.on('grpc.metadata', (_, id, headers) => {
+        setGrpcStates(state => state.map(s => (s.requestId === id ? { ...s, responseHeaders: headers } : s)));
+      }),
+    [],
+  );
+  useEffect(
+    () =>
+      window.main.on('grpc.trailers', (_, id, headers) => {
+        setGrpcStates(state => state.map(s => (s.requestId === id ? { ...s, trailerHeaders: headers } : s)));
       }),
     [],
   );
@@ -453,29 +469,7 @@ const Debug = () => {
       },
     });
 
-  const [direction, setDirection] = useState<'horizontal' | 'vertical'>(
-    settings.forceVerticalLayout ? 'vertical' : 'horizontal',
-  );
-  useEffect(() => {
-    if (settings.forceVerticalLayout) {
-      setDirection('vertical');
-      return () => {};
-    }
-    // Listen on media query changes
-    const mediaQuery = window.matchMedia('(max-width: 880px)');
-    setDirection(mediaQuery.matches ? 'vertical' : 'horizontal');
-
-    const handleChange = (e: MediaQueryListEvent) => {
-      setDirection(e.matches ? 'vertical' : 'horizontal');
-    };
-
-    mediaQuery.addEventListener('change', handleChange);
-
-    return () => {
-      mediaQuery.removeEventListener('change', handleChange);
-    };
-  }, [settings.forceVerticalLayout, direction]);
-
+  const direction = usePaneDirection();
   const tabNavigate = useTabNavigate();
 
   return (
@@ -534,24 +528,26 @@ const Debug = () => {
                             organizationId={organizationId}
                             projectId={projectId}
                             workspaceId={workspaceId}
-                            activeItemId="spec"
+                            activeItemId={collectionActiveTab}
                             enableLegacyUnitTests={settings.enableLegacyUnitTests}
                             hasLegacyUnitTests={hasLegacyUnitTests}
                           />
-                          <div className="min-h-0 flex-1">
-                            <SpecView
-                              organizationId={organizationId}
-                              projectId={projectId}
-                              workspaceId={workspaceId}
-                              gitSyncRulesetPath={gitSyncRulesetPath}
-                              isConnectedGitProject={isConnectedGitProject}
-                              rulesetContent={rulesetContent}
-                              rulesetLastCompiledAt={rulesetLastCompiledAt}
-                              rulesetImportIssue={rulesetImportIssue}
-                              parsedSpec={parsedSpec}
-                              apiSpec={apiSpec}
-                            />
-                          </div>
+                          {showSpecView && (
+                            <div className="min-h-0 flex-1">
+                              <SpecView
+                                organizationId={organizationId}
+                                projectId={projectId}
+                                workspaceId={workspaceId}
+                                gitSyncRulesetPath={gitSyncRulesetPath}
+                                isConnectedGitProject={isConnectedGitProject}
+                                rulesetContent={rulesetContent}
+                                rulesetLastCompiledAt={rulesetLastCompiledAt}
+                                rulesetImportIssue={rulesetImportIssue}
+                                parsedSpec={parsedSpec}
+                                apiSpec={apiSpec}
+                              />
+                            </div>
+                          )}
                         </div>
                       )}
                       {isRequestSettingsModalOpen && activeRequest && (
@@ -571,7 +567,12 @@ const Debug = () => {
                     <Panel id="pane-two" order={2} minSize={10} className="pane-two theme--pane">
                       <ErrorBoundary showAlert>
                         {activeRequest && models.grpcRequest.isGrpcRequest(activeRequest) && grpcState && (
-                          <GrpcResponsePane grpcState={grpcState} />
+                          <GrpcResponsePane
+                            grpcState={grpcState}
+                            isKonnectRequest={
+                              'konnectRouteKey' in activeRequest && !!activeRequest.konnectRouteKey
+                            }
+                          />
                         )}
                         {isRealtimeRequest && <RealtimeResponsePane requestId={activeRequest._id} />}
                         {activeRequest && isRequest(activeRequest) && !isRealtimeRequest && (
@@ -586,17 +587,6 @@ const Debug = () => {
           </PanelGroup>
         </Panel>
       </PanelGroup>
-      {isImportModalOpen && (
-        <ImportModal
-          onHide={() => setIsImportModalOpen(false)}
-          from={{ type: 'file' }}
-          projectName={activeProject.name ?? getProductName()}
-          workspaceName={activeWorkspace.name}
-          organizationId={organizationId}
-          defaultProjectId={projectId}
-          defaultWorkspaceId={workspaceId}
-        />
-      )}
       {isPasteCurlModalOpen && (
         <PasteCurlModal
           onImport={req => {
