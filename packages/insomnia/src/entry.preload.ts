@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils as webUtilities } from 'electron';
+import type * as Har from 'har-format';
 import type { AuthTypeOAuth2, OAuth2Token, RequestHeader, ResponseTimelineEntry } from 'insomnia-data';
 
 import type {
@@ -10,7 +11,7 @@ import type {
   RunTemplateTagActionArgs,
 } from '~/common/plugins/bridge-types';
 import type { GenerateMcpSamplingResponseFunction } from '~/common/plugins/types';
-import type { RenderedRequest } from '~/common/templating/types';
+import type { RenderedRequest, RenderPurpose } from '~/common/templating/types';
 import { invariant } from '~/common/utils/invariant';
 import { invokeWithNormalizedError } from '~/main/ipc/invoke';
 import type { LLMBackend, LLMConfig, LLMConfigServiceAPI } from '~/main/llm-config-service';
@@ -18,11 +19,11 @@ import type { PluginInvokeMethod } from '~/plugins/invoke-method';
 import { isUserAbortResolveMergeConflictError, UserAbortResolveMergeConflictError } from '~/sync/vcs/utils';
 import { servicesProxy } from '~/ui/renderer-services-proxy';
 
-import type { SyncBridgeAPI } from './main/cloud-sync/ipc';
 import type { GitServiceAPI } from './main/git-service';
 import type { CookiesBridgeAPI } from './main/ipc/cookies';
 import type { electronStorageBridgeAPI } from './main/ipc/electron-storage';
 import type { gRPCBridgeAPI } from './main/ipc/grpc';
+import type { konnectOAuthBridgeAPI } from './main/ipc/konnect-oauth';
 import type { secretStorageBridgeAPI } from './main/ipc/secret-storage';
 import type { AIFeatureNames } from './main/llm-config-service';
 import type { CurlBridgeAPI } from './main/network/curl';
@@ -108,6 +109,7 @@ const mcp: McpBridgeAPI = {
     responseSamplingRequest: options => ipcRenderer.send('mcp.client.responseSamplingRequest', options),
     hasRequestResponded: options => invokeWithNormalizedError('mcp.client.hasRequestResponded', options),
     cancelRequest: options => invokeWithNormalizedError('mcp.client.cancelRequest', options),
+    buildRequestCurl: options => invokeWithNormalizedError('mcp.client.buildRequestCurl', options),
   },
   event: {
     findMany: options => invokeWithNormalizedError('mcp.event.findMany', options),
@@ -137,6 +139,14 @@ const grpc: gRPCBridgeAPI = {
   validateProtoFile: filePath => invokeWithNormalizedError('grpc.validateProtoFile', filePath),
 };
 
+const konnectOAuth: konnectOAuthBridgeAPI = {
+  login: organizationId => invokeWithNormalizedError('konnectOAuth.login', organizationId),
+  getOrRefreshAccessToken: (organizationId, rejectedToken) =>
+    invokeWithNormalizedError('konnectOAuth.getOrRefreshAccessToken', organizationId, rejectedToken),
+  getTokenStatus: organizationId => invokeWithNormalizedError('konnectOAuth.getTokenStatus', organizationId),
+  logout: organizationId => invokeWithNormalizedError('konnectOAuth.logout', organizationId),
+};
+
 const secretStorage: secretStorageBridgeAPI = {
   setSecret: (key, secret) => invokeWithNormalizedError('secretStorage.setSecret', key, secret),
   getSecret: key => invokeWithNormalizedError('secretStorage.getSecret', key),
@@ -148,61 +158,6 @@ const secretStorage: secretStorageBridgeAPI = {
 const electronStorage: electronStorageBridgeAPI = {
   getItem: key => invokeWithNormalizedError('electronStorage.getItem', key),
   setItem: (key, value) => invokeWithNormalizedError('electronStorage.setItem', key, value),
-};
-
-const invokeSyncMethod = async <T>(workspaceId: string, methodName: string, ...args: unknown[]) => {
-  try {
-    return (await invokeWithNormalizedError('sync.invoke', workspaceId, methodName, ...args)) as T;
-  } catch (error) {
-    if (isUserAbortResolveMergeConflictError(error)) {
-      throw new UserAbortResolveMergeConflictError(
-        'message' in error && typeof error.message === 'string' ? error.message : undefined,
-      );
-    }
-
-    throw error;
-  }
-};
-
-const invokeGlobalSyncMethod = async <T>(methodName: string, ...args: unknown[]) => {
-  return (await invokeWithNormalizedError('sync.invokeGlobal', methodName, ...args)) as T;
-};
-
-const sync: SyncBridgeAPI = {
-  archiveProject: workspaceId => invokeSyncMethod(workspaceId, 'archiveProject'),
-  checkout: (workspaceId, ...args) => invokeSyncMethod(workspaceId, 'checkout', ...args),
-  compareRemoteBranch: workspaceId => invokeSyncMethod(workspaceId, 'compareRemoteBranch'),
-  fork: (workspaceId, ...args) => invokeSyncMethod(workspaceId, 'fork', ...args),
-  getActiveBackendProject: workspaceId => invokeSyncMethod(workspaceId, 'getActiveBackendProject'),
-  getBranchNames: workspaceId => invokeSyncMethod(workspaceId, 'getBranchNames'),
-  getCurrentBranchName: workspaceId => invokeSyncMethod(workspaceId, 'getCurrentBranchName'),
-  getHistory: (workspaceId, ...args) => invokeSyncMethod(workspaceId, 'getHistory', ...args),
-  getHistoryCount: workspaceId => invokeSyncMethod(workspaceId, 'getHistoryCount'),
-  getRemoteBranchNames: workspaceId => invokeSyncMethod(workspaceId, 'getRemoteBranchNames'),
-  getVersion: workspaceId => invokeSyncMethod(workspaceId, 'getVersion'),
-  hasBackendProject: workspaceId => invokeSyncMethod(workspaceId, 'hasBackendProject'),
-  localBackendProjects: () => invokeGlobalSyncMethod('localBackendProjects'),
-  merge: (workspaceId, ...args) => invokeSyncMethod(workspaceId, 'merge', ...args),
-  pull: (workspaceId, ...args) => invokeSyncMethod(workspaceId, 'pull', ...args),
-  pullRemoteBackendProject: options => invokeWithNormalizedError('sync.pullRemoteBackendProject', options),
-  push: (workspaceId, ...args) => invokeSyncMethod(workspaceId, 'push', ...args),
-  remoteBackendProjects: (...args) => invokeGlobalSyncMethod('remoteBackendProjects', ...args),
-  remoteBackendProjectsOfTeam: (...args) => invokeGlobalSyncMethod('remoteBackendProjectsOfTeam', ...args),
-  hasBackendProjectForRootDocument: (...args) => invokeGlobalSyncMethod('hasBackendProjectForRootDocument', ...args),
-  removeBackendProjectsForRoot: (...args) => invokeGlobalSyncMethod('removeBackendProjectsForRoot', ...args),
-  archiveBackendProject: (...args) => invokeGlobalSyncMethod('archiveBackendProject', ...args),
-  removeBranch: (workspaceId, ...args) => invokeSyncMethod(workspaceId, 'removeBranch', ...args),
-  removeRemoteBranch: (workspaceId, ...args) => invokeSyncMethod(workspaceId, 'removeRemoteBranch', ...args),
-  rollback: (workspaceId, ...args) => invokeSyncMethod(workspaceId, 'rollback', ...args),
-  rollbackToLatest: (workspaceId, ...args) => invokeSyncMethod(workspaceId, 'rollbackToLatest', ...args),
-  resolveConflict: options => ipcRenderer.send('sync.resolveConflict', options),
-  cancelConflict: options => ipcRenderer.send('sync.cancelConflict', options),
-  stage: (workspaceId, ...args) => invokeSyncMethod(workspaceId, 'stage', ...args),
-  status: (workspaceId, ...args) => invokeSyncMethod(workspaceId, 'status', ...args),
-  switchAndCreateBackendProjectIfNotExist: (workspaceId, ...args) =>
-    invokeSyncMethod(workspaceId, 'switchAndCreateBackendProjectIfNotExist', ...args),
-  takeSnapshot: (workspaceId, ...args) => invokeSyncMethod(workspaceId, 'takeSnapshot', ...args),
-  unstage: (workspaceId, ...args) => invokeSyncMethod(workspaceId, 'unstage', ...args),
 };
 
 const git: GitServiceAPI = {
@@ -243,7 +198,10 @@ const git: GitServiceAPI = {
   multipleCommitToGitRepo: options => invokeWithNormalizedError('git.multipleCommitToGitRepo', options),
   stageChanges: options => invokeWithNormalizedError('git.stageChanges', options),
   unstageChanges: options => invokeWithNormalizedError('git.unstageChanges', options),
+  stagePartialContent: options => invokeWithNormalizedError('git.stagePartialContent', options),
+  discardPartialContent: options => invokeWithNormalizedError('git.discardPartialContent', options),
   diffFileLoader: options => invokeWithNormalizedError('git.diffFileLoader', options),
+  fileFormatIssueLoader: options => invokeWithNormalizedError('git.fileFormatIssueLoader', options),
   getRepositoryDirectoryTree: options => invokeWithNormalizedError('git.getRepositoryDirectoryTree', options),
   migrateLegacyInsomniaFolderToFile: options =>
     invokeWithNormalizedError('git.migrateLegacyInsomniaFolderToFile', options),
@@ -305,6 +263,7 @@ const main: Window['main'] = {
   writeFile: options => invokeWithNormalizedError('writeFile', options),
   deleteCompiledRuleset: options => invokeWithNormalizedError('deleteCompiledRuleset', options),
   refreshCompiledRuleset: options => invokeWithNormalizedError('refreshCompiledRuleset', options),
+  ensureCompiledRuleset: options => invokeWithNormalizedError('ensureCompiledRuleset', options),
   writeResponseBodyToFile: options => invokeWithNormalizedError('writeResponseBodyToFile', options),
   getAuthHeader: (
     renderedRequest: RenderedRequest,
@@ -343,8 +302,8 @@ const main: Window['main'] = {
   grpc,
   curl,
   secretStorage,
+  konnectOAuth,
   electronStorage,
-  sync,
   trackAnalyticsEvent: options => ipcRenderer.send('trackAnalyticsEvent', options),
   trackPageView: options => ipcRenderer.send('trackPageView', options),
   setCurrentOrganizationId: organizationId => ipcRenderer.send('analytics.setOrganizationId', organizationId),
@@ -422,12 +381,12 @@ const main: Window['main'] = {
       useDynamicMockResponses,
       mockServerAdditionalFiles,
     ),
-  generateCodeSnippet: (options: { har: object; target: string; client: string }) =>
+  generateCodeSnippet: (options: { har: Har.Request; target: string; client: string }) =>
     invokeWithNormalizedError('generateCodeSnippet', options),
   getCodeSnippetTargets: () => invokeWithNormalizedError('getCodeSnippetTargets'),
-  exportHarWithRequest: (options: { requestId: string; environmentId?: string; addContentLength?: boolean }) =>
+  exportHarWithRequest: (options: { requestId: string; environmentId?: string; addContentLength?: boolean; purpose?: RenderPurpose }) =>
     invokeWithNormalizedError('exportHarWithRequest', options),
-  exportHarRequest: (options: { requestId: string; environmentOrWorkspaceId: string; addContentLength?: boolean }) =>
+  exportHarRequest: (options: { requestId: string; environmentOrWorkspaceId: string; addContentLength?: boolean; purpose?: RenderPurpose }) =>
     invokeWithNormalizedError('exportHarRequest', options),
   exportHarCurrentRequest: (options: { requestId: string; responseId: string }) =>
     invokeWithNormalizedError('exportHarCurrentRequest', options),
@@ -528,6 +487,8 @@ const env: Window['env'] = {
   INSOMNIA_VAULT_SRP_SECRET: process.env.INSOMNIA_VAULT_SRP_SECRET,
   // App environment: gates dev features and selects analytics keys
   INSOMNIA_ENV: process.env.INSOMNIA_ENV,
+  // Overrides the app data directory (main process falls back to Electron's userData when unset)
+  INSOMNIA_DATA_PATH: process.env.INSOMNIA_DATA_PATH,
   // Injected at build time; shown in the About screen
   BUILD_DATE: process.env.BUILD_DATE,
   // Windows portable binary sentinel: presence disables auto-updates
@@ -539,14 +500,33 @@ const env: Window['env'] = {
   OAUTH_RELAY_URL: process.env.OAUTH_RELAY_URL,
   // Service URL overrides: allow dev/CI to target local or staging backends
   INSOMNIA_API_URL: process.env.INSOMNIA_API_URL,
+  // Dev swimlane name: sent as X-Insomnia-Lane on insomnia-api requests
+  INSOMNIA_API_LANE: process.env.INSOMNIA_API_LANE,
   INSOMNIA_MOCK_API_URL: process.env.INSOMNIA_MOCK_API_URL,
   INSOMNIA_AI_URL: process.env.INSOMNIA_AI_URL,
   KONNECT_API_URL: process.env.KONNECT_API_URL,
   KONNECT_API_REGIONS: process.env.KONNECT_API_REGIONS,
+  KONNECT_CLOUD_ORIGIN: process.env.KONNECT_CLOUD_ORIGIN,
+  KONNECT_GLOBAL_AUTH_SERVER: process.env.KONNECT_GLOBAL_AUTH_SERVER,
+  KONG_DOCS_ORIGIN: process.env.KONG_DOCS_ORIGIN,
   INSOMNIA_APP_WEBSITE_URL: process.env.INSOMNIA_APP_WEBSITE_URL,
   // GitHub API URL overrides for GitHub Enterprise targets
   INSOMNIA_GITHUB_REST_API_URL: process.env.INSOMNIA_GITHUB_REST_API_URL,
   INSOMNIA_GITHUB_API_URL: process.env.INSOMNIA_GITHUB_API_URL,
+};
+
+const invokeSyncMethod = async (methodName: string, ...args: unknown[]) => {
+  try {
+    return await invokeWithNormalizedError('main.invoke', 'sync', methodName, ...args);
+  } catch (error) {
+    if (isUserAbortResolveMergeConflictError(error)) {
+      throw new UserAbortResolveMergeConflictError(
+        'message' in error && typeof error.message === 'string' ? error.message : undefined,
+      );
+    }
+
+    throw error;
+  }
 };
 
 if (process.contextIsolated) {
@@ -565,6 +545,15 @@ if (process.contextIsolated) {
     (serviceName: string, methodName: string, ...args: unknown[]) =>
       invokeWithNormalizedError('services.invoke', serviceName, methodName, ...args),
   );
+
+  contextBridge.exposeInMainWorld('_mainInvoke', (domain: string, methodName: string, ...args: unknown[]) => {
+    if (domain === 'sync' && methodName !== 'pullRemoteBackendProject') {
+      return invokeSyncMethod(methodName, ...args);
+    }
+
+    return invokeWithNormalizedError('main.invoke', domain, methodName, ...args);
+  });
+
   contextBridge.exposeInMainWorld('env', env);
 } else {
   window.main = main;

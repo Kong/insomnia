@@ -1,8 +1,8 @@
-import type { StorageRules } from 'insomnia-api';
+import type { DiscoverableGitProject, StorageRules } from 'insomnia-api';
 import type { GitRepository, Project } from 'insomnia-data';
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
-import { useNavigation } from 'react-router';
+import { useLocation } from 'react-router';
 
 import { useActiveView } from '~/ui/components/project/utils';
 import { UnsavedChangesGuard } from '~/ui/components/unsaved-changes-guard';
@@ -18,23 +18,35 @@ export const ProjectModal = ({
   storageRules,
   project,
   gitRepository,
+  sharedProject,
 }: {
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
   storageRules: StorageRules;
   project?: Project;
   gitRepository?: GitRepository;
+  // Clone a Git project another member shared with the organization.
+  sharedProject?: DiscoverableGitProject;
 }) => {
-  // Close the modal when a navigation happens
-  const activeNavigation = useNavigation();
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const modalRef = useRef<HTMLDivElement>(null);
 
+  const location = useLocation();
+  const openedAtPathRef = useRef(location.pathname);
   useEffect(() => {
-    if (activeNavigation && activeNavigation.state !== 'idle' && activeNavigation.location && isOpen) {
+    if (isOpen) {
+      openedAtPathRef.current = location.pathname;
+    }
+    // Deliberately only re-capture when the modal opens, not on every
+    // location change while it's open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (isOpen && location.pathname !== openedAtPathRef.current) {
       onOpenChange(false);
     }
-  }, [activeNavigation, isOpen, onOpenChange]);
+  }, [location, isOpen, onOpenChange]);
 
   const activeViewObj = useActiveView();
 
@@ -99,7 +111,10 @@ export const ProjectModal = ({
                     activeViewObj={activeViewObj}
                     credentials={credentials}
                     providers={providers}
-                    onDirtyChange={onDirtyChange}
+                    // A prefilled shared project has nothing the user would lose by closing.
+                    onDirtyChange={sharedProject ? undefined : onDirtyChange}
+                    sharedProject={sharedProject}
+                    defaultProjectName={sharedProject?.name}
                   />
                 )}
               </>

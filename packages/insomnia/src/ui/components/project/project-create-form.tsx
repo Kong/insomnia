@@ -1,4 +1,4 @@
-import type { StorageRules } from 'insomnia-api';
+import type { DiscoverableGitProject, StorageRules } from 'insomnia-api';
 import type { GitCredentials } from 'insomnia-data';
 import type { FC } from 'react';
 import React, { useEffect, useId, useRef, useState } from 'react';
@@ -10,6 +10,11 @@ import { useProjectNewActionFetcher } from '~/routes/organization.$organizationI
 import type { GitProviderOption } from '~/sync/git/providers/types';
 import { MiddleTruncate } from '~/ui/components/base/middle-truncate';
 import { GitCredentialSelect } from '~/ui/components/git-credentials/git-credential-select';
+import {
+  getGitProjectShareMode,
+  pickCredentialForRepo,
+  shouldShareWithOrganization,
+} from '~/ui/components/project/git-project-discovery';
 import { GitRepoForm } from '~/ui/components/project/git-repo-form';
 import { GitRepoScanResult } from '~/ui/components/project/git-repo-scan-result';
 import { ProjectTypeSelect } from '~/ui/components/project/project-type-select';
@@ -21,6 +26,8 @@ import {
   resolveCloneFolderName,
   useActiveView,
 } from '~/ui/components/project/utils';
+import { useOrganizations } from '~/ui/hooks/use-account-server-data';
+import { useDiscoverableGitProjects } from '~/ui/hooks/use-discoverable-git-projects';
 import { useIsGitSyncEnabled } from '~/ui/hooks/use-organization-features';
 import { confirmOpenFolderTrust } from '~/ui/utils/git-folder-trust';
 import { selectFileOrFolder } from '~/ui/utils/select-file-or-folder';
@@ -35,6 +42,8 @@ interface Props {
   credentials: GitCredentials[];
   providers: GitProviderOption[];
   onDirtyChange?: (dirty: boolean) => void;
+  // Clone a Git project another member shared with the organization.
+  sharedProject?: DiscoverableGitProject;
 }
 
 export const ProjectCreateForm: FC<Props> = ({
@@ -45,6 +54,7 @@ export const ProjectCreateForm: FC<Props> = ({
   credentials,
   providers,
   onDirtyChange,
+  sharedProject,
 }) => {
   const { organizationId } = useParams() as { organizationId: string };
   const navigate = useNavigate();
@@ -52,8 +62,10 @@ export const ProjectCreateForm: FC<Props> = ({
   const upsertFormId = useId();
 
   const isGitSyncEnabled = useIsGitSyncEnabled(organizationId);
+  const discoverableGitProjects = useDiscoverableGitProjects(organizationId);
+  const organizationName = useOrganizations().find(o => o.id === organizationId)?.name || '';
 
-  const [storageType, setStorageType] = useState<ProjectType>();
+  const [storageType, setStorageType] = useState<ProjectType | undefined>(sharedProject ? 'git' : undefined);
 
   let { activeView, setActiveView } = useActiveView();
   if (activeViewObj) {
@@ -86,6 +98,13 @@ export const ProjectCreateForm: FC<Props> = ({
     // Default to the folder the user last cloned into so repeated clones land in
     // the same place without re-picking.
     cloneParentDir: getLastCloneParentDir() || undefined,
+    ...(sharedProject
+      ? {
+          uri: sharedProject.remoteUrl,
+          credentialsId: pickCredentialForRepo(credentials, sharedProject.repo)?._id,
+          discoverableGitProjectId: sharedProject.id,
+        }
+      : {}),
   });
 
   const initCloneGitRepositoryFetcher = useGitProjectInitCloneActionFetcher();
@@ -95,6 +114,7 @@ export const ProjectCreateForm: FC<Props> = ({
     initCloneGitRepositoryFetcher.data && 'files' in initCloneGitRepositoryFetcher.data
       ? initCloneGitRepositoryFetcher.data.files
       : [];
+  const insomniaFilesContainUnknownFields = insomniaFiles?.filter(file => file.hasUnknownFields) || [];
 
   const changedFieldCount = [
     projectData.name !== defaultProjectName,
@@ -108,6 +128,20 @@ export const ProjectCreateForm: FC<Props> = ({
     if (onDirtyChange) onDirtyChange(changedFieldCount > 1);
   }, [changedFieldCount, onDirtyChange]);
 
+  // A failed scan (e.g. repo blocked by the org's git policy) is shown in the form's error area, on the form view,
+  // rather than falling through to the "no Insomnia files found" results view.
+  useEffect(() => {
+    if (initCloneGitRepositoryFetcher.state !== 'idle') {
+      setError(null);
+      return;
+    }
+    const scanData = initCloneGitRepositoryFetcher.data;
+    if (scanData && 'errors' in scanData && scanData.errors?.length) {
+      setError(scanData.errors.join(' '));
+      setActiveView('project');
+    }
+  }, [initCloneGitRepositoryFetcher.data, initCloneGitRepositoryFetcher.state, setActiveView]);
+
   useEffect(() => {
     if (newProjectFetcher.state === 'idle' && newProjectFetcher.data && newProjectFetcher.data?.error) {
       setError(newProjectFetcher.data.error);
@@ -115,6 +149,10 @@ export const ProjectCreateForm: FC<Props> = ({
   }, [newProjectFetcher.data, newProjectFetcher.state]);
 
   const isGitOpen = storageType === 'git' && gitMode === 'open';
+  const isGitClone = storageType === 'git' && gitMode === 'clone' && !projectData.connectRepositoryLater;
+  const shareMode = isGitClone
+    ? getGitProjectShareMode(discoverableGitProjects, projectData.uri, Boolean(sharedProject))
+    : 'none';
 
   // Preselect native git credentials when adopting a local folder so the user
   // isn't forced to pick before continuing.
@@ -157,6 +195,7 @@ export const ProjectCreateForm: FC<Props> = ({
         ...projectData,
         storageType,
         directory,
+        shareWithOrganization: shouldShareWithOrganization(shareMode, projectData.shareWithOrganization),
         // Adopting a folder takes its own path — never treat it as connect-later.
         ...(isGitOpen ? { openExistingDirectory: openExistingDir, connectRepositoryLater: false } : {}),
       },
@@ -301,6 +340,10 @@ export const ProjectCreateForm: FC<Props> = ({
                   credentials={credentials}
                   providers={providers}
                   onCredentialValidationChange={setIsGitCredentialInvalid}
+                  organizationName={organizationName}
+                  discoverableGitProjects={discoverableGitProjects}
+                  sharedProject={sharedProject}
+                  shareMode={shareMode}
                 />
               ) : (
                 <div className="flex flex-col gap-2 px-0.5">
@@ -365,14 +408,44 @@ export const ProjectCreateForm: FC<Props> = ({
             insomniaFiles={insomniaFiles}
             repoURI={projectData.uri}
           />
+          {initCloneGitRepositoryFetcher.state === 'idle' && insomniaFilesContainUnknownFields.length > 0 && (
+            <div
+              data-testid="project-settings-unknown-fields-warning"
+              className={
+                'mt-4 flex max-h-75 flex-col items-start gap-2 overflow-y-auto rounded-xs border border-solid border-(--color-warning) px-3 py-2 text-left text-sm text-(--color-font)'
+              }
+            >
+              <h3 className="font-semibold">
+                <Icon icon="triangle-exclamation" className="mr-2 shrink-0 text-(--color-warning)" />
+                Unknown Fields Detected
+              </h3>
+              <span>
+                The files listed below contain fields not recognized by this version of Insomnia (i.e. fields added by a
+                newer version of Insomnia, or manual edits).
+              </span>
+              <ul className="flex list-disc flex-col gap-2 pl-5 font-bold">
+                {insomniaFilesContainUnknownFields.map(f => (
+                  <li className="break-all" key={f.path}>
+                    {f.path}
+                  </li>
+                ))}
+              </ul>
+
+              <span>
+                You can safely open and work with these files, but committing changes to these files from this version
+                of Insomnia may break or remove functionality for your collaborators. We recommend upgrading. Best
+                practice is to collaborate from the same major version.
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Actions */}
 
       {activeView === 'project' && !hideActionButtons && (
-        <div className="flex w-full items-center justify-end gap-2 px-0.5">
-          <div className="flex items-center gap-2">
+        <div className="flex w-full flex-col gap-3 px-0.5">
+          <div className="flex items-center gap-2 self-end">
             {onCancel && (
               <Button
                 onPress={onCancel}

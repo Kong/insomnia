@@ -1,0 +1,162 @@
+import type { Example, ExamplePatch, ExampleResponse, Request } from 'insomnia-data';
+import { models } from 'insomnia-data';
+import { useCallback, useMemo } from 'react';
+import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
+import { href, redirect, useParams } from 'react-router';
+
+import { exampleKeys, mergeExamplePatch } from '~/common/app-data';
+import { ExampleRequestPane } from '~/ui/components/examples/example-request-pane';
+import { ExampleResponsePane } from '~/ui/components/examples/example-response-pane';
+import { OrganizationTabList } from '~/ui/components/tabs/tab-list';
+import { showResourceNotFoundToast } from '~/ui/components/toast-notification';
+import WorkspacePaneHeader from '~/ui/components/workspace/workspace-pane-header';
+import { dbQueryClient, useDBQueryClient } from '~/ui/context/app/insomnia-app-data-context';
+import { ExampleEditorContext } from '~/ui/context/example-editor-context';
+import { useDebouncedCallback } from '~/ui/hooks/use-debounced-callback';
+import { exampleQueryOptions, useExampleQuery } from '~/ui/hooks/use-example-data';
+import { useFlushExamplePatch } from '~/ui/hooks/use-example-mutations';
+import { useTryExample } from '~/ui/hooks/use-example-try-it';
+import { usePaneDirection } from '~/ui/hooks/use-pane-direction';
+import { requestQueryOptions, useRequestQuery } from '~/ui/hooks/use-request-data';
+import { buildExampleRequest } from '~/ui/utils/example-request';
+
+import type { Route } from './+types/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug_.request_.$requestId.example_.$exampleId';
+
+export async function clientLoader({ params }: Route.ClientLoaderArgs) {
+  const { organizationId, projectId, workspaceId, requestId, exampleId } = params;
+  // Pre-warm the query cache before the route transition commits, so the editor
+  // renders on frame one without a loading flash while still reading live
+  // updates through TanStack Query.
+  const [example, request] = await Promise.all([
+    dbQueryClient.ensureQueryData(exampleQueryOptions(exampleId)),
+    dbQueryClient.ensureQueryData(requestQueryOptions(requestId)),
+  ]);
+  if (!example || !request || example.parentId !== requestId) {
+    showResourceNotFoundToast(`Example not found: ${exampleId}`);
+    throw redirect(
+      href('/organization/:organizationId/project/:projectId/workspace/:workspaceId/debug/request/:requestId', {
+        organizationId,
+        projectId,
+        workspaceId,
+        requestId,
+      }),
+    );
+  }
+  return null;
+}
+
+const ExampleRoute = () => {
+  const { projectId, workspaceId, requestId, exampleId } = useParams() as {
+    projectId: string;
+    workspaceId: string;
+    requestId: string;
+    exampleId: string;
+  };
+  const queryClient = useDBQueryClient();
+  const example = useExampleQuery(exampleId).data;
+  const parentRequest = useRequestQuery(requestId).data;
+  const direction = usePaneDirection();
+
+  const request = useMemo(
+    () => (example && parentRequest ? buildExampleRequest(example, parentRequest) : undefined),
+    [example, parentRequest],
+  );
+  // The snapshot is what gets sent; the editor is the only entry point, so it gates Try.
+  const canTryIt = Boolean(request && models.example.canHostExamples(request));
+  const writePendingPatch = useFlushExamplePatch(exampleId);
+  // Typing patches the snapshot on every keystroke; one write per keystroke would
+  // rewrite the whole document, canned response body included. The hook coalesces
+  // edits into one write per pause and flushes the last one on unmount.
+  const schedulePatch = useDebouncedCallback(writePendingPatch);
+
+  // Try state comes from a per-example cache entry, so it survives the route
+  // changes that keep this component mounted and stays out of other examples.
+  const { state: tryItState, run: runTryExample } = useTryExample({
+    exampleId,
+    requestId,
+    analytics: { projectId, collectionId: workspaceId },
+  });
+  const tryItResult = tryItState?.result ?? null;
+  const isSending = Boolean(tryItState?.isPending);
+
+  const tryIt = () => {
+    if (!request) return;
+    void runTryExample();
+  };
+
+  const patchExample = useCallback(
+    (patch: ExamplePatch) => {
+      // Apply the edit to the cache right away so the controlled editors render
+      // it; only the database write is deferred.
+      queryClient.setQueryData<Example>(exampleKeys.byId(exampleId), previous =>
+        previous ? mergeExamplePatch(previous, patch) : previous,
+      );
+      queryClient.setQueryData<ExamplePatch>(exampleKeys.pendingPatch(exampleId), previous =>
+        previous ? mergeExamplePatch(previous, patch) : patch,
+      );
+      schedulePatch();
+    },
+    [exampleId, queryClient, schedulePatch],
+  );
+  const patchExampleResponse = useCallback(
+    (patch: Partial<ExampleResponse>) => patchExample({ response: patch }),
+    [patchExample],
+  );
+  const patchExampleRequest = useCallback(
+    (patch: Partial<Request>) => {
+      // Only the snapshot's own keys: an editor may hand over a whole Request patch.
+      const { request: requestPatch } = models.example.examplePatchSchema.parse({ request: patch });
+      if (!requestPatch || Object.keys(requestPatch).length === 0) {
+        return;
+      }
+      patchExample({ request: requestPatch });
+    },
+    [patchExample],
+  );
+
+  const exampleEditorContextValue = useMemo(
+    () =>
+      example && request
+        ? {
+            exampleId: example._id,
+            description: example.description,
+            request,
+            response: example.response,
+            patchExample,
+            patchExampleRequest,
+            patchExampleResponse,
+          }
+        : undefined,
+    [example, patchExample, patchExampleRequest, patchExampleResponse, request],
+  );
+
+  if (!exampleEditorContextValue) {
+    return null;
+  }
+
+  return (
+    <ExampleEditorContext.Provider value={exampleEditorContextValue}>
+      <div className="new-sidebar flex h-full w-full flex-col text-(--color-font)">
+        <OrganizationTabList currentPage="debug" />
+        <WorkspacePaneHeader hasSettings />
+        <PanelGroup
+          autoSaveId="insomnia-example-panels"
+          className="min-h-0 flex-1 text-(--color-font)"
+          direction={direction}
+        >
+          <Panel minSize={10} className="pane-one theme--pane">
+            <ExampleRequestPane canTryIt={canTryIt} onTryIt={tryIt} isSending={isSending} />
+          </Panel>
+          <PanelResizeHandle
+            className={direction === 'horizontal' ? 'h-full w-px bg-(--hl-md)' : 'h-px w-full bg-(--hl-md)'}
+          />
+          <Panel minSize={10} className="pane-two theme--pane">
+            <ExampleResponsePane tryItResult={tryItResult} isSending={isSending} />
+          </Panel>
+        </PanelGroup>
+      </div>
+    </ExampleEditorContext.Provider>
+  );
+};
+
+export default ExampleRoute;

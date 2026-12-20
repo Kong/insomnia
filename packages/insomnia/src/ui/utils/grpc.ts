@@ -1,3 +1,8 @@
+import type { ServiceError, StatusObject } from '@grpc/grpc-js';
+
+import type { GrpcMetadataEntry } from '~/common/network/grpc-metadata';
+import type { GrpcMethodInfo } from '~/main/ipc/grpc';
+
 const GRPC_CONNECTION_ERROR_STRINGS = {
   SERVER_SELF_SIGNED: 'self signed certificate in certificate chain',
   CLIENT_CERT_REQUIRED: 'CERTIFICATE_REQUIRED',
@@ -56,4 +61,24 @@ export function getGrpcConnectionErrorDetails(error: Error) {
     title,
     message,
   };
+}
+
+export interface GrpcMessage {
+  id: string;
+  text: string;
+  created: number;
+}
+
+export interface GrpcRequestState {
+  requestId: string;
+  running: boolean;
+  requestMessages: GrpcMessage[];
+  responseMessages: GrpcMessage[];
+  status?: StatusObject;
+  error?: ServiceError;
+  methods: GrpcMethodInfo[];
+  /** Initial metadata entries as the main process reports them. */
+  responseHeaders?: GrpcMetadataEntry[];
+  /** Trailing metadata entries as the main process reports them. */
+  trailerHeaders?: GrpcMetadataEntry[];
 }

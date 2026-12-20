@@ -24,15 +24,14 @@ import path from 'node:path';
 import { services } from 'insomnia-data';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('~/main/templating-worker-database', () => ({
+vi.mock('~/templating/sandbox/plugin-export-discovery', () => ({
   discoverUserPluginExportsForLoader: async () => {
-    // Stands in for the real function's eventual `await import('../templating/sandbox/
-    // plugin-tag-sandbox')` → `getQuickJSModule()` call chain, without needing to also mock
-    // `buildSandboxBridge`/`readPluginModuleMap`/`electron.app.getVersion()` for no added
-    // evidentiary value — the property under test is what `getQuickJSModule()` itself resolves to,
-    // not the rest of real discovery's plumbing.
+    // Stands in for the real function's eventual `await import('./plugin-tag-sandbox')` →
+    // `getQuickJSModule()` call chain, without needing to also mock `readPluginModuleMap` for no
+    // added evidentiary value — the property under test is what `getQuickJSModule()` itself
+    // resolves to, not the rest of real discovery's plumbing.
     const { getQuickJSModule } = await import('~/templating/sandbox/quickjs-runtime');
-    (globalThis as any).__sandboxedPluginResolvedQuickJSModule = await getQuickJSModule();
+    Object.assign(globalThis, { __sandboxedPluginResolvedQuickJSModule: await getQuickJSModule() });
     return {
       templateTags: [],
       requestHooks: 0,

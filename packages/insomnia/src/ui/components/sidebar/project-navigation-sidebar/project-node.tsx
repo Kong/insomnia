@@ -1,11 +1,13 @@
 import type { StorageRules } from 'insomnia-api';
 import { models } from 'insomnia-data';
 import { useState } from 'react';
-import { Button } from 'react-aria-components';
+import { Button, Tooltip, TooltipTrigger } from 'react-aria-components';
 
-import { useRootLoaderData } from '~/root';
 import { ProjectDropdown, type WorkspaceSortOrder } from '~/ui/components/dropdowns/sidebar-project-dropdown';
 import { useInsomniaEventStreamContext } from '~/ui/context/app/insomnia-event-stream-context';
+import { useServerQuery } from '~/ui/hooks/use-query';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
+import { git } from '~/ui/ipc';
 
 import { AvatarGroup } from '../../avatar';
 import { Icon } from '../../icon';
@@ -18,7 +20,9 @@ interface ProjectNodeProps {
   onToggle: (projectId: string) => void;
   sortOrder: WorkspaceSortOrder;
   onSortOrderChange: (newSortOrder: WorkspaceSortOrder) => void;
-  onDeleteProject: (projectId: string) => void;
+  // Collapse the project's collections; omitted when none are expanded
+  onCollapseAll?: () => void;
+  onDelete: () => void;
 }
 
 export const ProjectNode = ({
@@ -27,7 +31,8 @@ export const ProjectNode = ({
   onToggle,
   sortOrder,
   onSortOrderChange,
-  onDeleteProject,
+  onCollapseAll,
+  onDelete,
 }: ProjectNodeProps) => {
   const { doc, collapsed, organizationId, showSyncStatus = false } = item;
   const { userSession } = useRootLoaderData()!;
@@ -37,6 +42,16 @@ export const ProjectNode = ({
 
   const hasUncommittedOrUnpushedChanges =
     showSyncStatus || doc.gitRepository?.hasUncommittedChanges || doc.gitRepository?.hasUnpushedChanges;
+
+  const gitUri = models.project.isGitProject(doc) ? doc.gitRepository?.uri : undefined;
+  const { data: policyResult } = useServerQuery({
+    queryKey: ['git-repo-policy', organizationId, gitUri],
+    queryFn: () => git.checkGitRepoPolicy({ organizationId, uri: gitUri! }),
+    enabled: Boolean(gitUri),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+  const policyErrors = policyResult?.errors;
 
   const projectPresence = presence
     .filter(p => p.project === doc.remoteId)
@@ -83,6 +98,19 @@ export const ProjectNode = ({
           />
         )}
         <span className="min-w-0 flex-1 truncate text-base text-[rgb(var(--color-font-rgb),0.8)]">{projectName}</span>
+        {policyErrors && (
+          <TooltipTrigger>
+            <Button aria-label="Repository policy warning" className="flex items-center text-(--color-warning)">
+              <Icon icon="exclamation-triangle" />
+            </Button>
+            <Tooltip
+              offset={8}
+              className="max-w-xs rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) px-2 py-1 text-base text-(--color-font) shadow-lg select-none focus:outline-hidden"
+            >
+              {policyErrors.join(' ')}
+            </Tooltip>
+          </TooltipTrigger>
+        )}
       </div>
       {projectPresence.length > 0 && <AvatarGroup size="small" maxAvatars={3} items={projectPresence} />}
       {projectId !== models.project.SCRATCHPAD_PROJECT_ID && (
@@ -97,7 +125,8 @@ export const ProjectNode = ({
           onSortOrderChange={onSortOrderChange}
           isOpen={isContextMenuOpen}
           onOpenChange={setIsContextMenuOpen}
-          onDeleteProject={onDeleteProject}
+          onCollapseAll={onCollapseAll}
+          onDelete={onDelete}
         />
       )}
     </div>

@@ -5,7 +5,6 @@
  * across different Git hosting providers (GitHub, GitLab, etc.)
  *
  * Main exports:
- * - gitRemoteProviderRegistry: Singleton registry of all providers
  * - initializeGitRemoteProviders: Initialize built-in providers
  * - Provider classes: GitHubProvider, GitLabProvider, CustomProvider, LocalProvider
  * - Types: All TypeScript interfaces and types
@@ -29,9 +28,6 @@ export type {
   ValidationResult,
 } from './types';
 
-// Export registry class
-export { GitRemoteProviderRegistry } from './registry';
-
 // Export provider implementations
 export { GitHubProvider } from './github';
 export { GitLabProvider } from './gitlab';
@@ -45,13 +41,7 @@ import { CustomProvider } from './custom';
 import { GitHubProvider } from './github';
 import { GitLabProvider } from './gitlab';
 import { NativeProvider } from './native';
-import { GitRemoteProviderRegistry } from './registry';
-
-/**
- * Singleton instance of the provider registry
- * Use this instance throughout the application
- */
-export const gitRemoteProviderRegistry = new GitRemoteProviderRegistry();
+import { gitRemoteProviderRegistry } from './registry';
 
 /**
  * Initialize built-in Git remote providers

@@ -1,5 +1,5 @@
 import type { Environment, EnvironmentKvPairData } from 'insomnia-data';
-import { EnvironmentKvPairDataType, models } from 'insomnia-data';
+import { EnvironmentKvPairDataType, EnvironmentType, models } from 'insomnia-data';
 import orderedJSON from 'json-order';
 
 import { JSON_ORDER_SEPARATOR } from '~/common/constants';
@@ -59,7 +59,15 @@ export function checkNestedKeys(obj: Record<string, any>, isRoot = true): string
   return null;
 }
 
-export function getKVPairFromData(data: Record<string, any>, dataPropertyOrder: Record<string, any> | null) {
+// originalKvPairData: when provided, pairs whose name was confidential there keep isConfidential: true.
+export function getKVPairFromData(
+  data: Record<string, any>,
+  dataPropertyOrder: Record<string, any> | null,
+  originalKvPairData?: EnvironmentKvPairData[],
+) {
+  // mirror getDataFromKVPair: only the last enabled item with the same name takes effect
+  const isConfidential = (name: string) =>
+    originalKvPairData?.findLast(p => p.enabled && p.name === name)?.isConfidential ?? false;
   const ordered = orderedJSON.order(data, dataPropertyOrder, JSON_ORDER_SEPARATOR);
   const kvPair: EnvironmentKvPairData[] = [];
   Object.keys(ordered).forEach(key => {
@@ -73,6 +81,7 @@ export function getKVPairFromData(data: Record<string, any>, dataPropertyOrder: 
           value: val[secretKey],
           type: EnvironmentKvPairDataType.SECRET,
           enabled: true,
+          isConfidential: isConfidential(secretKey),
         });
       });
     } else {
@@ -83,6 +92,7 @@ export function getKVPairFromData(data: Record<string, any>, dataPropertyOrder: 
         value: isValidObject ? JSON.stringify(val) : String(val),
         type: isValidObject ? EnvironmentKvPairDataType.JSON : EnvironmentKvPairDataType.STRING,
         enabled: true,
+        isConfidential: isConfidential(key),
       });
     }
   });
@@ -111,6 +121,9 @@ export function getDataFromKVPair(kvPair: EnvironmentKvPairData[]) {
   };
 }
 
+export const hasProtectedKvPairs = (kvPairData?: EnvironmentKvPairData[]) =>
+  kvPairData?.some(pair => pair.type === EnvironmentKvPairDataType.SECRET || pair.isConfidential) ?? false;
+
 // mask vault environment variable if necessary
 export const maskVaultEnvironmentData = (environment: Environment) => {
   if (environment.isPrivate) {
@@ -137,3 +150,28 @@ export const maskVaultEnvironmentData = (environment: Environment) => {
   }
   return environment;
 };
+
+type VaultStrippableEnvironment = Pick<Environment, 'data' | 'environmentType' | 'kvPairData'>;
+
+/**
+ * Remove all vault secrets from an environment.
+ * Vault secrets are encrypted with the owner's vault key and are masked on export, so a copied secret is meaningless.
+ * Secrets only exist in table (KV) environments, so the environment is kept as KVPAIR with the remaining non-secret rows.
+ */
+export function removeVaultEnvironmentData<T extends VaultStrippableEnvironment>(environment: T): T {
+  const { vaultEnvironmentPath } = models.environment;
+  const { data } = environment;
+  if (!data || !(vaultEnvironmentPath in data)) {
+    return environment;
+  }
+
+  const { [vaultEnvironmentPath]: _vault, ...restData } = data;
+  const kvPairData = environment.kvPairData?.length ? environment.kvPairData : getKVPairFromData(restData, null);
+
+  return {
+    ...environment,
+    data: restData,
+    environmentType: EnvironmentType.KVPAIR,
+    kvPairData: kvPairData.filter(pair => pair.type !== EnvironmentKvPairDataType.SECRET),
+  };
+}

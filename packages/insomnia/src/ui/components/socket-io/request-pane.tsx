@@ -9,10 +9,10 @@ import * as reactUse from 'react-use';
 
 import { extractQueryStringFromUrl } from '~/common/utils/url/querystring';
 import { getAuthObjectOrNull } from '~/network/authentication';
-import { useRootLoaderData } from '~/root';
 import { useWorkspaceLoaderData } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
 import { OneLineEditor } from '~/ui/components/.client/codemirror/one-line-editor';
 import { AuthWrapper } from '~/ui/components/editors/auth/auth-wrapper';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 import {
   type SocketIORequestLoaderData,
@@ -21,7 +21,8 @@ import {
 import { useReadyState } from '../../hooks/use-ready-state';
 import { useRequestPatcher, useSettingsPatcher } from '../../hooks/use-request';
 import { useGitVCSVersion } from '../../hooks/use-vcs-version';
-import { readOnlyWebsocketPairs, RequestHeadersEditor } from '../editors/request-headers-editor';
+import { RequestHeadersEditor } from '../editors/request-headers-editor';
+import { countHeaders } from '../editors/request-headers-pairs';
 import { RequestParametersEditor } from '../editors/request-parameters-editor';
 import { ErrorBoundary } from '../error-boundary';
 import { Icon } from '../icon';
@@ -77,7 +78,7 @@ export const SocketIORequestPane: FC<Props> = ({ environment }) => {
   };
 
   const parametersCount = pathParameters.length + activeRequest.parameters.filter(p => !p.disabled).length;
-  const headersCount = activeRequest.headers.filter(h => !h.disabled).length + readOnlyWebsocketPairs.length;
+  const headersCount = countHeaders(activeRequest);
   const patchSettings = useSettingsPatcher();
 
   const handleImportQueryFromUrl = () => {
@@ -237,7 +238,12 @@ export const SocketIORequestPane: FC<Props> = ({ environment }) => {
                   </div>
                 </div>
                 <ErrorBoundary key={uniqueKey} errorClassName="tall wide vertically-align font-error pad text-center">
-                  <RequestParametersEditor bulk={settings.useBulkParametersEditor} disabled={disabled} />
+                  <RequestParametersEditor
+                    request={activeRequest}
+                    onChange={patch => patchRequest(activeRequest._id, patch)}
+                    bulk={settings.useBulkParametersEditor}
+                    disabled={disabled}
+                  />
                 </ErrorBoundary>
               </div>
             </Panel>
@@ -314,11 +320,10 @@ export const SocketIORequestPane: FC<Props> = ({ environment }) => {
           {disabled && <PaneReadOnlyBanner />}
           <RequestHeadersEditor
             key={uniqueKey}
-            headers={activeRequest.headers}
+            request={activeRequest}
+            onChange={patch => patchRequest(activeRequest._id, patch)}
             bulk={false}
             isDisabled={readyState}
-            requestType="WebSocketRequest"
-            disableUserAgentHeader={activeRequest.disableUserAgentHeader}
           />
         </TabPanel>
         <TabPanel className="w-full flex-1 overflow-y-auto" id="docs">

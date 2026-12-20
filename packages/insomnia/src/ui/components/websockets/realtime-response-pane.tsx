@@ -25,11 +25,14 @@ import {
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 
 import { docsMcpAuthentication } from '~/common/documentation';
+import { KongLogo } from '~/ui/components/kong-logo';
+import { useKonnectPluginsPane } from '~/ui/hooks/use-konnect-plugins-pane';
 import { useMcpReadyState } from '~/ui/hooks/use-mcp-ready-state';
 import { useRealtimeConnectionNotifications } from '~/ui/hooks/use-realtime-connection-notifications';
 import { useStreamSummary } from '~/ui/hooks/use-stream-summary';
 
 import { getSetCookieHeaders } from '../../../common/misc';
+import { readResponsePluginEntries, RESPONSE_PLUGINS_BY_PROTOCOL } from '../../../konnect/response-diagnostics';
 import type { McpEvent } from '../../../main/mcp/types';
 import type { CurlEvent } from '../../../main/network/curl';
 import type { SocketIOEvent } from '../../../main/network/socket-io';
@@ -43,8 +46,11 @@ import { ResponseHistoryDropdown } from '../dropdowns/response-history-dropdown'
 import { ErrorBoundary } from '../error-boundary';
 import { Icon } from '../icon';
 import { MarkdownPreview } from '../markdown-preview';
+import { McpCallList, McpCallView, type McpEventsViewMode, McpEventsViewSwitch } from '../mcp/calls-view';
 import { McpEventView } from '../mcp/event-view';
+import { getEventStatuses, type McpCall, pairMcpCalls } from '../mcp/mcp-calls';
 import { McpNotificationTab } from '../mcp/mcp-notification-tab';
+import { KonnectPluginsPane } from '../panes/konnect-plugins-pane';
 import { Pane, PaneHeader } from '../panes/pane';
 import { PlaceholderResponsePane } from '../panes/placeholder-response-pane';
 import { SocketIOEventView } from '../socket-io/event-view';
@@ -58,6 +64,7 @@ import { ResponseHeadersViewer } from '../viewers/response-headers-viewer';
 import { ResponseTimelineViewer } from '../viewers/response-timeline-viewer';
 import { EventLogView } from './event-log-view';
 import { EventView } from './event-view';
+import { readWebSocketErrorMessage } from './realtime-response-pane-utils';
 
 const StreamSummaryPanel: FC<{ requestId: string; streamSummary: ReturnType<typeof useStreamSummary> }> = ({
   requestId,
@@ -148,7 +155,8 @@ const StreamSummaryPanel: FC<{ requestId: string; streamSummary: ReturnType<type
 };
 
 export const RealtimeResponsePane: FC<{ requestId?: string }> = () => {
-  const { activeResponse, responses, requestVersions } = useRequestLoaderData()!;
+  const { activeRequest, activeResponse, responses, requestVersions } = useRequestLoaderData()!;
+  const isKonnectRequest = 'konnectRouteKey' in activeRequest && !!activeRequest.konnectRouteKey;
 
   if (!activeResponse) {
     return (
@@ -164,6 +172,7 @@ export const RealtimeResponsePane: FC<{ requestId?: string }> = () => {
       responses={responses}
       requestVersions={requestVersions}
       autoSelectLatestEvent={models.mcpResponse.isMcpResponse(activeResponse)}
+      isKonnectRequest={isKonnectRequest}
     />
   );
 };
@@ -176,6 +185,7 @@ interface RealtimeActiveResponsePaneProps {
   responses: ResponseType[];
   requestVersions: RequestVersion[];
   autoSelectLatestEvent?: boolean;
+  isKonnectRequest?: boolean;
 }
 
 const RealTimeActiveResponsePaneWrapper: FC<RealtimeActiveResponsePaneProps> = props => {
@@ -217,13 +227,19 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
   responses,
   requestVersions,
   autoSelectLatestEvent,
+  isKonnectRequest,
   readyState,
 }) => {
   const [selectedEvent, setSelectedEvent] = useState<EventType | null>(null);
   const [timeline, setTimeline] = useState<ResponseTimelineEntry[]>([]);
+  // The timeline is read from disk asynchronously; tag it so a response switch can never
+  // evaluate the previous response's body against the new response's status.
+  const [timelineResponseId, setTimelineResponseId] = useState('');
   const [clearEventsBefore, setClearEventsBefore] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [eventType, setEventType] = useState<CurlEvent['type']>();
+  const [mcpViewMode, setMcpViewMode] = useState<McpEventsViewMode>('stream');
+  const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
   const isConnected = readyState === 'connected';
 
   const protocol = useMemo(() => {
@@ -235,6 +251,21 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
     }
     return response.type === 'WebSocketResponse' ? 'webSocket' : 'curl';
   }, [response]);
+
+  // Konnect routes for the `ws`/`wss` protocols sync to WebSocket requests; read only the
+  // plugins that can run on those protocols.
+  const isKonnectWebSocketResponse =
+    Boolean(isKonnectRequest) && models.webSocketResponse.isWebSocketResponse(response);
+  const responseTimeline = timelineResponseId === response._id ? timeline : [];
+  const pluginEntries = isKonnectWebSocketResponse
+    ? readResponsePluginEntries(
+        response.headers,
+        response.statusCode,
+        readWebSocketErrorMessage(responseTimeline, response.statusCode),
+        RESPONSE_PLUGINS_BY_PROTOCOL.ws,
+      )
+    : [];
+  const pluginsPane = useKonnectPluginsPane(pluginEntries);
 
   const allEvents = useRealtimeConnectionEvents({ responseId: response._id, protocol }) as EventType[];
   const allNotifications = useRealtimeConnectionNotifications({ responseId: response._id, protocol });
@@ -254,7 +285,7 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
     if (models.socketIOResponse.isSocketIOResponse(response)) {
       return <SocketIOEventView event={selectedEvent as SocketIOEvent} key={selectedEvent._id} />;
     } else if (models.mcpResponse.isMcpResponse(response)) {
-      return <McpEventView event={selectedEvent as McpEvent} key={selectedEvent._id} />;
+      return <McpEventView event={selectedEvent as McpEvent} key={selectedEvent._id} status={eventStatuses.get(selectedEvent._id)} />;
     }
 
     return <EventView event={selectedEvent as WebSocketEvent} key={selectedEvent._id} />;
@@ -309,10 +340,32 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
     }
   }, [events, autoSelectLatestEvent]);
 
+  // Pair on the unfiltered events, then keep a call when either its request or response matches the
+  // event type / search filters, so a match on one side doesn't split the pair
+  const calls = useMemo(() => {
+    if (protocol !== 'mcp') {
+      return [];
+    }
+    const matchedIds = new Set(events.map(event => event._id));
+    const visibleEvents = (allEvents as McpEvent[]).filter(
+      event => !clearEventsBefore || event.timestamp > clearEventsBefore,
+    );
+    return pairMcpCalls(visibleEvents).filter(
+      call => matchedIds.has(call.request._id) || (call.response && matchedIds.has(call.response._id)),
+    );
+  }, [allEvents, clearEventsBefore, events, protocol]);
+  const eventStatuses = useMemo(() => getEventStatuses(calls), [calls]);
+  const selectedCall: McpCall | undefined = calls.find(call => call.id === selectedCallId);
+  const isCallsMode = protocol === 'mcp' && mcpViewMode === 'calls';
+
   useEffect(() => {
+    setSelectedCallId(null);
     setSelectedEvent(null);
     setSearchQuery('');
     setClearEventsBefore(null);
+    // The timeline belongs to the previous response; drop it until the read below completes.
+    setTimeline([]);
+    setTimelineResponseId('');
   }, [response._id]);
 
   useEffect(() => {
@@ -325,13 +378,14 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
       const timelineParsed = deserializeNDJSON(content);
       if (isMounted) {
         setTimeline(timelineParsed);
+        setTimelineResponseId(response._id);
       }
     };
     fn();
     return () => {
       isMounted = false;
     };
-  }, [response.timelinePath, events.length]);
+  }, [response._id, response.timelinePath, events.length]);
 
   const isLongRunning =
     models.socketIOResponse.isSocketIOResponse(response) || models.mcpResponse.isMcpResponse(response);
@@ -367,6 +421,15 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
               <TimeTag milliseconds={response.elapsedTime} steps={[]} />
               <SizeTag bytesRead={0} bytesContent={0} />
             </>
+          )}
+          {pluginsPane.available && (
+            <Button
+              className="inline-flex items-center justify-center gap-2 rounded-xs border border-transparent px-(--padding-sm) py-(--padding-xs) align-middle leading-[1em] text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
+              onPress={() => pluginsPane.setHidden(!pluginsPane.hidden)}
+            >
+              <KongLogo width="1em" height="1em" />
+              {pluginsPane.show ? 'Hide Plugins' : 'Show Plugins'}
+            </Button>
           )}
         </div>
         <ResponseHistoryDropdown activeResponse={response} requestVersions={requestVersions} responses={responses} />
@@ -460,6 +523,7 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
                       gap: 'var(--padding-sm)',
                     }}
                   >
+                    {protocol === 'mcp' && <McpEventsViewSwitch value={mcpViewMode} onChange={setMcpViewMode} />}
                     <select
                       disabled={protocol === 'curl'}
                       onChange={e => setEventType(e.currentTarget.value as CurlEvent['type'])}
@@ -470,7 +534,6 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
                       <option value="close">Close</option>
                       <option value="error">Error</option>
                     </select>
-
                     <SearchField
                       aria-label="Events filter"
                       className="group relative w-full flex-1"
@@ -501,7 +564,14 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
                     </Button>
                   </div>
 
-                  {Boolean(events?.length) && (
+                  {isCallsMode && Boolean(calls.length) && (
+                    <McpCallList
+                      calls={calls}
+                      selectionId={selectedCall?.id}
+                      onSelect={call => setSelectedCallId(id => (id === call.id ? null : call.id))}
+                    />
+                  )}
+                  {!isCallsMode && Boolean(events?.length) && (
                     <EventLogView
                       events={events}
                       onSelect={handleSelection}
@@ -521,7 +591,17 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
                     isMcpResponse
                   />
                 ) : null}
-                {selectedEvent && (
+                {isCallsMode && selectedCall && (
+                  <>
+                    <PanelResizeHandle className={'h-px w-full bg-(--hl-md)'} />
+                    <Panel minSize={10} defaultSize={85}>
+                      <div className="h-full flex-1">
+                        <McpCallView call={selectedCall} key={selectedCall.id} />
+                      </div>
+                    </Panel>
+                  </>
+                )}
+                {!isCallsMode && selectedEvent && (
                   <>
                     <PanelResizeHandle className={'h-px w-full bg-(--hl-md)'} />
                     <Panel minSize={10} defaultSize={models.mcpResponse.isMcpResponse(response) ? 85 : 60}>
@@ -567,9 +647,12 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
           </>
         )}
         <TabPanel className="flex w-full flex-1 flex-col overflow-hidden" id="timeline">
-          <ResponseTimelineViewer key={response._id} timeline={timeline} pinToBottom={true} />
+          <ResponseTimelineViewer key={response._id} timeline={responseTimeline} pinToBottom={true} />
         </TabPanel>
       </Tabs>
+      {pluginsPane.show && (
+        <KonnectPluginsPane entries={pluginEntries} onHide={() => pluginsPane.setHidden(true)} />
+      )}
     </Pane>
   );
 };

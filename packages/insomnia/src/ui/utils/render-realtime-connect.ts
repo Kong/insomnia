@@ -1,12 +1,24 @@
-import type { CookieJar, Request, RequestAuthentication, RequestBody, RequestGroup, RequestHeader, RequestParameter, SocketIORequest, WebSocketRequest } from 'insomnia-data';
+import type {
+  CookieJar,
+  Request,
+  RequestAuthentication,
+  RequestBody,
+  RequestGroup,
+  RequestHeader,
+  RequestParameter,
+  SocketIORequest,
+  WebSocketRequest,
+  Workspace,
+} from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 
 import { database as db } from '../../common/database';
-import { getOrInheritAuthentication, getOrInheritHeaders, shouldSuppressUserAgent } from '../../network/network';
-import { tryToInterpolateRequestOrShowRenderErrorModal } from './try-interpolate';
+import { getOrInheritAuthentication, getOrInheritHeaders, shouldSuppressUserAgent } from '../../network/inheritance';
+import { tryToInterpolateRequestAndCollectSensitiveValues } from './try-interpolate';
 
 const { applyPathParametersToUrl } = models.request;
 const { isRequestGroup, type: requestGroupType } = models.requestGroup;
+const { isWorkspace, type: workspaceType } = models.workspace;
 
 export interface RenderedRealtimeConnectPayload {
   /** rendered url with path parameters applied */
@@ -17,6 +29,8 @@ export interface RenderedRealtimeConnectPayload {
   parameters: RequestParameter[];
   workspaceCookieJar: CookieJar;
   suppressUserAgent: boolean;
+  /** confidential values registered while rendering this connect payload, for main-process timeline/event-log redaction (T10) */
+  sensitiveValues: string[];
 }
 
 export async function renderRealtimeConnectPayload({
@@ -29,12 +43,14 @@ export async function renderRealtimeConnectPayload({
   workspaceId: string;
 }): Promise<RenderedRealtimeConnectPayload | undefined> {
   const workspaceCookieJar = await services.cookieJar.getOrCreateForParentId(workspaceId);
-  const ancestors = await db.withAncestors<Request | WebSocketRequest | SocketIORequest | RequestGroup>(request, [
-    requestGroupType,
-  ]);
+  const ancestors = await db.withAncestors<Request | WebSocketRequest | SocketIORequest | RequestGroup | Workspace>(
+    request,
+    [requestGroupType, workspaceType],
+  );
   const requestGroups = ancestors.filter(isRequestGroup);
-  const headers = getOrInheritHeaders({ request, requestGroups });
-  const authentication = getOrInheritAuthentication({ request, requestGroups });
+  const workspace = ancestors.find(isWorkspace);
+  const headers = getOrInheritHeaders({ request, requestGroups, workspace });
+  const authentication = getOrInheritAuthentication({ request, requestGroups, workspace });
   const body = 'body' in request ? request.body : undefined;
 
   // Only manually-authored cookies may contain live template syntax. Server-set cookie values
@@ -43,7 +59,7 @@ export async function renderRealtimeConnectPayload({
   const manualCookies = workspaceCookieJar.cookies.filter(cookie => cookie.source === 'manual');
   const nonManualCookies = workspaceCookieJar.cookies.filter(cookie => cookie.source !== 'manual');
 
-  const rendered = await tryToInterpolateRequestOrShowRenderErrorModal({
+  const result = await tryToInterpolateRequestAndCollectSensitiveValues({
     request,
     environmentId,
     payload: {
@@ -57,11 +73,12 @@ export async function renderRealtimeConnectPayload({
     },
   });
 
-  if (!rendered) {
+  if (!result) {
     return undefined;
   }
+  const { rendered, sensitiveValues } = result;
 
-  const suppressUserAgent = shouldSuppressUserAgent({ request, requestGroups });
+  const suppressUserAgent = shouldSuppressUserAgent({ request, requestGroups, workspace });
 
   const url = applyPathParametersToUrl(rendered.url, rendered.pathParameters);
 
@@ -76,5 +93,6 @@ export async function renderRealtimeConnectPayload({
       cookies: [...rendered.workspaceCookieJar.cookies, ...nonManualCookies],
     },
     suppressUserAgent,
+    sensitiveValues,
   };
 }

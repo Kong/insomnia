@@ -1,4 +1,6 @@
 import type {
+  Example,
+  ExampleSummary,
   GrpcRequest,
   McpRequest,
   MockRoute,
@@ -28,6 +30,10 @@ export type NavigationResource =
   | McpRequest
   | MockServer
   | MockRoute
+  | Example
+  // Sidebar rows carry summaries (no bodies); identity and name are all a
+  // resource lookup or a tab needs.
+  | ExampleSummary
   | UnitTest
   | UnitTestSuite;
 
@@ -43,6 +49,12 @@ const NAVIGATION_ROUTES = [
     path: '/organization/:organizationId/project/:projectId/workspace/:workspaceId/debug/request/:requestId',
     getResourceId: params => params.requestId,
     getResource: (resourceId: string) => services.helpers.getRequestById(resourceId),
+  },
+  {
+    id: 'example',
+    path: '/organization/:organizationId/project/:projectId/workspace/:workspaceId/debug/request/:requestId/example/:exampleId',
+    getResourceId: params => params.exampleId,
+    getResource: (resourceId: string) => services.example.getById(resourceId),
   },
   {
     id: 'runner',
@@ -101,6 +113,12 @@ const NAVIGATION_ROUTES = [
     path: '/organization/:organizationId/project/:projectId/workspace/:workspaceId/debug',
     getResourceId: params => params.workspaceId,
     getResource: (resourceId: string) => services.workspace.getById(resourceId),
+  },
+  {
+    id: 'project:konnect-debugger',
+    path: '/organization/:organizationId/project/:projectId/konnect-debugger',
+    getResourceId: params => params.projectId,
+    getResource: (resourceId: string) => services.project.getById(resourceId),
   },
   {
     id: 'project',
@@ -182,6 +200,7 @@ const getRouteIdForResource = (resource: NavigationResource): NavigationRoute['i
   if (models.mcpRequest.isMcpRequest(resource)) return 'request';
   if (models.requestGroup.isRequestGroup(resource)) return 'request-group';
   if (models.mockRoute.isMockRoute(resource)) return 'mock-route';
+  if (models.example.isExampleLike(resource)) return 'example';
   if (models.unitTest.isUnitTest(resource)) return 'unit-test';
   if (models.unitTestSuite.isUnitTestSuite(resource)) return 'unit-test-suite';
   if (models.workspace.isWorkspace(resource)) {
@@ -290,6 +309,20 @@ export function buildResourceUrl({
         projectId,
         workspaceId,
         mockRouteId: resource!._id,
+      });
+      break;
+    }
+    case 'example': {
+      if (!projectId || !workspaceId || !resource) {
+        return '';
+      }
+
+      url = href(route.path, {
+        organizationId,
+        projectId,
+        workspaceId,
+        requestId: resource!.parentId,
+        exampleId: resource!._id,
       });
       break;
     }

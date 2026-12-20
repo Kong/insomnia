@@ -8,6 +8,7 @@ import {
   mcpUrlToInsomniaV5Yaml,
   scanResources,
 } from '~/common/import';
+import { isMcpJson, mcpJsonToInsomniaV5Yamls } from '~/common/mcp-json';
 import { invariant } from '~/common/utils/invariant';
 import type { ImportEntry } from '~/main/importers/entities';
 import { AnalyticsEvent, trackImportEvent } from '~/ui/analytics';
@@ -142,9 +143,32 @@ export const scanImportResources = async (data: {
     throw new Error('No content to import');
   }
 
-  const result = await scanResources(contentList);
+  // An mcp.json file describes many servers, but one MCP workspace holds one server: expand it into one v5 entry per server
+  const mcpJsonErrors: ScanResult[] = [];
+  const expandedContentList: ImportEntry[] = [];
+  for (const entry of contentList) {
+    // fallback for non-MCP JSON files if they don't match the MCP JSON structure
+    if (!isMcpJson(entry.contentStr)) {
+      expandedContentList.push(entry);
+      continue;
+    }
+    const baseName = entry.oriFileName || 'mcp.json';
+    const { entries, errors } = mcpJsonToInsomniaV5Yamls(entry.contentStr);
+    expandedContentList.push(
+      ...entries.map(({ name, yaml }) => ({ contentStr: yaml, oriFileName: `${baseName} › ${name}` })),
+    );
 
-  return result;
+    mcpJsonErrors.push(
+      ...errors.map(({ name, message }) => ({ oriFileName: `${baseName} › ${name}`, errors: [message] })),
+    );
+    if (entries.length === 0 && errors.length === 0) {
+      mcpJsonErrors.push({ oriFileName: baseName, errors: ['No MCP servers found to import.'] });
+    }
+  }
+
+  const result = expandedContentList.length > 0 ? await scanResources(expandedContentList) : [];
+
+  return [...result, ...mcpJsonErrors];
 };
 
 interface ImportScanInputData {

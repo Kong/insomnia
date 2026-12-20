@@ -158,13 +158,15 @@ export const test = baseTest.extend<{
 
       // Use a different name rather than the default trace.zip to avoid overwriting the trace.
       // Refer: https://github.com/microsoft/playwright/issues/35005
+      // Keep the title out of the file name: it can contain characters such as ":" that
+      // actions/upload-artifact rejects. outputDir is already unique per test and retry.
       // Discard the trace if not needed
       // The app may have been relaunched during the test (e.g. insomnia.relaunch()), which closes
       // the original Electron process and invalidates appContext. Guard against that here.
       try {
         await (isTrace
           ? appContext.tracing.stop({
-              path: path.join(testInfo.outputDir, `trace-${testInfo.title}-${testInfo.status}.zip`),
+              path: path.join(testInfo.outputDir, `trace-${testInfo.status}.zip`),
             })
           : appContext.tracing.stop());
       } catch {
@@ -195,6 +197,12 @@ export const test = baseTest.extend<{
         }
       }
     }
+
+    // The mock server outlives the test and keeps its projects in memory. A test that deleted one (e.g. the only
+    // project, to reach the no-project state) must not leave the next test an app that creates its own first project.
+    // Done after the app is closed so it cannot sync in between. Best effort: a test that does not use the server
+    // may run without it.
+    await fetch(`${echoServer}/__test/reset-team-projects`, { method: 'POST' }).catch(() => {});
   },
   page: async ({ app }, use) => {
     // The plugin window is created after the main window's did-finish-load, so

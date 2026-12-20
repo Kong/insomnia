@@ -1,9 +1,10 @@
 import type { EnvironmentKvPairData } from 'insomnia-data';
-import { EnvironmentType } from 'insomnia-data';
-import React, { type FC, useRef, useState } from 'react';
+import { EnvironmentType, models } from 'insomnia-data';
+import React, { type FC, useEffect, useRef, useState } from 'react';
 import { Heading, Tab, TabList, TabPanel, Tabs, ToggleButton } from 'react-aria-components';
+import { useSearchParams } from 'react-router';
 
-import { getDataFromKVPair } from '~/common/utils/environment-utils';
+import { getDataFromKVPair, hasProtectedKvPairs } from '~/common/utils/environment-utils';
 import { useToggleEnvironmentType } from '~/ui/hooks/use-toggle-environment-type';
 
 import { getAuthObjectOrNull } from '../../../network/authentication';
@@ -15,24 +16,46 @@ import { AuthWrapper } from '../editors/auth/auth-wrapper';
 import { EnvironmentEditor, type EnvironmentEditorHandle } from '../editors/environment-editor';
 import { EnvironmentKVEditor } from '../editors/environment-key-value-editor/key-value-editor';
 import { RequestHeadersEditor } from '../editors/request-headers-editor';
+import { countHeaders } from '../editors/request-headers-pairs';
 import { RequestScriptEditor } from '../editors/request-script-editor';
 import { ErrorBoundary } from '../error-boundary';
 import { Icon } from '../icon';
 import { MarkdownEditor } from '../markdown-editor';
 import { RequestGroupSettingsModal } from '../modals/request-group-settings-modal';
+import { ScriptsAIPluginTip } from './scripts-ai-plugin-tip';
 
 export const RequestGroupPane: FC = () => {
   const { activeRequestGroup } = useRequestGroupLoaderData()!;
-  const { activeEnvironment, vcsVersion } = useWorkspaceLoaderData()!;
+  const { activeEnvironment, activeProject, vcsVersion } = useWorkspaceLoaderData()!;
   const [isRequestGroupSettingsModalOpen, setIsRequestGroupSettingsModalOpen] = useState(false);
   const patchRequestGroup = useRequestGroupPatcher();
   const gitVersion = useGitVCSVersion();
   const uniqueKey = `${activeEnvironment?.modified}::${activeRequestGroup._id}::${gitVersion}::${vcsVersion}`;
-  const folderHeaders = activeRequestGroup?.headers || [];
-  const headersCount = folderHeaders.filter(h => !h.disabled)?.length || 0;
+  const headersCount = countHeaders(activeRequestGroup);
   const environmentEditorRef = useRef<EnvironmentEditorHandle>(null);
   const patchGroup = useRequestGroupPatcher();
   const { toggleEnvironmentType } = useToggleEnvironmentType();
+  const allowSwitchEnvironment = !hasProtectedKvPairs(activeRequestGroup?.kvPairData);
+
+  // Deep-linkable inner tab selection, e.g. /debug/request-group/:id?tab=environment
+  // (used by the variable live preview "Open" action to land on the folder's env editor).
+  // Unknown values (stale/renamed deep links) fall back to the default tab instead of
+  // leaving the controlled Tabs without a selection.
+  const FOLDER_TAB_IDS = ['auth', 'headers', 'scripts', 'environment', 'docs'];
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  const isValidRequestedTab = requestedTab !== null && FOLDER_TAB_IDS.includes(requestedTab);
+  const [selectedTab, setSelectedTab] = useState<string>(isValidRequestedTab ? requestedTab : 'auth');
+  useEffect(() => {
+    if (isValidRequestedTab) {
+      setSelectedTab(requestedTab);
+      // Consume the param: the sidebar forwards current search params to the next
+      // folder navigation, and a stale tab=environment would override its tab choice.
+      const next = new URLSearchParams(searchParams);
+      next.delete('tab');
+      setSearchParams(next, { replace: true });
+    }
+  }, [isValidRequestedTab, requestedTab, searchParams, setSearchParams]);
 
   const saveChanges = () => {
     if (environmentEditorRef.current?.isValid()) {
@@ -67,9 +90,12 @@ export const RequestGroupPane: FC = () => {
   return (
     <>
       <Tabs
+        data-testid="folder-pane"
         aria-label="Request group tabs"
         className="flex h-full w-full flex-1 flex-col"
+        selectedKey={selectedTab}
         onSelectionChange={key => {
+          setSelectedTab(String(key));
           // Save environment changes when nav away from environment tab.
           if (key !== 'environment' && environmentEditorRef) {
             saveChanges();
@@ -133,7 +159,11 @@ export const RequestGroupPane: FC = () => {
         </TabPanel>
         <TabPanel className="w-full flex-1 overflow-y-auto" id="headers">
           <ErrorBoundary key={uniqueKey} errorClassName="font-error pad text-center">
-            <RequestHeadersEditor bulk={false} headers={folderHeaders} requestType="RequestGroup" />
+            <RequestHeadersEditor
+              bulk={false}
+              request={activeRequestGroup}
+              onChange={patch => patchGroup(activeRequestGroup._id, patch)}
+            />
           </ErrorBoundary>
         </TabPanel>
         <TabPanel className="w-full flex-1" id="scripts">
@@ -171,6 +201,7 @@ export const RequestGroupPane: FC = () => {
                 )}
               </Tab>
             </TabList>
+            {activeProject && models.project.isConnectedGitProject(activeProject) && <ScriptsAIPluginTip source="Folder Scripts" />}
             <TabPanel className="w-full flex-1" id="pre-request">
               <ErrorBoundary key={uniqueKey} errorClassName="tall wide vertically-align font-error pad text-center">
                 <RequestScriptEditor
@@ -217,6 +248,7 @@ export const RequestGroupPane: FC = () => {
                   }
                 }}
                 isSelected={activeRequestGroup?.environmentType !== EnvironmentType.KVPAIR}
+                isDisabled={!allowSwitchEnvironment}
                 className="ml-2 flex h-full w-[14ch] shrink-0 items-center justify-start gap-2 rounded-xs py-1 pl-2 text-sm text-(--color-font) ring-1 ring-transparent transition-colors hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset"
               >
                 {({ isSelected }) => (
@@ -238,6 +270,7 @@ export const RequestGroupPane: FC = () => {
                   key={activeRequestGroup ? activeRequestGroup._id : 'n/a'}
                   data={activeRequestGroup?.kvPairData || []}
                   onChange={handleKVPairChange}
+                  environmentType="folder"
                 />
               ) : (
                 <EnvironmentEditor

@@ -7,12 +7,11 @@ import { Button, Collection, Header, Menu, MenuItem, MenuSection, MenuTrigger, P
 import { useParams } from 'react-router';
 
 import type { SerializableActionMeta } from '~/common/plugins/bridge-types';
-import { useRootLoaderData } from '~/root';
 import { useRequestNewActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.request.new';
-import { useRequestGroupDeleteActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.request-group.delete';
 import { useRequestGroupDuplicateActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.request-group.duplicate';
 import { useRequestGroupNewActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.request-group.new';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { plugins } from '~/ui/plugins/renderer-bridge';
 
 import { toKebabCase } from '../../../common/misc';
@@ -21,7 +20,7 @@ import { type DropdownHandle, type DropdownProps } from '../base/dropdown';
 import { DropdownHint } from '../base/dropdown/dropdown-hint';
 import { Icon } from '../icon';
 import { showError, showModal } from '../modals';
-import { AskModal } from '../modals/ask-modal';
+import { ExportRequestsModal } from '../modals/export-requests-modal';
 import { PasteCurlModal } from '../modals/paste-curl-modal';
 import { PromptModal } from '../modals/prompt-modal';
 import { RequestGroupSettingsModal } from '../modals/request-group-settings-modal';
@@ -33,6 +32,9 @@ interface Props extends Partial<DropdownProps> {
   activeWorkspace: Workspace;
   onOpenChange: (isOpen: boolean) => void;
   onRename: () => void;
+  // Collapse the folder's immediate sub-folders; the menu item is hidden when omitted
+  onCollapseAll?: () => void;
+  onDelete: () => void;
 }
 
 export const RequestGroupActionsDropdown = ({
@@ -41,6 +43,8 @@ export const RequestGroupActionsDropdown = ({
   isOpen,
   onOpenChange,
   onRename,
+  onCollapseAll,
+  onDelete,
   activeProject,
   activeWorkspace,
 }: Props) => {
@@ -53,7 +57,6 @@ export const RequestGroupActionsDropdown = ({
   const newRequestFetcher = useRequestNewActionFetcher();
   const newRequestGroupFetcher = useRequestGroupNewActionFetcher();
   const duplicateRequestGroupFetcher = useRequestGroupDuplicateActionFetcher();
-  const deleteRequestGroupFetcher = useRequestGroupDeleteActionFetcher();
 
   const tabNavigate = useTabNavigate();
 
@@ -122,22 +125,6 @@ export const RequestGroupActionsDropdown = ({
     });
   };
 
-  const handleDeleteFolder = async () => {
-    showModal(AskModal, {
-      title: 'Delete Folder',
-      message: `Do you really want to delete "${requestGroup.name}"?`,
-      yesText: 'Delete',
-      noText: 'Cancel',
-      color: 'danger',
-      onDone: async (isYes: boolean) => {
-        if (isYes) {
-          services.stats.incrementDeletedRequestsForDescendents(requestGroup);
-          deleteRequestGroupFetcher.submit({ organizationId, projectId, workspaceId, id: requestGroup._id });
-        }
-      },
-    });
-  };
-
   const handlePluginClick = async ({ label, pluginName }: SerializableActionMeta) => {
     setLoadingActions({ ...loadingActions, [label]: true });
 
@@ -168,6 +155,7 @@ export const RequestGroupActionsDropdown = ({
 
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isPasteCurlModalOpen, setPasteCurlModalOpen] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
 
   const openInNewTab = () => {
     tabNavigate(
@@ -325,6 +313,12 @@ export const RequestGroupActionsDropdown = ({
           action: () => handleRequestGroupDuplicate(),
         },
         {
+          id: 'Export',
+          name: 'Export',
+          icon: 'file-export',
+          action: () => setIsExportModalOpen(true),
+        },
+        {
           id: 'Rename',
           name: 'Rename',
           icon: 'edit',
@@ -336,11 +330,22 @@ export const RequestGroupActionsDropdown = ({
           icon: 'wrench',
           action: () => setIsSettingsModalOpen(true),
         },
+        ...(onCollapseAll
+          ? [
+              {
+                id: 'CollapseAll',
+                name: 'Collapse All',
+                icon: 'down-left-and-up-right-to-center' as IconName,
+                hint: hotKeyRegistry.sidebar_collapseAll,
+                action: onCollapseAll,
+              },
+            ]
+          : []),
         {
           id: 'Delete',
           name: 'Delete',
           icon: 'trash',
-          action: () => handleDeleteFolder(),
+          action: onDelete,
         },
         {
           id: 'RunFolder',
@@ -427,6 +432,13 @@ export const RequestGroupActionsDropdown = ({
             });
           }}
           onHide={() => setPasteCurlModalOpen(false)}
+        />
+      )}
+      {isExportModalOpen && (
+        <ExportRequestsModal
+          workspaceIdToExport={workspaceId}
+          initialSelectedId={requestGroup._id}
+          onClose={() => setIsExportModalOpen(false)}
         />
       )}
     </Fragment>

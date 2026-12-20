@@ -13,7 +13,9 @@ import {
   type KonnectRoute,
   type KonnectService,
 } from './api';
+import type { TokenSource } from './auth';
 import { applyExpressionFields } from './expression-parser';
+import { matchesProjectFilter } from './project-filter';
 import { getKonnectDeploymentType } from './transform';
 import {
   buildRequestName,
@@ -54,15 +56,17 @@ export interface SyncResult {
 }
 
 interface SyncParams {
-  pat: string;
+  pat: TokenSource;
   organizationId: string;
   signal?: AbortSignal;
+  /** Dev only: sync just the control planes whose name matches (see `matchesProjectFilter`). */
+  projectFilter?: string;
   onProgress?: (message: string) => void;
 }
 
 /** Invariants that are constant for the lifetime of a single Control Plane sync pass. */
 interface ServiceSyncContext {
-  pat: string;
+  pat: TokenSource;
   controlPlane: KonnectControlPlane;
   project: Project;
   region: string;
@@ -587,7 +591,7 @@ interface ControlPlaneSyncAccumulators {
 }
 
 interface SyncContext {
-  pat: string;
+  pat: TokenSource;
   organizationId: string;
   existingProjectsByKonnectId: Map<string, Project>;
   signal?: AbortSignal;
@@ -689,7 +693,13 @@ async function syncControlPlane(
   }
 }
 
-export async function syncKonnect({ pat, organizationId, signal, onProgress }: SyncParams): Promise<SyncResult> {
+export async function syncKonnect({
+  pat,
+  organizationId,
+  signal,
+  projectFilter,
+  onProgress,
+}: SyncParams): Promise<SyncResult> {
   const startTime = Date.now();
   const acc: ControlPlaneSyncAccumulators = {
     controlPlaneCounts: zeroCounts(),
@@ -715,6 +725,11 @@ export async function syncKonnect({ pat, organizationId, signal, onProgress }: S
       try {
         for await (const controlPlanePage of fetchAllControlPlanes(pat, region, signal)) {
           for (const controlPlane of controlPlanePage) {
+            // Filtered-out control planes stay out of the incoming set, so their existing local projects
+            // are removed as stale below.
+            if (!matchesProjectFilter(controlPlane.name, projectFilter)) {
+              continue;
+            }
             incomingControlPlaneIds.add(controlPlane.id);
             await syncControlPlane(controlPlane, syncCtx, acc);
           }

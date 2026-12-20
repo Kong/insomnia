@@ -2,12 +2,12 @@ import type { Request } from 'insomnia-data';
 import { models } from 'insomnia-data';
 import { useEffect, useMemo, useRef } from 'react';
 
+import type { RequestRow } from '~/common/runner-feedback';
 import { invariant } from '~/common/utils/invariant';
-import type { RequestRow } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.runner';
 import { useRunnerContext } from '~/ui/context/app/runner-context';
 
 import {
-  type Child,
+  type CollectionItem,
   useWorkspaceLoaderData,
 } from '../../routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
 
@@ -16,7 +16,7 @@ const { isRequestGroup } = models.requestGroup;
 
 export const useRunnerRequestList = (organizationId: string, targetFolderId: string, runnerId: string) => {
   const { collection } = useWorkspaceLoaderData()!;
-  const entityMapRef = useRef(new Map<string, Child>());
+  const entityMapRef = useRef(new Map<string, CollectionItem>());
 
   const requestRows: RequestRow[] = useMemo(() => {
     return collection
@@ -24,7 +24,7 @@ export const useRunnerRequestList = (organizationId: string, targetFolderId: str
         entityMapRef.current.set(item.doc._id, item);
         return isRequest(item.doc);
       })
-      .map((item: Child) => {
+      .map((item: CollectionItem) => {
         const ancestors: { id: string; name: string }[] = [];
         if (item.ancestors) {
           item.ancestors.forEach(ancestorId => {

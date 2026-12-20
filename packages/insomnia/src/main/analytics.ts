@@ -8,6 +8,7 @@ import { v4 as uuidv4 } from 'uuid';
 
 import {
   getApiBaseURL,
+  getApiSwimlaneHeaders,
   getAppVersion,
   getClientString,
   getProductName,
@@ -124,6 +125,7 @@ export async function trackPageView(name: string) {
         headers: new Headers({
           'X-Session-Id': userSession?.id,
           'X-Insomnia-Client': getClientString(),
+          ...getApiSwimlaneHeaders(),
         }),
       });
     }

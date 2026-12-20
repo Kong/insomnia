@@ -10,124 +10,39 @@ import type {
   Request,
   RequestAuthentication,
   RequestGroup,
-  RequestHeader,
   RequestParameter,
   RequestTestResult,
   ResponseTimelineEntry,
   Settings,
-  SocketIORequest,
   UserUploadEnvironment,
-  WebSocketRequest,
   Workspace,
 } from 'insomnia-data';
 import { EnvironmentType, models, services } from 'insomnia-data';
 import { invariant, serializeNDJSON } from 'insomnia-data/common';
 import orderedJSON from 'json-order';
 
+import type { SendActionRuntime } from '~/common/network/send-action-runtime';
 import { maskOrDecryptVaultDataIfNecessary } from '~/common/templating/mask-or-decrypt-vault-data';
 import { RenderError } from '~/common/templating/render-error';
-import type { RenderedRequest, RenderPurpose } from '~/common/templating/types';
+import type { RenderedRequest, RenderPurpose, SensitiveValueCollector } from '~/common/templating/types';
 import { getKVPairFromData } from '~/common/utils/environment-utils';
 import { buildQueryStringFromParams, joinUrlAndQueryString, smartEncodeUrl } from '~/common/utils/url/querystring';
 import { getRuntime } from '~/runtimes';
 
 import type { ExecutionOption, RequestContext } from '../../../insomnia-scripting-environment/src/objects';
-import { SINGLE_VALUE_HEADERS } from '../common/common-headers';
 import { JSON_ORDER_PREFIX, JSON_ORDER_SEPARATOR } from '../common/constants';
 import { database as db } from '../common/database';
 import { generateId, getContentTypeHeader, getLocationHeader, getSetCookieHeaders } from '../common/misc';
-import { getRenderedRequestAndContext } from '../common/render';
-import { ascendingFirstIndexStringSort } from '../common/sorting';
+import { getRenderedRequestAndContext, registerConfidentialValues } from '../common/render';
 import type { ResponsePatch } from '../main/network/libcurl-promise';
 import { QUERY_PARAMS } from './api-key/constants';
-import { getAuthObjectOrNull, isAuthEnabled } from './authentication';
-import { filterClientCertificates } from './certificate';
 import type { TransformedExecuteScriptContext } from './concurrency.renderer';
 
 const { isRequest } = models.request;
 const { isRequestGroup } = models.requestGroup;
+const { isWorkspace } = models.workspace;
 
-export interface SendActionRuntime {
-  appendTimeline: (timelinePath: string, logs: string[]) => Promise<void>;
-}
-
-export const getOrInheritAuthentication = ({
-  request,
-  // requestGroups is supposed to be of order leaf to root
-  requestGroups,
-}: {
-  request: Request | WebSocketRequest | SocketIORequest;
-  requestGroups: RequestGroup[];
-}): RequestAuthentication | {} => {
-  const hasValidAuth = getAuthObjectOrNull(request.authentication) && isAuthEnabled(request.authentication);
-  if (hasValidAuth) {
-    return request.authentication;
-  }
-  const hasParentFolders = requestGroups.length > 0;
-  const closestParentFolderWithAuth = requestGroups.find(
-    ({ authentication }) => getAuthObjectOrNull(authentication) && isAuthEnabled(authentication),
-  );
-  const closestAuth = getAuthObjectOrNull(closestParentFolderWithAuth?.authentication);
-  const shouldCheckFolderAuth = hasParentFolders && closestAuth;
-  if (shouldCheckFolderAuth) {
-    // override auth with closest parent folder that has one set
-    return closestAuth;
-  }
-  // if no auth is specified on request or folders, default to none
-  return { type: 'none' };
-};
-export function getOrInheritHeaders({
-  request,
-  requestGroups,
-}: {
-  request: Pick<Request, 'headers'>;
-  requestGroups: Pick<RequestGroup, 'headers'>[];
-}): RequestHeader[] {
-  const httpHeaders = new Map<string, string>();
-  const originalCaseMap = new Map<string, string>();
-  // parent folders, then child folders, then request
-  const headerContexts = [...requestGroups].reverse().concat(request);
-  const headers = headerContexts.flatMap(({ headers }) => headers || []);
-  headers.forEach(({ name, value, disabled }) => {
-    if (disabled || !name.trim()) {
-      return;
-    }
-    const normalizedCase = name.toLowerCase();
-    // preserves the casing of the last header with the same name
-    originalCaseMap.set(normalizedCase, name);
-    const isStrictValueHeader = SINGLE_VALUE_HEADERS.includes(normalizedCase);
-    if (isStrictValueHeader) {
-      httpHeaders.set(normalizedCase, value);
-      return;
-    }
-    // appending will join matching header values with a comma
-    if (httpHeaders.has(normalizedCase)) {
-      httpHeaders.set(normalizedCase, `${httpHeaders.get(normalizedCase)}, ${value}`);
-      return;
-    }
-    httpHeaders.set(normalizedCase, value);
-  });
-  return Array.from(httpHeaders.entries())
-    .sort(ascendingFirstIndexStringSort)
-    .map(([name, value]) => ({ name: originalCaseMap.get(name)!, value }));
-}
-
-// Determine whether the default User-Agent should be suppressed (explicitly disabled, or when all custom User-Agent headers are disabled).
-export function shouldSuppressUserAgent({
-  request,
-  requestGroups = [],
-}: {
-  request: Pick<Request | WebSocketRequest | SocketIORequest, 'headers' | 'disableUserAgentHeader'>;
-  requestGroups?: Pick<RequestGroup, 'headers'>[];
-}): boolean {
-  const userAgentHeaders = [...requestGroups, request]
-    .flatMap(doc => doc.headers || [])
-    .filter(h => h.name?.toLowerCase() === 'user-agent');
-  return (
-    Boolean(request.disableUserAgentHeader) ||
-    (userAgentHeaders.length > 0 && userAgentHeaders.every(h => h.disabled))
-  );
-}
+export type { SendActionRuntime };
 
 // (only used for getOAuth2 token) Intended to gather all required database objects and initialize ids
 export const fetchRequestGroupData = async (requestGroupId: string) => {
@@ -167,11 +82,15 @@ export const fetchRequestData = async (
   requestId: string,
   // Override the active environment id to use for the request
   overrideEnvironmentId?: string,
+  // The request to execute instead of the stored one. Its ancestors (and so its
+  // scripts) still come from the stored request at `requestId`; the Try-it flow
+  // uses this to send an unsaved copy of an example's snapshot.
+  requestOverride?: Request,
 ) => {
-  const request = await services.request.getById(requestId);
-  invariant(request, 'failed to find request ' + requestId);
+  const storedRequest = await services.request.getById(requestId);
+  invariant(storedRequest, 'failed to find request ' + requestId);
   const ancestors = await db.withAncestors<Request | RequestGroup | Workspace | Project | MockRoute | MockServer>(
-    request,
+    storedRequest,
     [
       models.request.type,
       models.requestGroup.type,
@@ -182,6 +101,7 @@ export const fetchRequestData = async (
     ],
   );
 
+  const request = requestOverride ?? storedRequest;
   const workspaceDoc = ancestors.find(models.workspace.isWorkspace);
   invariant(workspaceDoc?._id, 'failed to find workspace');
   const workspaceId = workspaceDoc._id;
@@ -273,6 +193,40 @@ export const fetchMcpRequestData = async (mcpRequestId: string) => {
   };
 };
 
+export type FetchRequestDataResult = Awaited<ReturnType<typeof fetchRequestData>>;
+
+export const fetchWorkspaceData = async (workspaceId: string) => {
+  const workspace = await services.workspace.getById(workspaceId);
+  invariant(workspace, 'failed to find workspace ' + workspaceId);
+
+  const workspaceMeta = await services.workspaceMeta.getOrCreateByParentId(workspaceId);
+  const activeEnvironmentId = workspaceMeta.activeEnvironmentId;
+  const activeEnvironment = activeEnvironmentId && (await services.environment.getById(activeEnvironmentId));
+  const baseEnvironment = await services.environment.getOrCreateForParentId(workspaceId);
+  // no active environment in workspaceMeta, fallback to workspace root environment as active environment
+  const environment = activeEnvironment || baseEnvironment;
+  invariant(environment, 'failed to find environment ' + activeEnvironmentId);
+
+  const settings = await services.settings.get();
+  invariant(settings, 'failed to create settings');
+
+  const responseId = generateId('res');
+  const timelinePath = await getRuntime().network.getTimelinePath(responseId);
+
+  const clientCertificates = await services.clientCertificate.findByParentId(workspaceId);
+  const caCert = await services.caCertificate.getByParentId(workspaceId);
+
+  return {
+    environment,
+    settings,
+    clientCertificates,
+    caCert,
+    activeEnvironmentId,
+    timelinePath,
+    responseId,
+  };
+};
+
 export const tryToExecutePreRequestScript = async (
   {
     request,
@@ -286,15 +240,17 @@ export const tryToExecutePreRequestScript = async (
     timelinePath,
     responseId,
     ancestors,
-  }: Awaited<ReturnType<typeof fetchRequestData>>,
+  }: FetchRequestDataResult,
   transientVariables: Environment,
   userUploadEnvironment?: UserUploadEnvironment,
   iteration?: number,
   iterationCount?: number,
   runtime?: SendActionRuntime,
+  sensitiveValueCollector?: SensitiveValueCollector | null,
 ) => {
-  const requestGroups = ancestors.filter(doc => isRequest(doc) || isRequestGroup(doc)) as RequestGroup[];
-  const folderScripts = requestGroups
+  const ancestorsWithScripts = ancestors.filter(doc => isRequest(doc) || isRequestGroup(doc) || isWorkspace(doc));
+  // Reverse the order so that workspace script runs first, then folder scripts from furthest to nearest, and finally request scripts
+  const ancestorScripts = ancestorsWithScripts
     .reverse()
     .filter(group => group?.preRequestScript)
     .map(
@@ -304,14 +260,14 @@ export const tryToExecutePreRequestScript = async (
       await fn${i}();
   `,
     );
-  const originalRequestGroups = requestGroups.filter(group => isRequestGroup(group));
+  const originalRequestGroups = ancestorsWithScripts.filter(group => isRequestGroup(group));
   const parentFolders = originalRequestGroups.map(group => ({
     id: group._id,
     name: group.name,
     environment: group.environment,
   }));
 
-  if (folderScripts.length === 0) {
+  if (ancestorScripts.length === 0) {
     return {
       request,
       environment,
@@ -328,7 +284,7 @@ export const tryToExecutePreRequestScript = async (
       parentFolders,
     };
   }
-  const joinedScript = [...folderScripts].join('\n');
+  const joinedScript = [...ancestorScripts].join('\n');
 
   const mutatedContext = await tryToExecuteScript({
     script: joinedScript,
@@ -350,6 +306,7 @@ export const tryToExecutePreRequestScript = async (
     transientVariables,
     runtime,
     parentFolders,
+    sensitiveValueCollector,
   });
   if (!mutatedContext || 'error' in mutatedContext) {
     return {
@@ -439,14 +396,14 @@ export async function savePatchesMadeByScript(patches: {
   const hasGlobalEnvironmentAndIsNotBase =
     mutatedContext.globals && mutatedContext.globals?._id !== activeGlobalBaseEnvironment?._id;
   const updateEnvironment = async (originEnvironment: Environment, mutatedContextEnvironment: Environment) => {
-    const { environmentType } = originEnvironment;
+    const { environmentType, kvPairData: originalKvPairData } = originEnvironment;
     const { data, dataPropertyOrder } = mutatedContextEnvironment;
     await services.environment.update(originEnvironment, {
       data,
       dataPropertyOrder,
       // also update kvPairData when environment type is table view(kv pair)
       ...(environmentType === EnvironmentType.KVPAIR && {
-        kvPairData: getKVPairFromData(data, dataPropertyOrder ?? null),
+        kvPairData: getKVPairFromData(data, dataPropertyOrder ?? null, originalKvPairData),
       }),
     });
   };
@@ -475,7 +432,11 @@ export async function savePatchesMadeByScript(patches: {
         environment: mutatedFolder.environment,
         // also update kvPairData when folder environment type is table view(kv pair)
         ...(originalFolder.environmentType === EnvironmentType.KVPAIR && {
-          kvPairData: getKVPairFromData(mutatedFolder.environment, originalFolder.environmentPropertyOrder ?? null),
+          kvPairData: getKVPairFromData(
+            mutatedFolder.environment,
+            originalFolder.environmentPropertyOrder ?? null,
+            originalFolder.kvPairData,
+          ),
         }),
       });
     }
@@ -504,6 +465,7 @@ const tryToExecuteScript = async (context: RequestAndContextAndOptionalResponse)
     runtime,
     parentFolders,
     settings,
+    sensitiveValueCollector,
   } = context;
   invariant(script, 'script must be provided');
 
@@ -517,12 +479,15 @@ const tryToExecuteScript = async (context: RequestAndContextAndOptionalResponse)
     .map(doc => doc.name);
   let vault;
   if (globals && models.environment.vaultEnvironmentPath in globals.data && settings.enableVaultInScripts) {
-    // decrypt and set vault in insomnia sdk if necessary
-    globals.data[models.environment.vaultEnvironmentPath] = await maskOrDecryptVaultDataIfNecessary(
-      globals.data[models.environment.vaultEnvironmentPath],
-      'script',
-    );
-    vault = globals.data[models.environment.vaultEnvironmentPath];
+    // decrypt and set vault in insomnia sdk if necessary.
+    // the decrypted secrets must stay out of `globals.data`: that object is written back to the
+    // database by `savePatchesMadeByScript` once the script returns, so storing plaintext there
+    // would permanently replace the stored ciphertext.
+    vault = await maskOrDecryptVaultDataIfNecessary({
+      vaultEnvironmentData: globals.data[models.environment.vaultEnvironmentPath],
+      renderPurpose: 'script',
+      sensitiveValueCollector,
+    });
   }
 
   try {
@@ -566,9 +531,9 @@ const tryToExecuteScript = async (context: RequestAndContextAndOptionalResponse)
         },
         iterationData: userUploadEnvironment
           ? {
-            name: userUploadEnvironment.name,
-            data: userUploadEnvironment.data || {},
-          }
+              name: userUploadEnvironment.name,
+              data: userUploadEnvironment.data || {},
+            }
           : undefined,
         execution: {
           ...execution, // keep some existing properties in the after-response script from the pre-request script
@@ -629,6 +594,29 @@ const tryToExecuteScript = async (context: RequestAndContextAndOptionalResponse)
       userUploadEnvironment.dataPropertyOrder = userUploadEnvPropertyOrder.map;
     }
 
+    // Register the confidential values as the script left them, before its console output is
+    // written to disk. The pre-fill in sendActionImplementation only saw the values that
+    // existed before the script ran, and an after-response script is followed by no render at
+    // all -- so `insomnia.environment.set('token', ...)` followed by a console.log would
+    // otherwise reach the timeline in plaintext. Confidential flags still come from the
+    // original kvPairData, so a key the script invented has no row and stays unregistered.
+    if (sensitiveValueCollector) {
+      const scriptOutputLayers = [
+        // .data was reassigned from output above, so these already hold the script's values.
+        ...[globals, baseGlobals, baseEnvironment, environment]
+          .filter((env): env is Environment => !!env)
+          .map(env => ({ data: env.data || {}, kvPairData: env.kvPairData })),
+        ...(output.parentFolders || []).map(folder => {
+          const originalFolder = ancestors.find(doc => doc._id === folder.id);
+          return {
+            data: folder.environment || {},
+            kvPairData: originalFolder && isRequestGroup(originalFolder) ? originalFolder.kvPairData : undefined,
+          };
+        }),
+      ];
+      registerConfidentialValues(scriptOutputLayers, sensitiveValueCollector);
+    }
+
     if (runtime) {
       await runtime.appendTimeline(timelinePath, output.logs);
     }
@@ -659,10 +647,13 @@ const tryToExecuteScript = async (context: RequestAndContextAndOptionalResponse)
       parentFolders: output.parentFolders,
     };
   } catch (err) {
-    await getRuntime().network.appendToTimelineOnError(
-      timelinePath,
-      serializeNDJSON([{ value: err.message, name: 'Text', timestamp: Date.now() }]),
-    );
+    const errorTimelineData = serializeNDJSON([{ value: err.message, name: 'Text', timestamp: Date.now() }]);
+    // Route through the (possibly redacting) runtime rather than calling the underlying
+    // service directly, so a thrown error message that echoes a confidential value
+    // (e.g. `throw new Error('auth failed for ' + token)`) is still redacted before disk.
+    runtime
+      ? await runtime.appendTimelineOnError(timelinePath, errorTimelineData)
+      : await getRuntime().network.appendToTimelineOnError(timelinePath, errorTimelineData);
     // stack trace is ignored as it is always from preload
     const errMessage = err.message ? err.message : err;
     return { error: errMessage };
@@ -685,6 +676,7 @@ interface RequestContextForScript {
   execution?: ExecutionOption;
   transientVariables: Environment;
   parentFolders: { id: string; name: string; environment: Record<string, any> }[];
+  sensitiveValueCollector?: SensitiveValueCollector | null;
 }
 
 type RequestAndContextAndResponse = RequestContextForScript & {
@@ -706,8 +698,11 @@ type RequestAndContextAndOptionalResponse = RequestContextForScript & {
 };
 
 export async function tryToExecuteAfterResponseScript(context: RequestAndContextAndResponse) {
-  const requestGroups = context.ancestors.filter(doc => isRequest(doc) || isRequestGroup(doc)) as RequestGroup[];
-  const folderScripts = requestGroups
+  const ancestorsWithScripts = context.ancestors.filter(
+    doc => isRequest(doc) || isRequestGroup(doc) || isWorkspace(doc),
+  );
+  // Reverse the order so that workspace script runs first, then folder scripts from furthest to nearest, and finally request scripts
+  const ancestorScripts = ancestorsWithScripts
     .reverse()
     .filter(group => group?.afterResponseScript)
     .map(
@@ -717,15 +712,15 @@ export async function tryToExecuteAfterResponseScript(context: RequestAndContext
       await fn${i}();
   `,
     );
-  const originalRequestGroups = requestGroups.filter(group => isRequestGroup(group));
+  const originalRequestGroups = ancestorsWithScripts.filter(group => isRequestGroup(group));
 
-  if (folderScripts.length === 0) {
+  if (ancestorScripts.length === 0) {
     return {
       ...context,
       requestTestResults: new Array<RequestTestResult>(),
     };
   }
-  const joinedScript = [...folderScripts].join('\n');
+  const joinedScript = [...ancestorScripts].join('\n');
   const postMutatedContext = await tryToExecuteScript({ script: joinedScript, ...context, eventName: 'test' });
   if (!postMutatedContext || 'error' in postMutatedContext) {
     return {
@@ -775,6 +770,7 @@ export const tryToInterpolateRequest = async ({
   userUploadEnvironment,
   transientVariables,
   ignoreUndefinedEnvVariable,
+  sensitiveValueCollector,
 }: {
   request: Request;
   environment: string | Environment;
@@ -784,6 +780,7 @@ export const tryToInterpolateRequest = async ({
   userUploadEnvironment?: UserUploadEnvironment;
   transientVariables?: Environment;
   ignoreUndefinedEnvVariable?: boolean;
+  sensitiveValueCollector?: SensitiveValueCollector | null;
 }) => {
   try {
     return await getRenderedRequestAndContext({
@@ -795,6 +792,7 @@ export const tryToInterpolateRequest = async ({
       purpose,
       extraInfo,
       ignoreUndefinedEnvVariable,
+      sensitiveValueCollector,
     });
   } catch (err) {
     if (err instanceof RenderError) {
@@ -866,7 +864,10 @@ export async function sendCurlAndWriteTimeline(
   if (!renderedRequest.settingSendCookies) {
     timeline.push({ value: 'Disable cookie sending due to user setting', name: 'Text', timestamp: Date.now() });
   }
-  const { header: authHeader, timeline: authTimeline } = await getRuntime().network.getAuthHeader(renderedRequest, finalUrl);
+  const { header: authHeader, timeline: authTimeline } = await getRuntime().network.getAuthHeader(
+    renderedRequest,
+    finalUrl,
+  );
   if (authTimeline?.length) {
     timeline.push(...authTimeline);
   }
@@ -876,7 +877,7 @@ export async function sendCurlAndWriteTimeline(
     finalUrl,
     socketPath,
     settings,
-    certificates: filterClientCertificates(clientCertificates, renderedRequest.url, 'https:'),
+    certificates: models.clientCertificate.filterClientCertificates(clientCertificates, renderedRequest.url, 'https:'),
     caCertficatePath: caCert?.disabled === false ? caCert.path : null,
     authHeader,
   };
@@ -1037,4 +1038,5 @@ export const getCurrentUrl = ({ headerResults, finalUrl }: { headerResults: any;
 
 export const defaultSendActionRuntime: SendActionRuntime = {
   appendTimeline: (timelinePath, logs) => getRuntime().network.appendTimelineLines(timelinePath, logs),
+  appendTimelineOnError: (timelinePath, data) => getRuntime().network.appendToTimelineOnError(timelinePath, data),
 };

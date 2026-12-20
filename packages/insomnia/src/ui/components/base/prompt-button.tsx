@@ -20,6 +20,8 @@ interface Props<T> {
   title?: string;
   fullWidth?: boolean;
   ariaLabel?: string;
+  testId?: string;
+  type?: 'button' | 'submit' | 'reset';
   onClick?: (event: MouseEvent<HTMLButtonElement>, value?: T) => void;
   referToOnClickReturnValue?: boolean;
 }
@@ -35,6 +37,8 @@ export const PromptButton = <T,>({
   className,
   fullWidth = false,
   ariaLabel,
+  testId,
+  type,
   children,
   referToOnClickReturnValue = false,
 }: PropsWithChildren<Props<T>>) => {
@@ -97,12 +101,14 @@ export const PromptButton = <T,>({
 
   return (
     <button
+      type={type}
       onClick={handleClick}
       disabled={disabled}
       tabIndex={tabIndex}
       title={title}
       className={className}
       aria-label={ariaLabel}
+      data-testid={testId}
       style={{
         width: fullWidth ? '100%' : 'auto',
       }}
