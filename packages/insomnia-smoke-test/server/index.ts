@@ -79,13 +79,16 @@ app.get('/sse-gated', (req, res) => {
   // A second subscription would overwrite the slot and leave the previous response open forever.
   gatedSse?.end();
   gatedSse = res;
-  // Registered before the first byte is written: a client that disconnects early must still free the
-  // slot, otherwise every later release would be written to a dead response.
-  req.on('close', () => {
+  // Both listeners are registered before the first byte is written: a client that disconnects early, or a
+  // write that fails, must still free the slot, otherwise every later release would target a dead
+  // response.
+  const releaseSlot = () => {
     if (gatedSse === res) {
       gatedSse = null;
     }
-  });
+  };
+  req.on('close', releaseSlot);
+  res.on('error', releaseSlot);
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',

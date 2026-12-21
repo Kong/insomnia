@@ -4,9 +4,8 @@ import { expect } from '@playwright/test';
 import type { InsomniaApp } from '../../playwright/pages';
 import { test } from '../../playwright/test';
 
-// All three tests start the same way: an imported cURL command whose `Accept` header decides whether
-// the request is plain HTTP or an Event Stream. Only the URL differs, so the import is setup shared
-// here rather than repeated (and drifting) in each test.
+// All three tests begin by importing a cURL command through the From Curl dialog. What each command
+// describes is the point of its own test, so only the steps shared by all three live here.
 const importCurl = async (page: Page, insomnia: InsomniaApp, curl: string) => {
   await page.getByRole('button', { name: 'Create request collection', exact: true }).click();
   await insomnia.navigationSidebar.openWorkspaceActionsDropdown('My first collection');
@@ -125,10 +124,9 @@ test('Event Stream: gated events render incrementally and end with a terminal st
     // Ending the stream from the server side.
     const closed = await request.post('http://127.0.0.1:4010/sse-gated/close');
     expect.soft(closed.ok(), await closed.text()).toBe(true);
-    // The terminal state asserted here is readyState: the url bar goes back to Connect. Observed while
-    // writing this test: after the stream ended the table was not re-read, so the `close` entry (which
-    // is on disk in the event log) never showed up as a row. That difference is recorded in the PR
-    // description and is deliberately not asserted here.
+    // This test asserts the readyState terminal state only: the url bar goes back to Connect. Locally
+    // observed, and not asserted here: the table shows no `close` row after the stream ends, although
+    // the event log holds one. That difference is recorded in the PR description.
     await expect.soft(requestPane.getByRole('button', { name: 'Connect' })).toBeVisible({ timeout: 10_000 });
     await expect.soft(requestPane.getByRole('button', { name: 'Disconnect' })).toHaveCount(0);
   } finally {
