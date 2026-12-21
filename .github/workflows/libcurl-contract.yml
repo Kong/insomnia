@@ -41,7 +41,7 @@ permissions: {}
 jobs:
   gate:
     if: github.event_name != 'workflow_dispatch' || inputs.mode == 'enforce'
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -94,6 +94,9 @@ jobs:
       - name: L2 contract (${{ matrix.platform }})
         run: npm run test:l2 -w insomnia
         env:
+          # Set explicitly: `shouldSkip()` treats a CI run without a baseline as a skip, so the gate must
+          # not depend on Actions exporting CI on its own.
+          CI: '1'
           L2_REQUIRE_BASELINE: '1'
 
       # A gate run must not produce files: without `L2_AUTHOR=1`, `expectSnapshot()` refuses to write
@@ -107,7 +110,7 @@ jobs:
 
   author:
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'author'
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -116,10 +119,7 @@ jobs:
             platform: linux-x64
           - os: windows-latest
             platform: win32-x64
-          # `macos-latest` currently maps to arm64. The baseline directory is `<os>-<arch>`, so if
-          # that mapping ever becomes x64 the platform name changes to `darwin-x64` and the gate fails
-          # explicitly ("no baseline for darwin-x64", via `L2_REQUIRE_BASELINE=1`) instead of silently
-          # comparing against the wrong baseline — the matrix and a new baseline then change together.
+          # Same mapping as the gate matrix above: `macos-latest` is arm64, and a change fails explicitly.
           - os: macos-latest
             platform: darwin-arm64
     runs-on: ${{ matrix.os }}

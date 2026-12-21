@@ -57,12 +57,15 @@ that quietly stopped running.
 
 Platforms are recorded from CI, because the baseline must describe the binary CI actually loads:
 
-1. Run the **libcurl contract** workflow with `mode=author` and `platforms=linux-x64,win32-x64`
-   (or include `darwin-arm64`):
+1. Run the **libcurl contract** workflow with `mode=author` and the platforms that are _not_ recorded
+   yet — passing an already-recorded one fails the job, because an author run that adds nothing is not
+   a success:
    ```bash
    gh workflow run libcurl-contract.yml --ref <branch> \
-     -f mode=author -f platforms='linux-x64,win32-x64'
+     -f mode=author -f platforms='<platform>[,<platform>]'
    ```
+   The allowed values are the job matrix's platforms; one that already has
+   `__snapshots__/meta/<platform>.json` must be left out of the list.
    Until the workflow is merged into the default branch, the Actions UI's *Run workflow* button does
    not list it; `--ref` through the CLI (or the API) is the way to trigger it from a feature branch.
 2. Each job runs `npm run test:l2:author -w insomnia` and uploads
@@ -95,8 +98,9 @@ files appear as untracked and are committed after review.
 A gate failure names the case and prints an `old → new` diff. Three outcomes are possible:
 
 - **A fact changed** (`bytesRead`, a header name, `timeline.names`, an error code) — treat it as a
-  behaviour change of the runtime. If it is intended, delete the snapshot (`git rm`) and re-record;
-  the diff then shows as delete + add instead of a silent in-place rewrite.
+  behaviour change of the runtime. If it is intended, delete the snapshot (`git rm`) and re-record: the
+  PR diff still shows the file as modified, and the `git rm` is what stops the old baseline from being
+  silently overwritten.
 - **A snapshot is missing** — the platform was never recorded, or a file was removed. Run the author
   workflow; do not hand-write the file.
 - **`manifest` complains** — the registry and the snapshot tree disagree (orphan, missing case, or
