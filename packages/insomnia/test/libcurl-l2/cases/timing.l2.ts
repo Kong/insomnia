@@ -81,7 +81,9 @@ const startStall = async ({ partial }: { partial: boolean }): Promise<StallServe
         socket.destroy();
       }
       server.closeAllConnections();
-      await new Promise<void>(resolve => server.close(() => resolve()));
+      // `close()` only reports an error when the server is not running; passing it on keeps a half-closed
+      // fixture from looking like a clean shutdown.
+      await new Promise<void>((resolve, reject) => server.close(error => (error ? reject(error) : resolve())));
     },
   };
 };
@@ -90,10 +92,12 @@ const startStall = async ({ partial }: { partial: boolean }): Promise<StallServe
 // and `url`, so the key list is a fact about how failures are reported.
 const patchKeys = (output: CurlRequestOutput) => Object.keys(output.patch).sort();
 
-// A chunk was received before the deadline. Only the boolean is recorded: the entry text carries the byte
-// count and the timeout message carries milliseconds.
+// A chunk was received before the deadline. The mid-body fixture sends 22 B, so the entry reads
+// `Received 22 B chunk`; the unit is part of the pattern because curl switches to KB for larger chunks.
+// Only the boolean is recorded: the text carries the byte count and the timeout message carries
+// milliseconds.
 const sawDataChunk = (output: CurlRequestOutput) =>
-  output.debugTimeline.some(entry => /^Received \d+ B chunk$/.test(entry.value));
+  output.debugTimeline.some(entry => /^Received \d+(?:\.\d+)? (?:B|KB) chunk$/.test(entry.value));
 
 const timeoutFacts = (output: CurlRequestOutput) => ({
   error: output.patch.error ? normalizeError(output.patch.error) : null,
@@ -106,7 +110,7 @@ const timeoutFacts = (output: CurlRequestOutput) => ({
   hasResponseBodyPath: output.responseBodyPath !== undefined,
 });
 
-const HIDDEN_MARKER = /^\(\d+ (?:B|KB) hidden\)$/u;
+const HIDDEN_MARKER = /^\(\d+(?:\.\d+)? (?:B|KB) hidden\)$/u;
 
 const dataOutFacts = (output: CurlRequestOutput) => {
   const entries = output.debugTimeline.filter(entry => entry.name === 'DataOut');
