@@ -124,9 +124,7 @@ test('Event Stream: gated events render incrementally and end with a terminal st
     // Ending the stream from the server side.
     const closed = await request.post('http://127.0.0.1:4010/sse-gated/close');
     expect.soft(closed.ok(), await closed.text()).toBe(true);
-    // This test asserts the readyState terminal state only: the url bar goes back to Connect. Locally
-    // observed, and not asserted here: the table shows no `close` row after the stream ends, although
-    // the event log holds one. That difference is recorded in the PR description.
+    // The table shows no `close` row when the stream ends, although the event log holds one.
     await expect.soft(requestPane.getByRole('button', { name: 'Connect' })).toBeVisible({ timeout: 10_000 });
     await expect.soft(requestPane.getByRole('button', { name: 'Disconnect' })).toHaveCount(0);
   } finally {
