@@ -109,6 +109,7 @@ const mcp: McpBridgeAPI = {
     responseSamplingRequest: options => ipcRenderer.send('mcp.client.responseSamplingRequest', options),
     hasRequestResponded: options => invokeWithNormalizedError('mcp.client.hasRequestResponded', options),
     cancelRequest: options => invokeWithNormalizedError('mcp.client.cancelRequest', options),
+    buildRequestCurl: options => invokeWithNormalizedError('mcp.client.buildRequestCurl', options),
   },
   event: {
     findMany: options => invokeWithNormalizedError('mcp.event.findMany', options),

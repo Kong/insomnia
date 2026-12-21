@@ -192,7 +192,7 @@ describe('debug-api', () => {
 
   it('maps a failing token provider to network instead of calling the API', async () => {
     const impl = mockFetch(json({ data: [] }));
-    const getAccessToken = vi.fn().mockRejectedValue(new Error('Failed to refresh the Konnect token'));
+    const getAccessToken = vi.fn().mockRejectedValue(new Error('Failed to refresh the Kong API Gateway token'));
 
     await expect(listDebugSessions({ ...ctx, getAccessToken })).rejects.toMatchObject({ kind: 'network' });
     expect(impl).not.toHaveBeenCalled();

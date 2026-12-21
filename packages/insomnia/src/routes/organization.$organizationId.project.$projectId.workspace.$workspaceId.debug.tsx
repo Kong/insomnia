@@ -64,6 +64,8 @@ const INITIAL_GRPC_REQUEST_STATE = {
   status: undefined,
   error: undefined,
   methods: [],
+  responseHeaders: [],
+  trailerHeaders: [],
 };
 
 export async function clientLoader({ params }: Route.ClientLoaderArgs) {
@@ -237,7 +239,20 @@ const Debug = () => {
   useEffect(
     () =>
       window.main.on('grpc.start', (_, id) => {
-        setGrpcStates(state => state.map(s => (s.requestId === id ? { ...s, running: true } : s)));
+        setGrpcStates(state =>
+          state.map(s =>
+            s.requestId === id
+              ? {
+                  ...s,
+                  running: true,
+                  status: undefined,
+                  error: undefined,
+                  responseHeaders: [],
+                  trailerHeaders: [],
+                }
+              : s,
+          ),
+        );
       }),
     [],
   );
@@ -285,6 +300,20 @@ const Debug = () => {
     () =>
       window.main.on('grpc.status', (_, id, status) => {
         setGrpcStates(state => state.map(s => (s.requestId === id ? { ...s, status } : s)));
+      }),
+    [],
+  );
+  useEffect(
+    () =>
+      window.main.on('grpc.metadata', (_, id, headers) => {
+        setGrpcStates(state => state.map(s => (s.requestId === id ? { ...s, responseHeaders: headers } : s)));
+      }),
+    [],
+  );
+  useEffect(
+    () =>
+      window.main.on('grpc.trailers', (_, id, headers) => {
+        setGrpcStates(state => state.map(s => (s.requestId === id ? { ...s, trailerHeaders: headers } : s)));
       }),
     [],
   );
@@ -538,7 +567,12 @@ const Debug = () => {
                     <Panel id="pane-two" order={2} minSize={10} className="pane-two theme--pane">
                       <ErrorBoundary showAlert>
                         {activeRequest && models.grpcRequest.isGrpcRequest(activeRequest) && grpcState && (
-                          <GrpcResponsePane grpcState={grpcState} />
+                          <GrpcResponsePane
+                            grpcState={grpcState}
+                            isKonnectRequest={
+                              'konnectRouteKey' in activeRequest && !!activeRequest.konnectRouteKey
+                            }
+                          />
                         )}
                         {isRealtimeRequest && <RealtimeResponsePane requestId={activeRequest._id} />}
                         {activeRequest && isRequest(activeRequest) && !isRealtimeRequest && (

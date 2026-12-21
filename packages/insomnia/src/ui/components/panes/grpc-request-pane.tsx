@@ -219,6 +219,8 @@ export const GrpcRequestPane: FunctionComponent<Props> = ({ grpcState, setGrpcSt
           responseMessages: [],
           status: undefined,
           error: undefined,
+          responseHeaders: [],
+          trailerHeaders: [],
         });
       } catch (err) {
         if (err instanceof RenderError) {
