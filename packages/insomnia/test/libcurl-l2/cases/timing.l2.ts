@@ -11,10 +11,8 @@ import { assertRegistered } from '../helpers/registry';
 import { send } from '../helpers/request';
 import { expectSnapshot, shouldSkip, snapshotPath, stableStringify } from '../helpers/snapshot';
 
-// Timeouts and the timeline data cap. Nothing here asserts wall-clock time: the two timeout cases only
-// record *that* the transfer timed out and what the error-path patch looks like, and the cap case only
-// records how the debug callback chunks a known body. The timeline itself is never snapshot — the
-// timeout message embeds milliseconds and byte counts.
+// Timeouts and the timeline data cap. The timeline is never snapshotted: its timeout message embeds
+// milliseconds and byte counts.
 const skip = shouldSkip();
 
 // 1 s rather than the 200 ms the probe used: the mid-body case depends on 22 bytes arriving before the
@@ -115,9 +113,12 @@ const HIDDEN_MARKER = /^\(\d+(?:\.\d+)? (?:B|KB) hidden\)$/u;
 const dataOutFacts = (output: CurlRequestOutput) => {
   const entries = output.debugTimeline.filter(entry => entry.name === 'DataOut');
   const hiddenEntry = entries.find(entry => HIDDEN_MARKER.test(entry.value));
-  const inline = entries.map(entry => entry.value).join('');
-  // Nothing was logged at all: record that, rather than the digest of an empty string.
-  const hasInline = entries.length > 0 && !hiddenEntry;
+  // A run can mix both: chunks under the cap are inlined, the rest become a marker, so only the inlined
+  // entries are hashed and a half-hidden body is not lost.
+  const visible = entries.filter(entry => !HIDDEN_MARKER.test(entry.value));
+  const inline = visible.map(entry => entry.value).join('');
+  // Nothing was inlined: record that, rather than the digest of an empty string.
+  const hasInline = visible.length > 0;
 
   return {
     dataOutEvents: entries.length,
@@ -168,9 +169,7 @@ describe('l2 timing cases', () => {
   });
 
   it.skipIf(skip)('timeline/data-out-cap', async () => {
-    // Two servers, so the second request is a fresh connection: a reused one adds debug lines that carry
-    // pointer addresses and would make the snapshot machine-specific. They go into `targets` so a failure
-    // while starting the second one still closes the first.
+    // Collected in `targets` so a failure while starting the second server still closes the first.
     const targets: Loopback[] = [];
     const okResponse = (_req: http.IncomingMessage, res: http.ServerResponse) => {
       res.writeHead(200, { 'content-length': '2', 'connection': 'close' });
