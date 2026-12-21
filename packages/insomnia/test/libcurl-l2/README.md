@@ -68,9 +68,12 @@ Platforms are recorded from CI, because the baseline must describe the binary CI
 2. Each job runs `npm run test:l2:author -w insomnia` and uploads
    `l2-snapshots-<platform>` (one `meta/<platform>.json` plus the three case files). A job fails if
    anything other than a new file appears — authoring cannot rewrite.
-3. Download the artifacts and merge with `rsync -a`:
+3. Download the artifacts, unzip each one into `/tmp/l2/<artifact-name>`, and merge with `rsync -a`.
+   An artifact's root is the deepest directory its uploaded paths share, which here is
+   `packages/insomnia/test/libcurl-l2/__snapshots__/` — so the artifact contains `meta/<platform>.json`
+   and `cases/<platform>/…`, without the repository prefix:
    ```bash
-   rsync -a /tmp/l2/l2-snapshots-linux-x64/packages/insomnia/test/libcurl-l2/__snapshots__/ \
+   rsync -a /tmp/l2/l2-snapshots-linux-x64/ \
             packages/insomnia/test/libcurl-l2/__snapshots__/
    ```
    (`rsync`, not `cp -R`: the latter nests the directory on macOS.)

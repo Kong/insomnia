@@ -146,6 +146,27 @@ jobs:
           registry-url: 'https://npm.pkg.github.com'
           scope: '@kong'
 
+      # A mistyped platform (`linux-64x`) matches no matrix entry, so every platform-level step below
+      # would be skipped and the job would go green without uploading anything.
+      - name: Validate the platform list
+        shell: bash
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          if [ -z "$PLATFORMS" ]; then
+            echo "::error::platforms is empty (allowed: linux-x64, win32-x64, darwin-arm64)"
+            exit 1
+          fi
+          for platform in ${PLATFORMS//,/ }; do
+            case "$platform" in
+              linux-x64 | win32-x64 | darwin-arm64) ;;
+              *)
+                echo "::error::unknown platform '$platform' (allowed: linux-x64, win32-x64, darwin-arm64)"
+                exit 1
+                ;;
+            esac
+          done
+
       - name: Install packages
         if: contains(format(',{0},', inputs.platforms), format(',{0},', matrix.platform))
         run: npm ci
@@ -181,8 +202,9 @@ jobs:
           name: l2-snapshots-${{ matrix.platform }}
           if-no-files-found: error
           retention-days: 7
-          # Keep the repository-relative layout: the artifact is merged with `rsync -a` into
-          # packages/insomnia/test/libcurl-l2/__snapshots__/ without any renaming step.
+          # The artifact root is the deepest directory these paths share, which is
+          # packages/insomnia/test/libcurl-l2/__snapshots__/: its contents are `meta/<platform>.json` and
+          # `cases/<platform>/…`, so it merges with `rsync -a <artifact>/ …/__snapshots__/` unchanged.
           path: |
             packages/insomnia/test/libcurl-l2/__snapshots__/meta/${{ matrix.platform }}.json
             packages/insomnia/test/libcurl-l2/__snapshots__/cases/${{ matrix.platform }}
