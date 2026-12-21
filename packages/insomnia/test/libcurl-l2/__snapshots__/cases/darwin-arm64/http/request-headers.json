@@ -1,0 +1,56 @@
+{
+  "case": "http/request-headers",
+  "facts": {
+    "requests": [
+      {
+        "accept": "*/*",
+        "hasContentType": false,
+        "pairs": [
+          [
+            "Accept",
+            "*/*"
+          ],
+          [
+            "User-Agent",
+            "insomnia/<version>"
+          ]
+        ],
+        "userAgent": "insomnia/<version>"
+      },
+      {
+        "accept": "*/*",
+        "hasContentType": false,
+        "pairs": [
+          [
+            "Accept",
+            "*/*"
+          ],
+          [
+            "x-dup",
+            "a"
+          ],
+          [
+            "x-dup",
+            "b"
+          ],
+          [
+            "X-Mixed-Case",
+            "A"
+          ]
+        ],
+        "userAgent": null
+      },
+      {
+        "accept": "*/*",
+        "hasContentType": false,
+        "pairs": [
+          [
+            "Accept",
+            "*/*"
+          ]
+        ],
+        "userAgent": null
+      }
+    ]
+  }
+}
