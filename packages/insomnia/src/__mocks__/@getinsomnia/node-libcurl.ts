@@ -138,6 +138,11 @@ class Curl extends EventEmitter {
       case Curl.info.SIZE_DOWNLOAD:
         return 800;
 
+      // `closeCurlConnection` reports this as the close event's status code. It is the proxy's CONNECT
+      // response code, so 0 is the right answer for a stream that never went through a proxy.
+      case Curl.info.HTTP_CONNECTCODE:
+        return 0;
+
       default:
         throw new Error(`Invalid info ${name}`);
     }

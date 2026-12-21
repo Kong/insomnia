@@ -63,6 +63,108 @@ const walkSourceFiles = (dir: string): string[] => {
   return found;
 };
 
+const addMember = (usageMap: Map<string, Set<string>>, owner: string, member: string): void => {
+  const members = usageMap.get(owner) ?? new Set<string>();
+  members.add(member);
+  usageMap.set(owner, members);
+};
+
+// Reads the module's own bindings instead of assuming the names `Curl` and the enum names: an
+// aliased import (`import { Curl as LibCurl }`) or a string-literal element access
+// (`Curl.option['PATH_AS_IS']`) reaches the same members and must be seen too.
+const scanSource = (filePath: string, text: string): Usage => {
+  const usage: Usage = { options: new Set(), infos: new Set(), enums: new Map() };
+  const source = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true);
+
+  // local name -> exported name, for `import { Curl as LibCurl } from ...`
+  const bindings = new Map<string, string>();
+  // local names of `import * as ns from ...`
+  const namespaces = new Set<string>();
+
+  for (const statement of source.statements) {
+    if (
+      !ts.isImportDeclaration(statement) ||
+      !ts.isStringLiteral(statement.moduleSpecifier) ||
+      statement.moduleSpecifier.text !== LIBRARY
+    ) {
+      continue;
+    }
+
+    const { namedBindings } = statement.importClause ?? {};
+
+    if (namedBindings && ts.isNamespaceImport(namedBindings)) {
+      namespaces.add(namedBindings.name.text);
+      continue;
+    }
+
+    if (namedBindings && ts.isNamedImports(namedBindings)) {
+      for (const element of namedBindings.elements) {
+        bindings.set(element.name.text, (element.propertyName ?? element.name).text);
+      }
+    }
+  }
+
+  // `vi.mock('@getinsomnia/node-libcurl')` mentions the module id without binding anything.
+  if (bindings.size === 0 && namespaces.size === 0) {
+    return usage;
+  }
+
+  // What an expression refers to in the library: an imported name directly, or `ns.Curl`.
+  const exportedNameOf = (node: ts.Expression): string | undefined => {
+    if (ts.isIdentifier(node)) {
+      return bindings.get(node.text);
+    }
+
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      namespaces.has(node.expression.text)
+    ) {
+      return node.name.text;
+    }
+
+    return undefined;
+  };
+
+  // `X.member` and `X['member']` name the same member.
+  const memberOf = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression): string | undefined => {
+    if (ts.isPropertyAccessExpression(node)) {
+      return node.name.text;
+    }
+
+    return ts.isStringLiteral(node.argumentExpression) ? node.argumentExpression.text : undefined;
+  };
+
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      // `Curl.option.X` / `Curl.option['X']` / `Curl.info.X` / `ns.Curl.option.X`
+      if (ts.isPropertyAccessExpression(node.expression)) {
+        const table = node.expression.name.text;
+        const owner = exportedNameOf(node.expression.expression);
+        const member = memberOf(node);
+
+        if (owner === 'Curl' && member && (table === 'option' || table === 'info')) {
+          (table === 'option' ? usage.options : usage.infos).add(member);
+        }
+      }
+
+      // `CurlCode.A` / `CurlCode['A']` / `ns.CurlCode.A`
+      const enumName = exportedNameOf(node.expression);
+      const member = memberOf(node);
+
+      if (enumName && member && ENUM_EXPORTS.includes(enumName)) {
+        addMember(usage.enums, enumName, member);
+      }
+    }
+
+    ts.forEachChild(node, visit);
+  };
+
+  visit(source);
+
+  return usage;
+};
+
 const collectUsage = (): Usage => {
   const usage: Usage = { options: new Set(), infos: new Set(), enums: new Map() };
 
@@ -75,50 +177,12 @@ const collectUsage = (): Usage => {
       continue;
     }
 
-    const source = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true);
-
-    // `vi.mock('@getinsomnia/node-libcurl')` also mentions the module id; only real imports mean
-    // the file actually binds `Curl` / the enums.
-    const importsLibrary = source.statements.some(
-      statement =>
-        ts.isImportDeclaration(statement) &&
-        ts.isStringLiteral(statement.moduleSpecifier) &&
-        statement.moduleSpecifier.text === LIBRARY,
-    );
-
-    if (!importsLibrary) {
-      continue;
-    }
-
-    const visit = (node: ts.Node): void => {
-      if (ts.isPropertyAccessExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-        const { expression } = node.expression;
-
-        if (ts.isIdentifier(expression) && expression.text === 'Curl') {
-          const table = node.expression.name.text;
-
-          if (table === 'option') {
-            usage.options.add(node.name.text);
-          } else if (table === 'info') {
-            usage.infos.add(node.name.text);
-          }
-        }
-      }
-
-      if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {
-        const enumName = node.expression.text;
-
-        if (ENUM_EXPORTS.includes(enumName)) {
-          const members = usage.enums.get(enumName) ?? new Set<string>();
-          members.add(node.name.text);
-          usage.enums.set(enumName, members);
-        }
-      }
-
-      ts.forEachChild(node, visit);
-    };
-
-    visit(source);
+    const perFile = scanSource(filePath, text);
+    perFile.options.forEach(name => usage.options.add(name));
+    perFile.infos.forEach(name => usage.infos.add(name));
+    perFile.enums.forEach((members, enumName) => {
+      members.forEach(member => addMember(usage.enums, enumName, member));
+    });
   }
 
   return usage;
@@ -132,6 +196,48 @@ const mockTable = (name: string): Record<string, unknown> => mockExports[name] ?
 
 const usage = collectUsage();
 const sorted = (values: Iterable<string>): string[] => [...values].sort();
+
+describe('usage scanning', () => {
+  const scan = (source: string) => scanSource('fixture.ts', source);
+
+  it('follows an aliased import', () => {
+    const usage = scan(
+      `import { Curl as LibCurl } from '${LIBRARY}';\nLibCurl.option.COOKIE;\nLibCurl.info.TOTAL_TIME;`,
+    );
+
+    expect([...usage.options]).toEqual(['COOKIE']);
+    expect([...usage.infos]).toEqual(['TOTAL_TIME']);
+  });
+
+  it('follows a string-literal element access', () => {
+    const usage = scan(`import { Curl, CurlCode } from '${LIBRARY}';\nCurl.option['PATH_AS_IS'];\nCurlCode['OK'];`);
+
+    expect([...usage.options]).toEqual(['PATH_AS_IS']);
+    expect([...(usage.enums.get('CurlCode') ?? [])]).toEqual(['OK']);
+  });
+
+  it('follows a namespace import', () => {
+    const usage = scan(`import * as libcurl from '${LIBRARY}';\nlibcurl.Curl.option.VERBOSE;`);
+
+    expect([...usage.options]).toEqual(['VERBOSE']);
+  });
+
+  it('ignores members reached through something other than the library', () => {
+    const usage = scan(
+      `import { Curl } from '${LIBRARY}';\nconst other = { Curl: { option: { VERBOSE: 1 } } };\nother.Curl.option.VERBOSE;`,
+    );
+
+    expect([...usage.options]).toEqual([]);
+  });
+
+  it('records nothing for a file that only mocks the module', () => {
+    // The global setup file looks like this: it mentions the module id without binding anything.
+    const usage = scan(`vi.mock('${LIBRARY}', () => ({ Curl: {} }));`);
+
+    expect(usage.options.size).toBe(0);
+    expect(usage.enums.size).toBe(0);
+  });
+});
 
 describe('node-libcurl mock parity', () => {
   it('scans real usage (guard against a silently empty walk)', () => {
