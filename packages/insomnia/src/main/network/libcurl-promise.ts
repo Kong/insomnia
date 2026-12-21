@@ -568,11 +568,11 @@ export const createConfiguredCurlInstance = async ({
   if (authentication && 'type' in authentication) {
     const { username, password, disabled } = authentication;
     const isDigest = authentication.type === 'digest';
-    const isNLTM = authentication.type === 'ntlm';
-    const isDigestOrNLTM = isDigest || isNLTM;
-    if (!hasAuthHeader(headers) && !disabled && isDigestOrNLTM) {
-      isDigest && curl.setOpt(Curl.option.HTTPAUTH, CurlAuth.Digest);
-      isNLTM && curl.setOpt(Curl.option.HTTPAUTH, CurlAuth.Ntlm);
+    if (authentication.type === 'ntlm' && !hasAuthHeader(headers) && !disabled) {
+      throw new Error('NTLM authentication is no longer supported. Use a different authentication type.');
+    }
+    if (!hasAuthHeader(headers) && !disabled && isDigest) {
+      curl.setOpt(Curl.option.HTTPAUTH, CurlAuth.Digest);
       curl.setOpt(Curl.option.USERNAME, username || '');
       curl.setOpt(Curl.option.PASSWORD, password || '');
     }
