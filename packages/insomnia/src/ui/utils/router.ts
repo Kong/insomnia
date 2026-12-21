@@ -2,7 +2,7 @@ import type { Organization } from 'insomnia-api';
 import type { GitProject, GitRepository } from 'insomnia-data';
 import { database, models, services } from 'insomnia-data';
 import { useCallback } from 'react';
-import { href, matchPath, type PathMatch, useFetcher } from 'react-router';
+import { href, matchPath, type PathMatch, useFetcher, useFetchers, useNavigation } from 'react-router';
 
 import { HAS_SEEN_ONBOARDING_KEY } from '~/common/constants';
 import { CURRENT_MIGRATION_VERSION } from '~/sync/git/git-migration-version';
@@ -49,7 +49,9 @@ export const getInitialRouteForOrganization = async ({
     if (match && match.params.organizationId && match.params.projectId) {
       const existingProject = await services.project.getById(match.params.projectId);
 
-      if (existingProject) {
+      // A project that now belongs to another organization is not restored: the project route would
+      // fall back to this organization's index route, which would land on the same entry again.
+      if (existingProject && existingProject.parentId === organizationId) {
         console.log('Redirecting to last visited project', existingProject._id);
 
         if (match.params.workspaceId && navigateToWorkspace) {
@@ -212,3 +214,14 @@ export const createFetcherLoadHook =
       load,
     } as Override<typeof fetcher, { load: ReturnType<T> }>;
   };
+
+/**
+ * True when no navigation and no fetcher is in flight. Data-driven redirects (reacting to a query
+ * result) wait for this so they never race an action that is about to redirect on its own, e.g. a
+ * project delete removes the project from the cache before its redirect to the next project lands.
+ */
+export const useIsRouterIdle = () => {
+  const navigation = useNavigation();
+  const fetchers = useFetchers();
+  return navigation.state === 'idle' && fetchers.every(fetcher => fetcher.state === 'idle');
+};
