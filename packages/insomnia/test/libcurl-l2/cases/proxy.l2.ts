@@ -18,8 +18,9 @@ import { startTls } from '../helpers/tls-server';
 // authentication (both plain and inside a CONNECT tunnel) and SOCKS5. The proxies below are minimal but
 // faithful in the two ways that matter:
 //
-// - a rejected CONNECT keeps the connection open, because curl retries the CONNECT on the same socket
-//   after a 407 (a one-shot proxy makes that case hang until the timeout);
+// - each connection serves one request head, except that a rejected request keeps the connection open:
+//   curl retries it on the same socket after a 407 (a one-shot proxy makes that case hang until the
+//   timeout);
 // - every socket is tracked and destroyed on close, because a CONNECT tunnel is detached from the HTTP
 //   server's connection pool and `closeAllConnections()` cannot reach it.
 const skip = shouldSkip();
@@ -46,22 +47,21 @@ interface HttpProxy {
 
 const HOP_BY_HOP = ['proxy-authorization', 'proxy-connection', 'connection', 'keep-alive', 'te', 'trailer', 'upgrade'];
 
-// Bare Basic token; the `Basic ` scheme is not part of the comparison.
+// Bare Basic token: the `Basic ` scheme is compared separately and case-insensitively (see `authorized`).
 const credentials = (auth: { user: string; pass: string }) =>
   Buffer.from(`${auth.user}:${auth.pass}`).toString('base64');
 
 // A forwarding HTTP proxy that also speaks CONNECT. `auth`, when given, requires Basic credentials and
 // answers 407 without closing the connection, like a real proxy.
 //
-// Scope: it understands one request head per connection, forwards GET-like requests with no body, and
-// writes the upstream response back verbatim. Chunked request bodies are not forwarded (Node would
+// Scope: one request head per connection (407 retries are the exception, see above), GET-like requests
+// with no body, and the upstream response written back verbatim. Chunked request bodies are not forwarded (Node would
 // de-chunk them while the original `Transfer-Encoding` header is still emitted), so all proxy cases use
 // bodyless requests. A request shape it cannot parse is recorded as `kind: 'other'` and answered with
 // 400, so a change in curl's request format surfaces as a snapshot diff instead of a crash.
 const startHttpProxy = async (options: { auth?: { user: string; pass: string } } = {}): Promise<HttpProxy> => {
   const requests: ProxyRequest[] = [];
   const sockets = new Set<net.Socket>();
-  // Base64 token only; the scheme is compared separately and case-insensitively.
   const expectedAuthorization = options.auth ? credentials(options.auth) : null;
 
   const server = net.createServer(socket => {
@@ -146,24 +146,35 @@ const startHttpProxy = async (options: { auth?: { user: string; pass: string } }
         const host = separator > 0 ? target.slice(0, separator) : '';
         const port = separator > 0 ? Number(target.slice(separator + 1)) : Number.NaN;
 
-        if (!host || !Number.isInteger(port)) {
+        // `net.connect` throws synchronously for an out-of-range port (`ERR_SOCKET_BAD_PORT`), so both
+        // the range check and the call itself have to be guarded.
+        if (!host || !Number.isInteger(port) || port < 1 || port > 65_535) {
           badRequest();
           return;
         }
 
-        const upstream = net.connect(port, host, () => {
-          socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-          upstream.pipe(socket);
-          socket.pipe(upstream);
-        });
+        let upstream: net.Socket;
+
+        try {
+          upstream = net.connect(port, host, () => {
+            socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+            upstream.pipe(socket);
+            socket.pipe(upstream);
+          });
+        } catch {
+          badRequest();
+          return;
+        }
+
         sockets.add(upstream);
         upstream.on('close', () => sockets.delete(upstream));
         upstream.on('error', () => socket.destroy());
         return;
       }
 
-      // One request per connection: the response is written with whatever `Connection` header the
-      // target sent, and our targets close, so a keep-alive client would hang on the next request.
+      // One request per connection. The response is relayed with whatever `Connection` header the target
+      // sent, so this relies on the targets closing the connection (all of them do); a keep-alive client
+      // would otherwise hang on its next request.
       requests.push({
         kind: 'absolute',
         requestLine: `${method} ${target} ${version}`,
@@ -190,24 +201,33 @@ const startHttpProxy = async (options: { auth?: { user: string; pass: string } }
         Object.entries(headers).filter(([name]) => !HOP_BY_HOP.includes(name)),
       );
 
-      const upstream = http.request(
-        {
-          host: url.hostname,
-          port: url.port,
-          path: `${url.pathname}${url.search}`,
-          method,
-          headers: upstreamHeaders,
-        },
-        response => {
-          socket.write(`HTTP/1.1 ${response.statusCode} ${response.statusMessage}\r\n`);
-          for (let index = 0; index < response.rawHeaders.length; index += 2) {
-            socket.write(`${response.rawHeaders[index]}: ${response.rawHeaders[index + 1]}\r\n`);
-          }
-          socket.write('\r\n');
-          response.on('error', () => socket.destroy());
-          response.pipe(socket);
-        },
-      );
+      let upstream: http.ClientRequest;
+
+      try {
+        upstream = http.request(
+          {
+            host: url.hostname,
+            port: url.port,
+            path: `${url.pathname}${url.search}`,
+            method,
+            headers: upstreamHeaders,
+          },
+          response => {
+            socket.write(`HTTP/1.1 ${response.statusCode} ${response.statusMessage}\r\n`);
+            for (let index = 0; index < response.rawHeaders.length; index += 2) {
+              socket.write(`${response.rawHeaders[index]}: ${response.rawHeaders[index + 1]}\r\n`);
+            }
+            socket.write('\r\n');
+            response.on('error', () => socket.destroy());
+            response.pipe(socket);
+          },
+        );
+      } catch {
+        // `http.request` rejects malformed method/header tokens synchronously (`ERR_INVALID_HTTP_TOKEN`);
+        // a curl that starts sending one must show up as a failed request, not as a crashed worker.
+        badRequest();
+        return;
+      }
 
       upstream.on('error', () => socket.destroy());
       upstream.end();
@@ -396,8 +416,6 @@ const startSocks5 = async (): Promise<SocksProxy> => {
   };
 };
 
-// A port that is certain to refuse: bind, read the number, close. `:1` can be filtered on Windows and
-// then the failure looks like a timeout instead of ECONNREFUSED.
 // "A port that will refuse the connection": bind to an ephemeral port, read it, close it. This is an
 // approximation — another process could grab the port in the window between close and connect, which
 // would turn the expected refusal into a hang. Using a fixed low port instead would be worse: Windows
