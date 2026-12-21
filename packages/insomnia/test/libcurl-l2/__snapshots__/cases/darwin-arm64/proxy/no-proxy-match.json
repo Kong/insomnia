@@ -1,0 +1,21 @@
+{
+  "case": "proxy/no-proxy-match",
+  "facts": {
+    "client": {
+      "bytesContent": 2,
+      "codes": [
+        200
+      ],
+      "error": null,
+      "reasons": [
+        "OK"
+      ]
+    },
+    "proxy": {
+      "hits": 0
+    },
+    "target": {
+      "hits": 1
+    }
+  }
+}

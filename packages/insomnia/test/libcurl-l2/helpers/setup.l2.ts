@@ -20,6 +20,22 @@ try {
   abortPreflight(error instanceof Error ? error.message : String(error));
 }
 
+// Insomnia always sets `PROXY` explicitly, so an operator's proxy variables cannot leak into a request
+// today. Clearing them keeps `proxy/*` honest if that ever changes: without this, a refactor that stops
+// setting PROXY would silently turn "direct connection" cases into "through whatever HTTP_PROXY says".
+for (const name of [
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+  'NO_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'all_proxy',
+  'no_proxy',
+]) {
+  delete process.env[name];
+}
+
 // Anti-mock self-proof, part two — the one that actually covers the tests.
 //
 // `runtime.preflight` loads the addon with `createRequire`, which bypasses vite entirely: it proves

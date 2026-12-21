@@ -1,0 +1,29 @@
+{
+  "case": "proxy/connect-auth-missing",
+  "facts": {
+    "client": {
+      "codes": [
+        0
+      ],
+      "error": "Error: Failure when receiving data from the peer",
+      "reasons": [
+        ""
+      ]
+    },
+    "proxy": {
+      "hits": 2,
+      "requests": [
+        {
+          "hasProxyAuthorization": false,
+          "kind": "connect",
+          "target": "127.0.0.1:{port}"
+        },
+        {
+          "hasProxyAuthorization": true,
+          "kind": "connect",
+          "target": "127.0.0.1:{port}"
+        }
+      ]
+    }
+  }
+}
