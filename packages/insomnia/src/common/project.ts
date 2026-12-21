@@ -266,37 +266,6 @@ export const getUnsyncedRemoteWorkspaces = (remoteFiles: InsomniaFile[], workspa
   return uniqueRemoteFiles.filter(remoteFile => !workspaces.some(w => w._id === remoteFile.id));
 };
 
-/**
- * Get all projects for an organization with their associated git repositories
- */
-export async function getProjectsWithGitRepositories({
-  organizationId,
-}: {
-  organizationId: string;
-}): Promise<(Project & { gitRepository?: GitRepository })[]> {
-  const projects = await services.project.listByOrganizationIds(organizationId);
-
-  const gitRepositoryIds = projects
-    .map(p => (models.project.isConnectedGitProject(p) ? models.project.getEffectiveRepoId(p) : null))
-    .filter(isNotNullOrUndefined);
-  const gitRepositories = await database.find<GitRepository>('GitRepository', {
-    _id: {
-      $in: gitRepositoryIds,
-    },
-  });
-
-  return projects.map(project => {
-    const effectiveId = models.project.isConnectedGitProject(project)
-      ? models.project.getEffectiveRepoId(project)
-      : null;
-    const gitRepository = gitRepositories.find(gr => gr._id === effectiveId);
-    return {
-      ...project,
-      gitRepository,
-    };
-  });
-}
-
 export const syncProjects = projectLock.wrapWithLock(async (organizationId: string) => {
   await services.project.syncProjects(organizationId);
 });

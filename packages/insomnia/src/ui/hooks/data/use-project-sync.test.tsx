@@ -11,7 +11,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const queryClient = new QueryClient();
 
 vi.mock('insomnia-data', () => ({
-  services: { userSession: { get: vi.fn() }, organization: { clearFeaturesCache: vi.fn() } },
+  services: {
+    userSession: { get: vi.fn() },
+    organization: { clearFeaturesCache: vi.fn() },
+    project: { count: vi.fn(), create: vi.fn() },
+    workspace: { create: vi.fn() },
+  },
 }));
 vi.mock('~/common/project', () => ({ syncProjects: vi.fn() }));
 vi.mock('~/ui/hooks/use-mutations', () => ({
@@ -27,14 +32,18 @@ import { services } from 'insomnia-data';
 import { syncProjects } from '~/common/project';
 
 import { useInvalidateLeftOrganizationServerData } from './use-organization-server-data';
-import { useOrganizationProjectSync } from './use-project-sync';
+import { organizationProjectSyncQuery, useOrganizationProjectSync } from './use-project-sync';
 
 let root: Root;
 let container: HTMLDivElement;
 const result: { current: ReturnType<typeof useOrganizationProjectSync> | null } = { current: null };
+const query: { current: { status: string; data: unknown } | null } = { current: null };
 
-// Like the organization layout, which also marks the organization being left as stale.
+// Like the organization layout, which also marks the organization being left as stale. The query is
+// read first, like the empty project view (a child, whose render and effects come before the
+// layout's).
 const Harness = ({ organizationId }: { organizationId: string }) => {
+  query.current = useQuery(organizationProjectSyncQuery(organizationId), queryClient);
   useInvalidateLeftOrganizationServerData(organizationId);
   result.current = useOrganizationProjectSync(organizationId);
   return null;
@@ -59,6 +68,10 @@ describe('useOrganizationProjectSync', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.mocked(services.userSession.get).mockResolvedValue({ id: 'sess_1', accountId: 'acct_1' } as any);
     vi.mocked(syncProjects).mockResolvedValue();
+    // Not the account's first landing, unless a test says otherwise.
+    window.localStorage.setItem('firstAccountLandingHandled:acct_1', 'true');
+    vi.mocked(services.project.count).mockResolvedValue(0);
+    vi.mocked(services.project.create).mockResolvedValue({ _id: 'proj_drafts' } as any);
     container = document.createElement('div');
     root = createRoot(container);
   });
@@ -66,6 +79,7 @@ describe('useOrganizationProjectSync', () => {
   afterEach(() => {
     act(() => root.unmount());
     queryClient.clear();
+    window.localStorage.clear();
     vi.clearAllMocks();
     vi.restoreAllMocks();
   });
@@ -144,5 +158,87 @@ describe('useOrganizationProjectSync', () => {
 
     await render('org_2');
     expect(result.current?.status).toBe('idle');
+  });
+
+  it('is pending from the first render until the run settles', async () => {
+    let finishSync = () => {};
+    vi.mocked(syncProjects).mockReturnValue(
+      new Promise<void>(resolve => {
+        finishSync = resolve;
+      }),
+    );
+
+    await act(async () => {
+      root.render(<Harness organizationId="org_1" />);
+    });
+    expect(query.current?.status).toBe('pending');
+    await flush();
+    expect(query.current?.status).toBe('pending');
+
+    await act(async () => finishSync());
+    await flush();
+    expect(query.current?.status).toBe('success');
+  });
+
+  describe("on the account's first landing", () => {
+    beforeEach(() => {
+      window.localStorage.clear();
+    });
+
+    it('creates the Drafts project after the sync when the organization is still empty', async () => {
+      const order: string[] = [];
+      vi.mocked(syncProjects).mockImplementation(async () => void order.push('sync'));
+      vi.mocked(services.project.count).mockImplementation(async () => {
+        order.push('count');
+        return 0;
+      });
+
+      await render('org_1');
+
+      expect(order).toEqual(['sync', 'count']);
+      expect(services.project.count).toHaveBeenCalledWith({ parentId: 'org_1' });
+      expect(services.project.create).toHaveBeenCalledWith({ name: 'Drafts', parentId: 'org_1' });
+      expect(services.workspace.create).toHaveBeenCalledWith({
+        name: 'My first collection',
+        scope: 'collection',
+        parentId: 'proj_drafts',
+      });
+      expect(query.current?.data).toEqual({ initialProjectId: 'proj_drafts' });
+    });
+
+    it('creates nothing when the sync brought projects in', async () => {
+      vi.mocked(services.project.count).mockResolvedValue(2);
+
+      await render('org_1');
+
+      expect(services.project.create).not.toHaveBeenCalled();
+      expect(query.current?.data).toEqual({ initialProjectId: undefined });
+    });
+
+    it('creates nothing when the sync failed', async () => {
+      vi.mocked(syncProjects).mockRejectedValueOnce(new Error('network'));
+
+      await render('org_1');
+
+      expect(services.project.count).not.toHaveBeenCalled();
+      expect(result.current?.status).toBe('error');
+    });
+
+    it('does not fail the sync when the creation fails', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.mocked(services.project.create).mockRejectedValueOnce(new Error('db'));
+
+      await render('org_1');
+
+      expect(result.current?.status).toBe('idle');
+      expect(query.current?.data).toEqual({ initialProjectId: undefined });
+    });
+  });
+
+  it('creates nothing once the account has landed before', async () => {
+    await render('org_1');
+
+    expect(services.project.count).not.toHaveBeenCalled();
+    expect(services.project.create).not.toHaveBeenCalled();
   });
 });
