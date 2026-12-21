@@ -97,8 +97,15 @@ app.get('/sse-gated', (req, res) => {
   res.write('data: gated-event-one\n\n');
 });
 
-// The event name travels as a query parameter: `express.json()` is mounted further down, so a JSON body
-// would depend on middleware ordering.
+// A released event is a constant frame looked up by name, so the value from the query string is only ever
+// a key: nothing the request carries is written to the stream (the endpoint has no reflected input). The
+// name travels as a query parameter because `express.json()` is mounted further down, so a JSON body would
+// depend on middleware ordering.
+const GATED_EVENT_FRAMES = new Map([
+  ['gated-event-one', 'data: gated-event-one\n\n'],
+  ['gated-event-two', 'data: gated-event-two\n\n'],
+]);
+
 app.post('/sse-gated/release', (req, res) => {
   const event = req.query.event;
   if (!gatedSse) {
@@ -109,12 +116,12 @@ app.post('/sse-gated/release', (req, res) => {
     res.status(409).json({ ok: false, reason: 'missing-event' });
     return;
   }
-  // A newline would end this SSE frame early and inject a second, unrequested event.
-  if (/[\r\n]/.test(event)) {
+  const frame = GATED_EVENT_FRAMES.get(event);
+  if (!frame) {
     res.status(400).json({ ok: false, reason: 'invalid-event' });
     return;
   }
-  gatedSse.write(`data: ${event}\n\n`);
+  gatedSse.write(frame);
   res.json({ ok: true });
 });
 
