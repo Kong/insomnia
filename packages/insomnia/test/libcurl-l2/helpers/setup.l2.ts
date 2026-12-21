@@ -20,9 +20,11 @@ try {
   abortPreflight(error instanceof Error ? error.message : String(error));
 }
 
-// Insomnia always sets `PROXY` explicitly, so an operator's proxy variables cannot leak into a request
-// today. Clearing them keeps `proxy/*` honest if that ever changes: without this, a refactor that stops
-// setting PROXY would silently turn "direct connection" cases into "through whatever HTTP_PROXY says".
+// Clearing `NO_PROXY` is required today: `applyManualProxy` sets no NOPROXY when a request's `noProxy` is
+// empty, so curl would honour an inherited NO_PROXY and bypass the proxy a case just configured.
+// The rest is defensive: Insomnia always sets `PROXY` explicitly, so those variables cannot leak into a
+// request today - but a refactor that stops doing so would silently turn "direct connection" cases into
+// "through whatever HTTP_PROXY says".
 for (const name of [
   'HTTP_PROXY',
   'HTTPS_PROXY',
