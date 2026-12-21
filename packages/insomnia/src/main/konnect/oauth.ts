@@ -559,7 +559,8 @@ async function _getOrRefreshAccessToken(
         await forgetStoredClient();
       }
       const existingOAuthToken = await services.oAuth2Token.getByParentId(organizationId);
-      if (existingOAuthToken) {
+      // In case any in-flight login refreshes are happening, only clear the refresh token if it matches the one that was rejected.
+      if (existingOAuthToken && existingOAuthToken.refreshToken === token.refreshToken) {
         // Clear the refresh token from the stored OAuth token since it has been rejected.
         await services.oAuth2Token.update(existingOAuthToken, {
           ...existingOAuthToken,
