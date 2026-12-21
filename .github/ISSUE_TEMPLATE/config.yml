@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/Kong/insomnia/discussions/categories/ideas
     about: Search and submit ideas for this project
   - name: Question
-    url: https://chat.insomnia.rest/
-    about: Please ask and answer questions about Insomnia in our Slack Community
+    url: https://discuss.konghq.com/c/insomnia/25
+    about: Ask and answer questions about Insomnia on Kong Nation
