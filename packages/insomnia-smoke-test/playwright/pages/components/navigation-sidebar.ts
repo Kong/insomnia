@@ -24,7 +24,7 @@ export class NavigationSidebar {
   }
 
   async openControlPlanesOrganization(): Promise<void> {
-    await this.selectOrganization('Control Planes');
+    await this.selectOrganization('Kong API Gateway');
   }
 
   // ===========================================================================
@@ -199,6 +199,14 @@ export class NavigationSidebar {
     await this.ensureRequestOrFolderVisible(requestOrGroupName, workspaceName);
     const row = this.requestRow(requestOrGroupName, workspaceName);
     await row.click();
+    await expect.soft(row).toHaveAttribute('data-selected', 'true');
+  }
+
+  async clickRequestOrFolderInNewTab(requestOrGroupName: string, workspaceName?: string): Promise<void> {
+    await this.ensureRequestOrFolderVisible(requestOrGroupName, workspaceName);
+    const row = this.requestRow(requestOrGroupName, workspaceName);
+    await row.click({ modifiers: ['ControlOrMeta'] });
+    // Opening a tab updates the tab list before the route (and request pane) switches to the new request.
     await expect.soft(row).toHaveAttribute('data-selected', 'true');
   }
 

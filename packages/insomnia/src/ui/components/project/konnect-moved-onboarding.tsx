@@ -34,10 +34,10 @@ export const KonnectMovedOnboarding = ({ triggerElement, onDismiss }: KonnectMov
       ref={popoverRef}
       className="fixed z-50 w-72 rounded-md border border-solid border-(--hl-md) bg-(--color-bg) p-4 shadow-lg"
       role="dialog"
-      aria-label="Konnect control planes moved onboarding"
+      aria-label="Kong API Gateway control planes moved onboarding"
     >
       <div className="flex items-start justify-between gap-3">
-        <h3 className="text-sm font-semibold text-(--color-font)">Konnect control planes have moved</h3>
+        <h3 className="text-sm font-semibold text-(--color-font)">Kong API Gateway control planes have moved</h3>
         <button className="shrink-0 text-(--hl) hover:text-(--color-font)" onClick={onDismiss} aria-label="Dismiss">
           <Icon icon="close" />
         </button>

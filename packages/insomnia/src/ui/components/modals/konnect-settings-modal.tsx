@@ -299,7 +299,7 @@ export const KonnectSettingsModal = ({
               {showDisconnectConfirm ? (
                 <>
                   <p className="text-sm">
-                    Disconnecting will remove your Konnect credentials and delete related project data. This action
+                    Disconnecting will remove your Kong API Gateway credentials and delete related project data. This action
                     cannot be undone. Are you sure?
                   </p>
                   {disconnectError && <p className="text-sm text-(--color-danger)">{disconnectError}</p>}
@@ -326,13 +326,13 @@ export const KonnectSettingsModal = ({
                   className="flex flex-col gap-4"
                 >
                   <TabList
-                    aria-label="Konnect authentication method"
+                    aria-label="Kong API Gateway authentication method"
                     className="flex shrink-0 items-center gap-2 border-b border-solid border-b-(--hl-md)"
                   >
                     {(
                       [
                         ['oauth', 'Connect with OAuth'],
-                        ['pat', 'Connect with Konnect Personal Access Token'],
+                        ['pat', 'Connect with Kong API Gateway Personal Access Token'],
                       ] as const
                     ).map(([id, label]) => (
                       <Tab
