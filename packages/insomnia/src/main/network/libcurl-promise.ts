@@ -341,10 +341,8 @@ export function parseResolvedProxy(pacString: string | undefined): { proxyUrl: s
   return { proxyUrl: proxyAddr, proxyType: curlProxyType };
 }
 
-// The four helpers below are shared by `createConfiguredCurlInstance` and the SSE handler in
-// `api.protocol.ts`. They exist because both call sites had byte-identical blocks (proxy application,
-// manual-proxy resolution, ACCEPT_ENCODING/CAINFO_BLOB/SSL_OPTIONS); everything else in those two
-// paths differs on purpose and is *not* unified — see the `// NOTE:` markers at the call sites.
+// Shared by createConfiguredCurlInstance and the SSE handler in api.protocol.ts; the other differences
+// between the two paths are deliberate.
 
 // Only the `setOpt` seam, so tests can pass a recorder instead of a native handle.
 export type CurlOptionSink = Pick<Curl, 'setOpt'>;
@@ -485,14 +483,12 @@ export const createConfiguredCurlInstance = async ({
       // If resolveProxy fails (e.g. invalid URL, session issues), fall back to direct connection
     }
     applyResolvedProxy(curl, resolved);
-    // NOTE: the timeline message stays at the call site; helpers only touch setOpt.
     if (resolved) {
       debugTimeline.push({ value: `Using system proxy: ${resolved.proxyUrl}`, name: 'Text', timestamp: Date.now() });
     }
   } else {
     const manual = resolveManualProxy(finalUrl, settings);
     applyManualProxy(curl, manual);
-    // NOTE: the timeline message stays at the call site; helpers only touch setOpt.
     if (manual.proxy) {
       debugTimeline.push({ value: `Using proxy: ${manual.proxy}`, name: 'Text', timestamp: Date.now() });
     }
