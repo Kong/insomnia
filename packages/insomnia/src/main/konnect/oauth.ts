@@ -206,7 +206,10 @@ async function fetchOIDCConfiguration(): Promise<ResolvedConfiguration> {
     );
   }
   if (!config || typeof config !== 'object') {
-    throw new KonnectOAuthError('discovery_failed', 'The Kong API Gateway OpenID configuration response was not valid JSON.');
+    throw new KonnectOAuthError(
+      'discovery_failed',
+      'The Kong API Gateway OpenID configuration response was not valid JSON.',
+    );
   }
 
   const { authorization_endpoint, token_endpoint, registration_endpoint } = config;
@@ -554,6 +557,14 @@ async function _getOrRefreshAccessToken(
         // The client itself is gone: re-running login with it would end on the browser's "unable to retrieve client" page.
         console.log('[Konnect OAuth] Stored client is no longer valid, forgetting stored client.');
         await forgetStoredClient();
+      }
+      const existingOAuthToken = await services.oAuth2Token.getByParentId(organizationId);
+      if (existingOAuthToken) {
+        // Clear the refresh token from the stored OAuth token since it has been rejected.
+        await services.oAuth2Token.update(existingOAuthToken, {
+          ...existingOAuthToken,
+          refreshToken: '',
+        });
       }
       // The refresh token is no longer valid: re-run the browser authorization flow, which overwrites the stored token.
       // Keep the stale token until login succeeds so that OAuth stays "configured"
