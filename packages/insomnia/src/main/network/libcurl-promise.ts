@@ -692,10 +692,11 @@ export const getHttpVersion = (preferredHttpVersion: string) => {
     case 'V2_0': {
       return { log: 'Using HTTP/2', curlHttpVersion: CurlHttpVersion.V2_0 };
     }
-    case 'v3': {
-      return { log: 'Using HTTP/3', curlHttpVersion: CurlHttpVersion.v3 };
-    }
+    case 'v3':
     case 'default': {
+      // This build has no HTTP/3 (the setting is hidden in the UI). Treat a stored 'v3' as the
+      // default version instead of passing CURL_HTTP_VERSION_3, which curl 8.x rejects when HTTP/3
+      // is not compiled in.
       return { log: 'Using default HTTP version' };
     }
     default: {

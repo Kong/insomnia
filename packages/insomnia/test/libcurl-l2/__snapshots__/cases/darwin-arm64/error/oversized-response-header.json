@@ -1,0 +1,11 @@
+{
+  "case": "error/oversized-response-header",
+  "facts": {
+    "codes": [
+      0
+    ],
+    "error": "Error: A value or data field grew larger than allowed",
+    "hits": 1,
+    "statusMessage": "Error"
+  }
+}

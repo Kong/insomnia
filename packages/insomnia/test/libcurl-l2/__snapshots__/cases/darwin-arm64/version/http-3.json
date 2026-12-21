@@ -1,0 +1,18 @@
+{
+  "case": "version/http-3",
+  "facts": {
+    "client": {
+      "codes": [
+        200
+      ],
+      "error": null,
+      "versions": [
+        "HTTP/1.1"
+      ]
+    },
+    "httpVersionLog": "Using default HTTP version",
+    "server": {
+      "alpn": "http/1.1"
+    }
+  }
+}
