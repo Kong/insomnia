@@ -1,16 +1,19 @@
 import { models, services } from 'insomnia-data';
 import { href, redirect } from 'react-router';
 
+import type { OrganizationData } from '~/common/organization';
 import { invariant } from '~/common/utils/invariant';
 import { migrateKonnectProjectsIfUnambiguous } from '~/konnect/migrate-konnect-organization';
 import { logout } from '~/ui/account/session';
 import { serverQueryClient } from '~/ui/context/app/server-data-context';
-import { accountServerDataQuery } from '~/ui/hooks/use-account-server-data';
+import { accountServerDataKey, accountServerDataQuery } from '~/ui/hooks/use-account-server-data';
 import {
   findMigrationTargetSpaceId,
+  getKonnectOrganizationEscapeRoute,
   migrateProjectsUnderOrganization,
   refreshKonnectAccess,
 } from '~/ui/organization-utils';
+import { getInitialRouteForOrganization } from '~/ui/utils/router';
 
 // Loads the organization list cache first: the persisted one when there is one, otherwise fetched,
 // since nothing could be picked without it; the organization layout refreshes it in the background
@@ -83,4 +86,53 @@ export async function enterOrganization(organizationId: string | undefined) {
     throw redirect(href('/auth/login'));
   }
   await prepareAccount(sessionId, accountId);
+}
+
+/**
+ * Where to land when entering the given organization (`/organization/:organizationId`): escapes a
+ * Konnect organization that just became invisible, otherwise picks the project — or, with
+ * `navigateToWorkspace`, the workspace — from local data. Never waits for the network: the
+ * organization's projects sync in the background once it is entered.
+ */
+export async function resolveOrganizationLandingRoute(
+  organizationId: string,
+  { navigateToWorkspace = false }: { navigateToWorkspace?: boolean } = {},
+) {
+  // Every "no reachable project in this organization" fallback lands here (deleting the last
+  // Konnect project one at a time, or the bulk Disconnect action) — this is where it's decided
+  // whether to land inside the organization normally or escape it because it just became invisible.
+  const escapeRoute = await getKonnectOrganizationEscapeRoute(organizationId);
+  return escapeRoute ?? (await getInitialRouteForOrganization({ organizationId, navigateToWorkspace }));
+}
+
+/**
+ * Where a signed-in user lands without a target organization (`/organization`): on launch, after
+ * signing in, and every other "take me somewhere sensible" entry. The account is already prepared
+ * by the organization layout's middleware (`enterOrganization`), so the organization list is loaded
+ * and the projects are where they belong.
+ */
+export async function resolveLandingRoute(accountId: string) {
+  // The organization list as last loaded into the shared query, which the organization layout keeps
+  // refreshing in the background.
+  const organizations =
+    serverQueryClient.getQueryData<OrganizationData>(accountServerDataKey(accountId))?.organizations ?? [];
+  invariant(organizations.length, 'Failed to fetch organizations. Check your network connection and try again.');
+
+  const specificOrgRedirectAfterAuthorize = window.localStorage.getItem('specificOrgRedirectAfterAuthorize');
+  if (specificOrgRedirectAfterAuthorize) {
+    window.localStorage.removeItem('specificOrgRedirectAfterAuthorize');
+    return resolveOrganizationLandingRoute(specificOrgRedirectAfterAuthorize);
+  }
+
+  let organizationId = organizations[0].id;
+  const lastVisitedOrganizationId = window.localStorage.getItem('lastVisitedOrganizationId');
+  // The Konnect organization is local-only, so it is never in the cached organization list.
+  const isKnownOrganization =
+    lastVisitedOrganizationId === models.organization.getKonnectOrganizationId(accountId) ||
+    organizations.some(o => o.id === lastVisitedOrganizationId);
+  if (lastVisitedOrganizationId && isKnownOrganization) {
+    organizationId = lastVisitedOrganizationId;
+  }
+
+  return resolveOrganizationLandingRoute(organizationId, { navigateToWorkspace: true });
 }
