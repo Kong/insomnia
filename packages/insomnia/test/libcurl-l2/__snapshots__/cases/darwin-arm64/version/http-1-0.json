@@ -1,0 +1,19 @@
+{
+  "case": "version/http-1-0",
+  "facts": {
+    "client": {
+      "codes": [
+        200
+      ],
+      "error": null,
+      "versions": [
+        "HTTP/1.1"
+      ]
+    },
+    "httpVersionLog": "Using HTTP 1.0",
+    "server": {
+      "httpVersion": "1.0",
+      "method": "GET"
+    }
+  }
+}

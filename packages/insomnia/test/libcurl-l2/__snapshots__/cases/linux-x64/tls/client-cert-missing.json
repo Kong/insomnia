@@ -1,0 +1,23 @@
+{
+  "case": "tls/client-cert-missing",
+  "facts": {
+    "client": {
+      "codes": [
+        0
+      ],
+      "errorClass": "handshake",
+      "statusMessage": "Error",
+      "versions": [
+        ""
+      ]
+    },
+    "server": {
+      "alpn": null,
+      "handshakeErrors": 1,
+      "httpHits": 0,
+      "peerCertCN": null,
+      "tlsClientError": "ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE",
+      "tlsProtocol": null
+    }
+  }
+}

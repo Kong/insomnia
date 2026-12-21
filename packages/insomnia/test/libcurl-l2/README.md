@@ -5,8 +5,8 @@ inside it). They exist for one moment: the curl 7.86 → 8.x upgrade. Before tha
 the current binary behaves; after it, the same cases must produce the same facts, and every
 difference is a line of review.
 
-Everything here runs the **real addon under Electron's ABI**, plain HTTP against a loopback server.
-No network, no TLS, no proxy.
+Everything here runs the **real addon under Electron's ABI**: plain HTTP, plus loopback TLS against a
+test CA generated at run time (no key material is committed). No network, no proxy.
 
 ## Running
 
@@ -43,10 +43,14 @@ test/libcurl-l2/
   cases/http.l2.ts             methods, bodies, uploads, redirects, path handling, headers, cookies
   cases/encoding.l2.ts         deflate / brotli / chained content-encoding decoding
   cases/errors.l2.ts           redirect limit and oversized-response-header failures
+  cases/tls.l2.ts              certificate validation, custom CA, mutual TLS (PKI generated per run)
+  cases/version.l2.ts          HTTP/1.0, HTTP/2 (ALPN, fallback, prior knowledge), HTTP/3 request
+  cases/socket.l2.ts           unix domain socket (excluded on Windows)
   cases/meta.l2.ts             platform/version metadata (one file per platform)
   fixtures/upload.txt          the 15-byte file used by the multipart and upload cases
   manifest.l2.ts               registry <-> snapshot tree consistency
-  helpers/                     loopback server, request builder, normalisation, mode gate
+  helpers/                     loopback server, TLS/h2 servers, runtime PKI (certs.ts), request builder,
+                               normalisation, mode gate
   __snapshots__/meta/<platform>.json          "this platform is recorded" flag + versions
   __snapshots__/cases/<platform>/<group>/<case>.json
 ```
@@ -74,7 +78,7 @@ Platforms are recorded from CI, because the baseline must describe the binary CI
    Until the workflow is merged into the default branch, the Actions UI's *Run workflow* button does
    not list it; `--ref` through the CLI (or the API) is the way to trigger it from a feature branch.
 2. Each job runs `npm run test:l2:author -w insomnia` and uploads
-   `l2-snapshots-<platform>` (one `meta/<platform>.json` plus one snapshot per registered case). A job
+   `l2-snapshots-<platform>` (one `meta/<platform>.json` plus one snapshot per runnable case). A job
    fails if anything other than a new file appears — authoring cannot rewrite.
 3. Download the artifacts, unzip each one into `/tmp/l2/<artifact-name>`, and merge with `rsync -a`.
    An artifact's root is the deepest directory its uploaded paths share, which here is
@@ -85,9 +89,9 @@ Platforms are recorded from CI, because the baseline must describe the binary CI
             packages/insomnia/test/libcurl-l2/__snapshots__/
    ```
    (`rsync`, not `cp -R`: the latter nests the directory on macOS.)
-4. Sanity-check: one meta file plus one snapshot per registered case (19 today),
-   `jq -r .platform` / `.abi` / `.curl` as expected, no CRLF
-   (`grep -c $'\r'` must be 0), and `git status` showing additions only.
+4. Sanity-check: one meta file plus one snapshot per _runnable_ case (31 today; 30 on `win32-x64`,
+   where `socket/unix` is excluded through `PLATFORM_SKIPS`), `jq -r .platform` / `.abi` / `.curl` as
+   expected, no CRLF (`grep -c $'\r'` must be 0), and `git status` showing additions only.
 5. Commit. The gate workflow then re-runs on that commit, this time comparing.
 
 If the platform turns out to be fully recorded already, the author job fails at the
@@ -109,8 +113,9 @@ A gate failure names the case and prints an `old → new` diff. Three outcomes a
   silently overwritten.
 - **A snapshot is missing** — the platform was never recorded, or a file was removed. Run the author
   workflow; do not hand-write the file.
-- **`manifest` complains** — the registry and the snapshot tree disagree (orphan, missing case, or
-  case files without a `meta` flag). Fix the tree, do not edit the registry to match a mistake.
+- **`manifest` complains** — the registry and the snapshot tree disagree: an orphan snapshot, a
+  registered case without a snapshot, case files without a `meta` flag, or a snapshot for a case that
+  is excluded on this platform. Fix the tree, do not edit the registry to match a mistake.
 
 ## Upgrade day (Electron)
 
@@ -134,8 +139,25 @@ baselines by itself. Re-record only if the curl or addon version changes.
 - **One platform per baseline.** A platform without `__snapshots__/meta/<platform>.json` is skipped
   with a warning; CI sets `L2_REQUIRE_BASELINE=1`, which turns that skip into a failure so the gap
   cannot last.
-- **No TLS or proxy coverage** yet; those need their own layer. `helpers/normalize.ts` grows a rule
-  only together with a selftest.
+- **No proxy coverage** yet. `helpers/normalize.ts` grows a rule only together with a selftest.
+- **TLS is loopback-only**: the suite trusts a CA it generates in a temporary directory at startup
+  (`helpers/certs.ts`, RSA-2048, 100-year validity), never the public store, and never talks to a real
+  host. Certificate _chain_ validation against real roots is therefore a blind spot, and the key material
+  is throwaway by construction: regenerating it changes bytes, never the recorded facts.
+- **TLS facts are reduced on purpose**: error text differs per backend (OpenSSL vs Schannel), so only an
+  error class is recorded, and `tlsProtocol` is whatever that backend negotiated. Recorded fact: all
+  three platforms (darwin-arm64, linux-x64, win32-x64) negotiate `TLSv1.3`, and `tls/client-cert-pem`
+  succeeds on `win32-x64` too (200, `peerCertCN: l2-client`). The backend notes here only matter for a
+  _new_ platform or a different addon build; `tls/client-cert-pem` asserts a decision rather than
+  success so such a build fails visibly in its snapshot instead of erroring out.
+- **Hostname mismatch is not a separate case**: the generated server certificate carries `IP:127.0.0.1`
+  and `DNS:localhost`; a certificate without an IP SAN produces exactly the same client facts as an
+  untrusted CA (`errorClass: 'verification'`), so it would add a certificate pair without adding a
+  signal.
+- **`V2_0` negotiates, it does not force**: a server without h2 ALPN falls back to HTTP/1.1 (see
+  `version/http-2-fallback`), so there is deliberately no "forcing h2 fails" case.
+- **HTTP/3 is request-only**: this build has no h3, and the case records the silent fallback to 1.1.
+- **Unix sockets are excluded on Windows** (`PLATFORM_SKIPS`): `listen(path)` creates a named pipe there.
 - **Loopback only.** Anything that needs a real remote endpoint belongs in the `@libcurl` e2e jobs.
 - **Normalisation is lossy by design**: ports, volatile headers, absolute paths and negotiated curl
   versions are masked. `normalize.selftest.l2.ts` pins each mask and its inverse.

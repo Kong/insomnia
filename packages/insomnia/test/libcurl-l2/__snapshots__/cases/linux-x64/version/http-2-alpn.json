@@ -1,0 +1,20 @@
+{
+  "case": "version/http-2-alpn",
+  "facts": {
+    "client": {
+      "codes": [
+        200
+      ],
+      "error": null,
+      "versions": [
+        "HTTP/2"
+      ]
+    },
+    "httpVersionLog": "Using HTTP/2",
+    "server": {
+      "alpn": "h2",
+      "httpHits": 1,
+      "httpVersion": "2.0"
+    }
+  }
+}

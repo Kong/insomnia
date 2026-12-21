@@ -1,0 +1,17 @@
+{
+  "case": "socket/unix",
+  "facts": {
+    "client": {
+      "bytesContent": 2,
+      "codes": [
+        200
+      ]
+    },
+    "server": {
+      "hits": 1,
+      "host": "localhost",
+      "method": "GET",
+      "path": "/unix"
+    }
+  }
+}
