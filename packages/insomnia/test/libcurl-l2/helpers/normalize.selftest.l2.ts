@@ -80,6 +80,24 @@ describe('normalizeError', () => {
     );
   });
 
+  it('masks Windows absolute paths, including UNC shares', () => {
+    expect(normalizeError('curl: (60) schannel: Cert file C:\\Users\\runner\\ca.pem rejected')).toBe(
+      'curl: (60) schannel: Cert file <path> rejected',
+    );
+    expect(normalizeError('unable to load client key: \\\\build\\share\\key.pem')).toBe(
+      'unable to load client key: <path>',
+    );
+  });
+
+  it('leaves the HTTP version and status codes alone', () => {
+    // The path rules are anchored to a token start on purpose: `HTTP/2` has a slash and `curl: (7)` has a
+    // colon, and neither is a path.
+    expect(normalizeError('HTTP/2 stream 0 was not closed cleanly: (0)')).toBe(
+      'HTTP/2 stream 0 was not closed cleanly: (0)',
+    );
+    expect(normalizeError('curl: (7) could not connect')).toBe('curl: (7) could not connect');
+  });
+
   it('is idempotent', () => {
     const once = normalizeError('peer 127.0.0.1:2048 said libcurl/8.10.1 from /tmp/x.pem');
 

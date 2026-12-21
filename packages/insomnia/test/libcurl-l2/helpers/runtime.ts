@@ -54,10 +54,11 @@ interface CurlLike {
 const addonRequire = createRequire(import.meta.url);
 
 const abiMismatchMessage = () =>
-  'The current runtime ABI does not match the addon asset (modules=' +
+  'The addon asset does not match this runtime ABI (modules=' +
   process.versions.modules +
-  '). Run the L2 layer as `ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron`; for the node ABI ' +
-  'run `npm run install-libcurl-node` first and restore with `npm run install-libcurl-electron`.';
+  '). L2 only runs on the Electron ABI: `ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron`. ' +
+  'Switching the addon to the node ABI (`npm run install-libcurl-node`) is not a substitute - restore ' +
+  'the Electron asset with `npm run install-libcurl-electron`.';
 
 const loadAddon = (): { Curl: CurlLike } => {
   try {
@@ -168,7 +169,29 @@ export const buildMeta = (): Record<string, unknown> => {
 
 // Fail fast, with a diagnosis a human can act on. Called from both the global setup (main process,
 // where `process.exit` is not intercepted) and the per-file setup (the worker's module graph).
+// The suite measures the binary the app ships, so only Electron's ABI counts. Reaching the addon through
+// the node ABI would work (a different asset can load there) and would then record baselines under the
+// wrong runtime, which `meta.l2.ts` would only notice after an author run had already written files.
+const assertElectronAbi = (): void => {
+  const kind = runtimeKind();
+
+  if (kind === 'electron-abi') {
+    return;
+  }
+
+  const howTo =
+    'Run it as `ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron` (what `npm run -w insomnia test:l2` does).';
+
+  throw new PreflightError(
+    kind === 'electron-main'
+      ? `L2 is running inside a full Electron process, where the addon cannot be driven headlessly. ${howTo}`
+      : `L2 is running on the node ABI (modules=${process.versions.modules}). ${howTo}`,
+  );
+};
+
 export const preflight = (): void => {
+  assertElectronAbi();
+
   const Curl = getCurl();
 
   if (!CURL_VERSION_RE.test(Curl.getVersion())) {

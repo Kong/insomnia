@@ -55,6 +55,11 @@ const VOLATILE_ERROR_FRAGMENTS: [RegExp, string][] = [
   // `//` so a URL survives: without that, `http://127.0.0.1:54321/gzip` became `http:<path>` and the
   // protocol/authority distinction was lost.
   [/(?:^|(?<=[\s(='"]))(?!\/\/)(?:[A-Za-z]:)?(?:\/[^\s:,'"()]+)+/gu, '<path>'],
+  // Windows absolute paths: a drive letter or a UNC prefix followed by backslash segments. Separate from
+  // the POSIX rule above, which requires a `/` - and would otherwise read `HTTP/2` as a path. The
+  // lookbehind keeps it anchored to a token start, so `curl: (7)` and `HTTP/2 ...` are untouched.
+  [/(?:^|(?<=[\s(='"]))[A-Za-z]:(?:\\[^\s:,'"()]+)+/gu, '<path>'],
+  [/(?:^|(?<=[\s(='"]))\\{2}[^\s:,'"()]+(?:\\[^\s:,'"()]+)+/gu, '<path>'],
   // A version negotiated or announced at runtime, not the one under test.
   [/libcurl\/\d+\.\d+\.\d+/gu, 'libcurl/<version>'],
 ];

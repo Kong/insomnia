@@ -12,8 +12,8 @@ import { caseSnapshotDir, hasPlatformBaseline, platformDir, shouldSkip } from '.
 //   otherwise sit there forever, comparing nothing.
 //
 // Two separate gates, because the checks mean different things on an unrecorded platform:
-// - orphans are always wrong, so the check only makes sense when the platform has been recorded
-//   (`skip`);
+// - orphans are always wrong, so that check runs wherever `skip` is false - including an author run,
+//   where a renamed case must not leave a stale file behind;
 // - a *missing* snapshot is expected while a platform is being authored, so that check additionally
 //   requires `hasPlatformBaseline()`. Relying on "the directory walk yields nothing, so it vacuously
 //   passes" would break the moment the first case file lands in the same run.
