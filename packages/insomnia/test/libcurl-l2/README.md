@@ -85,8 +85,8 @@ Platforms are recorded from CI, because the baseline must describe the binary CI
             packages/insomnia/test/libcurl-l2/__snapshots__/
    ```
    (`rsync`, not `cp -R`: the latter nests the directory on macOS.)
-4. Sanity-check: one meta file plus one snapshot per registered case (19 today), `jq -r
-.platform`/`.abi`/`.curl` as expected, no CRLF
+4. Sanity-check: one meta file plus one snapshot per registered case (19 today),
+   `jq -r .platform` / `.abi` / `.curl` as expected, no CRLF
    (`grep -c $'\r'` must be 0), and `git status` showing additions only.
 5. Commit. The gate workflow then re-runs on that commit, this time comparing.
 
