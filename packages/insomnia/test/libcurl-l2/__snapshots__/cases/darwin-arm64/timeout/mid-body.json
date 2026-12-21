@@ -1,0 +1,20 @@
+{
+  "case": "timeout/mid-body",
+  "facts": {
+    "codes": [
+      0
+    ],
+    "error": "Error: Timeout was reached",
+    "hasResponseBodyPath": false,
+    "patchKeys": [
+      "elapsedTime",
+      "error",
+      "statusMessage"
+    ],
+    "sawDataChunk": true,
+    "statusMessage": "Error",
+    "versions": [
+      ""
+    ]
+  }
+}

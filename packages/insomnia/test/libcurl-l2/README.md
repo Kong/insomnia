@@ -49,6 +49,7 @@ test/libcurl-l2/
   cases/socket.l2.ts           unix domain socket (excluded on Windows)
   cases/proxy.l2.ts            manual proxies: forwarding, CONNECT tunnelling, SOCKS5 (proxies are
                                defined inside the case file)
+  cases/timing.l2.ts           transfer timeouts and the timeline data cap (no wall-clock assertions)
   cases/meta.l2.ts             platform/version metadata (one file per platform)
   fixtures/upload.txt          the 15-byte file used by the multipart and upload cases
   manifest.l2.ts               registry <-> snapshot tree consistency
@@ -92,9 +93,10 @@ Platforms are recorded from CI, because the baseline must describe the binary CI
             packages/insomnia/test/libcurl-l2/__snapshots__/
    ```
    (`rsync`, not `cp -R`: the latter nests the directory on macOS.)
-4. Sanity-check: one meta file plus one snapshot per _runnable_ case (43 today; 42 on `win32-x64`,
-   where `socket/unix` is excluded through `PLATFORM_SKIPS`), `jq -r .platform` / `.abi` / `.curl` as
-   expected, no CRLF (`grep -c $'\r'` must be 0), and `git status` showing additions only.
+4. Sanity-check: one meta file plus one snapshot per _runnable_ case - 45 runnable cases today, so 46
+   files (45 on `win32-x64`, where `socket/unix` is excluded through `PLATFORM_SKIPS`), `jq -r .platform` /
+   `.abi` / `.curl` as expected, no CRLF (`grep -c $'\r'` must be 0), and `git status` showing additions
+   only.
 5. Commit. The gate workflow then re-runs on that commit, this time comparing.
 
 If the platform turns out to be fully recorded already, the author job fails at the
@@ -142,6 +144,15 @@ baselines by itself. Re-record only if the curl or addon version changes.
 - **One platform per baseline.** A platform without `__snapshots__/meta/<platform>.json` is skipped
   with a warning; CI sets `L2_REQUIRE_BASELINE=1`, which turns that skip into a failure so the gap
   cannot last.
+- **Cancellation is not covered**: `cancelCurlRequest()` closes the handle, but the pending request then
+  never settles (the `error` callback does not deliver a result and the handler entry is never removed).
+  A case would hang the suite, so this is tracked as a product issue rather than a test gap.
+- **No wall-clock assertions**: the timeout cases record the error constant, the patch key set and whether
+  a data chunk arrived — never a duration. The timeline is not snapshotted (its timeout message embeds
+  milliseconds and byte counts).
+- **Timeline cap granularity**: `timeline/data-out-cap` records how curl chunks the debug payload, so a
+  change in chunking shows up as drift: two 1024 B chunks give `(1024 B hidden)` with `dataOutEvents: 2`
+  instead of `(2 KB hidden)` with `1`, and a chunk below the cap flips `hidden` to `false`.
 - **Manual proxies only**: `httpProxy` / `httpsProxy` / `noProxy` and SOCKS5. `proxy/socks5-refused`
   pins the SOCKS5 _reply_ path: curl 7.86 reports a non-zero REP as "proxy handshake error"
   (`CURLE_PROXY`), not as a connection error. The system-proxy path
