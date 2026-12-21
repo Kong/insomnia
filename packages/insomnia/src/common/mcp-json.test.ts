@@ -37,4 +37,47 @@ describe('mcp-json', () => {
     expect(remote.url).toBe('https://mcp.example.com/mcp');
     expect(remote.headers).toEqual([{ name: 'Authorization', value: 'Bearer x' }]);
   });
+
+  it('infers or normalizes the transport type', () => {
+    const { entries, errors } = mcpJsonToInsomniaV5Yamls(
+      JSON.stringify({
+        servers: {
+          windsurf: { serverUrl: 'https://x/mcp' },
+          streamable: { type: 'Streamable-HTTP', url: 'https://y/mcp', description: 'desc' },
+          explicitStdio: { type: 'stdio', command: ' node ', args: ['a', 1] },
+        },
+      }),
+    );
+    expect(errors).toEqual([]);
+    const [windsurf, streamable, explicitStdio] = entries.map(e => parseYaml(e.yaml).mcpRequest);
+    expect(windsurf).toMatchObject({ transportType: 'streamable-http', url: 'https://x/mcp' });
+    expect(streamable).toMatchObject({ transportType: 'streamable-http', url: 'https://y/mcp' });
+    expect(explicitStdio).toMatchObject({ transportType: 'stdio', url: 'node a 1' });
+  });
+
+  it('reports why a server was skipped', () => {
+    const { entries, errors } = mcpJsonToInsomniaV5Yamls(
+      JSON.stringify({
+        mcpServers: {
+          notObject: 'x',
+          legacy: { type: 'sse', url: 'https://x/sse' },
+          ws: { type: 'websocket', url: 'wss://x' },
+          empty: {},
+          noCommand: { type: 'stdio' },
+          blankUrl: { url: '  ' },
+          badArgs: { command: 'node', args: 'a b' },
+        },
+      }),
+    );
+    expect(entries).toEqual([]);
+    expect(errors).toEqual([
+      { name: 'notObject', message: 'Server config must be an object' },
+      { name: 'legacy', message: 'SSE transport is not supported' },
+      { name: 'ws', message: 'Unsupported transport type "websocket"' },
+      { name: 'empty', message: 'Either "command" (stdio) or "url" (http) is required' },
+      { name: 'noCommand', message: '"command" is required for stdio' },
+      { name: 'blankUrl', message: '"url" is required for http' },
+      { name: 'badArgs', message: '"args" must be an array' },
+    ]);
+  });
 });

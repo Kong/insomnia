@@ -20,7 +20,7 @@ export interface KonnectPluginsState {
 
 class MissingKonnectAuthError extends Error {
   constructor() {
-    super('No Kong Konnect credential is configured.');
+    super('No Kong API Gateway credential is configured.');
     this.name = 'MissingKonnectAuthError';
   }
 }

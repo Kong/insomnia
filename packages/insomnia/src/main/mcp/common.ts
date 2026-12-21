@@ -29,6 +29,7 @@ import {
   unsupportedMethodPrefix,
 } from '~/common/mcp-utils';
 import { generateId } from '~/common/misc';
+import { redactHeaders } from '~/common/network/sensitive-names';
 import { redactConfidentialText, redactDeep } from '~/common/network/sensitive-value-collector';
 import { invariant } from '~/common/utils/invariant';
 import { convertHarRequestKeepingMask, encodeUrlKeepingMask } from '~/common/utils/url/confidential-mask';
@@ -521,6 +522,7 @@ export const buildMcpRequestCurl = async (options: {
  * Only a response (no `method`) to a client request has one. Server requests and notifications are left out:
  * which HTTP response stream carried them is unknown, and their ids are numbered by the server, so they
  * could match an unrelated client request. Attached to the event so they persist with the event log.
+ * Like the outgoing request headers, the value of a sensitive header is masked before it is logged.
  */
 export const getIncomingMessageHttpInfo = (
   context: ConnectionContext,
@@ -539,7 +541,7 @@ export const getIncomingMessageHttpInfo = (
   }
   return {
     summary: `${exchange.statusCode ?? ''} ${exchange.statusMessage ?? ''}`.trim(),
-    headers: exchange.responseHeaders,
+    headers: redactHeaders(exchange.responseHeaders),
   };
 };
 

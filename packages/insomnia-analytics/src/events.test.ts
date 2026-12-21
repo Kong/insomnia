@@ -8,6 +8,10 @@ describe('events', () => {
     expect(AnalyticsEvent.unitTestRun).toBe('Ran Individual Unit Test');
     expect(AnalyticsEvent.installPlugin).toBe('Plugin Installed');
     expect(AnalyticsEvent.skillCopyPromptClicked).toBe('Skill Copy Prompt Clicked');
+    expect(AnalyticsEvent.environmentVariableMarkedConfidential).toBe('Environment Variable Marked Confidential');
+    expect(AnalyticsEvent.exportOpenApiSpecClicked).toBe('Export OpenAPI Spec Clicked');
+    expect(AnalyticsEvent.gitChangeStaged).toBe('Git Change Staged');
+    expect(AnalyticsEvent.externalFileChangeDetected).toBe('External File Change Detected');
   });
 
   it('InsoEvent prefixes with inso_', () => {

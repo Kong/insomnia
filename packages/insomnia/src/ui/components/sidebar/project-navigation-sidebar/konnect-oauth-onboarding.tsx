@@ -29,7 +29,7 @@ export const KonnectOAuthOnboarding = ({ triggerElement, onDismiss }: KonnectOAu
       ref={popoverRef}
       className="fixed z-50 w-72 rounded-md border border-solid border-(--hl-md) bg-(--color-bg) p-4 shadow-lg"
       role="dialog"
-      aria-label="Konnect OAuth onboarding"
+      aria-label="Kong API Gateway OAuth onboarding"
     >
       <div className="flex items-start justify-between gap-3">
         <h3 className="text-sm font-semibold text-(--color-font)">Sign in with Kong API Gateway is here</h3>

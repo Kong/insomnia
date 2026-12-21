@@ -4,7 +4,8 @@ import { href } from 'react-router';
 
 import { createFetcherLoadHook } from '~/ui/utils/router';
 
-export async function clientLoader() {
+// Repositories connected to a local Git project in any of the account's organizations, keyed by URI.
+export async function getAllConnectedGitRepos() {
   const { accountId } = await services.userSession.get();
   const organizations = JSON.parse(localStorage.getItem(`${accountId}:spaces`) || '[]') as Organization[];
   const allProjects = await services.project.listByOrganizationIds(organizations.map(o => o.id));
@@ -28,6 +29,10 @@ export async function clientLoader() {
     }),
   );
   return gitRepoURIInfoMap;
+}
+
+export async function clientLoader() {
+  return getAllConnectedGitRepos();
 }
 
 export const useAllConnectedReposLoaderFetcher = createFetcherLoadHook(

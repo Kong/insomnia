@@ -135,9 +135,9 @@ test.describe('Konnect plugin info', () => {
 
   async function openPluginsTab(page: Page, insomnia: InsomniaApp, expectLoaded = true) {
     await page.getByRole('button', { name: 'Organizations' }).click();
-    await page.getByRole('option', { name: 'Control Planes' }).click();
+    await page.getByRole('option', { name: 'Kong API Gateway' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -164,10 +164,10 @@ test.describe('Konnect plugin info', () => {
     if (!expectLoaded) {
       return;
     }
-    await expect.soft(page.getByText('Konnect plugins')).toBeVisible();
+    await expect.soft(page.getByText('Kong API Gateway plugins')).toBeVisible();
     await tabs.getByRole('tab', { name: 'Docs' }).click();
     await tabs.getByRole('tab', { name: 'Plugins' }).click();
-    await expect.soft(page.getByText('Konnect plugins')).toBeVisible();
+    await expect.soft(page.getByText('Kong API Gateway plugins')).toBeVisible();
   }
 
   test.beforeEach(async ({ request }) => {
@@ -191,10 +191,10 @@ test.describe('Konnect plugin info', () => {
       }
     });
     await page.getByRole('button', { name: 'Organizations' }).click();
-    await page.getByRole('option', { name: 'Control Planes' }).click();
+    await page.getByRole('option', { name: 'Kong API Gateway' }).click();
 
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -221,7 +221,7 @@ test.describe('Konnect plugin info', () => {
     await dismissKonnectOnboarding(page);
     await pluginsTab.click();
 
-    await expect.soft(page.getByText('Konnect plugins')).toBeVisible();
+    await expect.soft(page.getByText('Kong API Gateway plugins')).toBeVisible();
     await expect.soft(page.getByText('key-auth', { exact: true })).toHaveCount(2);
     await expect.soft(page.getByText('rate-limiting', { exact: true })).toBeVisible();
     await expect.soft(page.getByText('cors', { exact: true })).toBeVisible();
@@ -236,7 +236,7 @@ test.describe('Konnect plugin info', () => {
 
     await page.getByRole('tablist', { name: 'Request pane tabs' }).getByRole('tab', { name: 'Docs' }).click();
     await pluginsTab.click();
-    await expect.soft(page.getByText('Konnect plugins')).toBeVisible();
+    await expect.soft(page.getByText('Kong API Gateway plugins')).toBeVisible();
     expect.soft(pluginRequests).toHaveLength(1);
     expect.soft(availablePluginRequests).toHaveLength(1);
 
@@ -248,9 +248,9 @@ test.describe('Konnect plugin info', () => {
   test('shows the Plugins tab for a synced gRPC request', async ({ page, insomnia }) => {
     test.setTimeout(90_000);
     await page.getByRole('button', { name: 'Organizations' }).click();
-    await page.getByRole('option', { name: 'Control Planes' }).click();
+    await page.getByRole('option', { name: 'Kong API Gateway' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -276,7 +276,7 @@ test.describe('Konnect plugin info', () => {
     await dismissKonnectOnboarding(page);
     await pluginsTab.click();
 
-    await expect.soft(page.getByText('Konnect plugins')).toBeVisible();
+    await expect.soft(page.getByText('Kong API Gateway plugins')).toBeVisible();
     await expect.soft(page.getByText('key-auth', { exact: true })).toHaveCount(2);
     await expect.soft(page.getByText('Route', { exact: true })).toBeVisible();
   });
@@ -284,9 +284,9 @@ test.describe('Konnect plugin info', () => {
   test('shows the Plugins tab for a synced WebSocket request', async ({ page, insomnia }) => {
     test.setTimeout(90_000);
     await page.getByRole('button', { name: 'Organizations' }).click();
-    await page.getByRole('option', { name: 'Control Planes' }).click();
+    await page.getByRole('option', { name: 'Kong API Gateway' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -312,9 +312,139 @@ test.describe('Konnect plugin info', () => {
     await dismissKonnectOnboarding(page);
     await pluginsTab.click();
 
-    await expect.soft(page.getByText('Konnect plugins')).toBeVisible();
+    await expect.soft(page.getByText('Kong API Gateway plugins')).toBeVisible();
     await expect.soft(page.getByText('key-auth', { exact: true })).toHaveCount(2);
     await expect.soft(page.getByText('Route', { exact: true })).toBeVisible();
+  });
+
+  test('shows ACL evidence from a Konnect WebSocket handshake in the plugins pane', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    // Environments without an OS credential store show a blocking first-run notice.
+    await page.addLocatorHandler(
+      page.getByRole('dialog', { name: 'The local encryption key is not available' }),
+      async () => page.getByTestId('field-encryption-continue').click(),
+    );
+    const wsPluginsRoute = { ...wsRoute, id: 'route-ws-plugins-e2e', name: 'ws-plugins', paths: ['/ws-plugins'] };
+    const wsAclRoute = { ...wsRoute, id: 'route-ws-acl-e2e', name: 'ws-acl-denied', paths: ['/ws-acl-denied'] };
+    await setKonnectFixtures(request, {
+      controlPlanes: [{ ...controlPlane, proxy_urls: [{ host: '127.0.0.1', port: 4010, protocol: 'http' }] }],
+      routes: [...fixtures.routes, wsPluginsRoute, wsAclRoute],
+    });
+
+    await page.getByRole('button', { name: 'Organizations' }).click();
+    await page.getByRole('option', { name: 'Kong API Gateway' }).click();
+    await page.getByRole('button', { name: 'Configure' }).click();
+    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
+    await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
+    await page.getByRole('button', { name: 'Connect & Sync' }).click();
+
+    await expect.soft(page.getByTestId('project-node-E2E Control Plane')).toBeVisible({ timeout: 30_000 });
+    await dismissKonnectOnboarding(page);
+    await page.getByTestId('project-node-E2E Control Plane').click();
+    await page.getByTestId('workspace-node-flights-svc').click();
+    await page
+      .getByLabel('Expand flights-svc')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+    await page
+      .getByLabel('Expand ws-plugins')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+
+    const pane = page.getByTestId('konnect-plugins-pane');
+
+    // This stub handshake carries rate-limit and CORS headers Kong cannot emit on ws;
+    // the pane must ignore plugins that do not run on the protocol.
+    const pluginsRequestRow = page.getByTestId('request-node-/ws-plugins').first();
+    await expect.soft(pluginsRequestRow).toBeVisible();
+    await pluginsRequestRow.click();
+    await dismissKonnectOnboarding(page);
+    await expect.soft(page.getByText('ws://127.0.0.1:4010/ws-plugins')).toBeVisible();
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect.soft(page.getByText('101 Switching Protocols')).toBeVisible({ timeout: 30_000 });
+    await expect.soft(pane).toBeHidden();
+    await page.getByRole('button', { name: 'Disconnect' }).click();
+
+    // Kong's acl plugin rejects the upgrade with an HTTP 403 and the invariant message.
+    await page
+      .getByLabel('Expand ws-acl-denied')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+    const aclRequestRow = page.getByTestId('request-node-/ws-acl-denied').first();
+    await expect.soft(aclRequestRow).toBeVisible();
+    await aclRequestRow.click();
+    await expect.soft(page.getByText('ws://127.0.0.1:4010/ws-acl-denied')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect.soft(page.getByText('403 Forbidden')).toBeVisible({ timeout: 30_000 });
+    await expect.soft(pane).toBeVisible();
+    await expect.soft(pane.getByText('Access restricted: You cannot consume this service (HTTP 403)')).toBeVisible();
+    await pane.getByRole('button', { name: 'inferred' }).focus();
+    await expect.soft(page.getByRole('tooltip')).toContainText('Inferred from the response status and body.');
+  });
+
+  test('shows plugin evidence from a Konnect gRPC call in the plugins pane', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    // Environments without an OS credential store show a blocking first-run notice.
+    await page.addLocatorHandler(
+      page.getByRole('dialog', { name: 'The local encryption key is not available' }),
+      async () => page.getByTestId('field-encryption-continue').click(),
+    );
+    const grpcPluginsRoute = {
+      ...grpcRoute,
+      id: 'route-grpc-plugins-e2e',
+      name: 'grpc-plugins',
+      paths: ['/routeguide.RouteGuide/GetFeature'],
+      headers: { 'x-smoke-acl': ['1'] },
+    };
+    await setKonnectFixtures(request, {
+      controlPlanes: [{ ...controlPlane, proxy_urls: [{ host: 'localhost', port: 50_051, protocol: 'grpc' }] }],
+      routes: [...fixtures.routes, grpcPluginsRoute],
+    });
+
+    await page.getByRole('button', { name: 'Organizations' }).click();
+    await page.getByRole('option', { name: 'Kong API Gateway' }).click();
+    await page.getByRole('button', { name: 'Configure' }).click();
+    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
+    await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
+    await page.getByRole('button', { name: 'Connect & Sync' }).click();
+
+    await expect.soft(page.getByTestId('project-node-E2E Control Plane')).toBeVisible({ timeout: 30_000 });
+    await dismissKonnectOnboarding(page);
+    await page.getByTestId('project-node-E2E Control Plane').click();
+    await page.getByTestId('workspace-node-flights-svc').click();
+    await page
+      .getByLabel('Expand flights-svc')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+    await page
+      .getByLabel('Expand grpc-plugins')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+
+    const requestRow = page.getByTestId('request-node-/routeguide.RouteGuide/GetFeature').first();
+    await expect.soft(requestRow).toBeVisible();
+    await requestRow.click();
+    await dismissKonnectOnboarding(page);
+
+    // Load the method from server reflection before sending.
+    await page.getByTestId('button-server-reflection').click();
+    await page.getByRole('button', { name: 'Send' }).click();
+    // The rejected call opens the app error dialog, which makes the rest of the app inert until
+    // it is dismissed; the pane assertions and the tooltip below need the app interactive again.
+    const errorDialog = page.getByRole('dialog').filter({ hasText: 'PERMISSION_DENIED' });
+    await expect.soft(errorDialog).toBeVisible();
+    await errorDialog.getByRole('button', { name: 'Ok' }).click();
+
+    const pane = page.getByTestId('konnect-plugins-pane');
+    await expect.soft(pane).toBeVisible({ timeout: 30_000 });
+    await expect.soft(pane.getByText('16 of 20 left this minute')).toBeVisible();
+    await expect.soft(pane.getByText('Allows: https://app.example.com')).toBeVisible();
+    await expect
+      .soft(pane.getByText('Access restricted: PermissionDenied (gRPC status 7)'))
+      .toBeVisible();
+    await pane.getByRole('button', { name: 'inferred' }).nth(2).focus();
+    await expect.soft(page.getByRole('tooltip')).toContainText('Inferred from the gRPC status and trailers.');
   });
 
   test('keeps cached plugins when a refresh fails', async ({ page, request, insomnia }) => {
@@ -379,6 +509,136 @@ test.describe('Konnect plugin info', () => {
     await expect.soft(page.getByText('No plugins apply to this request.')).toBeVisible();
   });
 
+  test('shows rate limit quota from the last response in the plugins pane', async ({ page, request }) => {
+    test.setTimeout(120_000);
+    // Environments without an OS credential store show a blocking first-run notice.
+    await page.addLocatorHandler(
+      page.getByRole('dialog', { name: 'The local encryption key is not available' }),
+      async () => page.getByTestId('field-encryption-continue').click(),
+    );
+    const corsMismatchRoute = {
+      ...route,
+      id: 'route-cors-mismatch-e2e',
+      name: 'flights-cors-mismatch',
+      paths: ['/flights-cors-mismatch'],
+    };
+    const aclDeniedRoute = {
+      ...route,
+      id: 'route-acl-denied-e2e',
+      name: 'flights-acl-denied',
+      paths: ['/flights-acl-denied'],
+    };
+    const plainRoute = { ...route, id: 'route-plain-e2e', name: 'flights-plain', paths: ['/flights-plain'] };
+    await setKonnectFixtures(request, {
+      controlPlanes: [{ ...controlPlane, proxy_urls: [{ host: '127.0.0.1', port: 4010, protocol: 'http' }] }],
+      routes: [...fixtures.routes, corsMismatchRoute, aclDeniedRoute, plainRoute],
+      plugins: [
+        plugin({
+          id: 'plugin-service-rate-limit',
+          name: 'rate-limiting',
+          service: { id: 'svc-e2e' },
+          config: { minute: 999 },
+        }),
+      ],
+    });
+
+    await page.getByRole('button', { name: 'Organizations' }).click();
+    await page.getByRole('option', { name: 'Kong API Gateway' }).click();
+    await page.getByRole('button', { name: 'Configure' }).click();
+    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
+    await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
+    await page.getByRole('button', { name: 'Connect & Sync' }).click();
+
+    await expect.soft(page.getByTestId('project-node-E2E Control Plane')).toBeVisible({ timeout: 30_000 });
+    await dismissKonnectOnboarding(page);
+    await page.getByTestId('project-node-E2E Control Plane').click();
+    await page.getByTestId('workspace-node-flights-svc').click();
+    await page
+      .getByLabel('Expand flights-svc')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+    await page
+      .getByLabel('Expand flights-collection')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+
+    const requestRow = page.getByTestId('request-node-/flights').first();
+    await expect.soft(requestRow).toBeVisible();
+    await requestRow.click();
+    await dismissKonnectOnboarding(page);
+
+    await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
+
+    const pane = page.getByTestId('konnect-plugins-pane');
+    await expect.soft(page.getByText('200 OK')).toBeVisible({ timeout: 30_000 });
+    await expect.soft(pane).toBeVisible({ timeout: 30_000 });
+    await expect.soft(pane.getByText('16 of 20 left this minute')).toBeVisible();
+    await expect.soft(pane.getByText('Allows: https://app.example.com, credentials')).toBeVisible();
+    // The configured limit is 999; a config-derived number would fail here.
+    await expect.soft(pane.getByText(/999/)).toBeHidden();
+    await pane.getByRole('button', { name: 'inferred' }).first().hover();
+    await expect.soft(page.getByText('Inferred from the response headers.')).toBeVisible();
+    await pane.getByRole('button', { name: 'inferred' }).nth(1).hover();
+    await expect.soft(page.getByText('Access-Control-Allow-Origin')).toBeVisible();
+    await expect.soft(page.getByText('Supported plugin:')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Hide Plugins' }).click();
+    await expect.soft(pane).toBeHidden();
+    await expect.soft(page.getByRole('button', { name: 'Show Plugins' })).toBeVisible();
+    const storedPreference = await page.evaluate(() => window.localStorage.getItem('konnect-plugins-pane-hidden'));
+    expect.soft(storedPreference).toBe('true');
+
+    await page.getByRole('button', { name: 'Show Plugins' }).click();
+    await expect.soft(pane).toBeVisible();
+
+    await page
+      .getByLabel('Expand flights-cors-mismatch')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+    const corsMismatchRequestRow = page.getByTestId('request-node-/flights-cors-mismatch').first();
+    await expect.soft(corsMismatchRequestRow).toBeVisible();
+    await corsMismatchRequestRow.click();
+    await expect.soft(page.getByText('http://127.0.0.1:4010/flights-cors-mismatch')).toBeVisible();
+    await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
+
+    await expect.soft(page.getByText('200 OK')).toBeVisible({ timeout: 30_000 });
+    await expect.soft(pane).toBeVisible();
+    await expect.soft(pane.getByText('Origin not matched (no Access-Control-Allow-Origin returned)')).toBeVisible();
+    await expect.soft(pane.getByText('Rate Limiting')).toBeHidden();
+
+    await page
+      .getByLabel('Expand flights-acl-denied')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+    const aclDeniedRequestRow = page.getByTestId('request-node-/flights-acl-denied').first();
+    await expect.soft(aclDeniedRequestRow).toBeVisible();
+    await aclDeniedRequestRow.click();
+    await expect.soft(page.getByText('http://127.0.0.1:4010/flights-acl-denied')).toBeVisible();
+    await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
+
+    await expect.soft(page.getByText('403 Forbidden')).toBeVisible({ timeout: 30_000 });
+    await expect.soft(pane).toBeVisible();
+    await expect.soft(pane.getByText('Access restricted: You cannot consume this service (HTTP 403)')).toBeVisible();
+    await pane.getByRole('button', { name: 'inferred' }).hover();
+    await expect.soft(page.getByText('Inferred from the response status and body.')).toBeVisible();
+    await expect.soft(page.getByText('HTTP 403 status')).toBeVisible();
+
+    await page
+      .getByLabel('Expand flights-plain')
+      .click({ timeout: 1000 })
+      .catch(() => {});
+    const plainRequestRow = page.getByTestId('request-node-/flights-plain').first();
+    await expect.soft(plainRequestRow).toBeVisible();
+    await plainRequestRow.click();
+    await expect.soft(page.getByText('http://127.0.0.1:4010/flights-plain')).toBeVisible();
+    await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
+
+    await expect.soft(page.getByText('200 OK')).toBeVisible({ timeout: 30_000 });
+    await expect.soft(pane).toBeHidden();
+    await expect.soft(page.getByRole('button', { name: /^Show Plugins$/ })).toBeHidden();
+    await expect.soft(page.getByRole('button', { name: /^Hide Plugins$/ })).toBeHidden();
+  });
+
   test('hides the Plugins tab for a non-Konnect project', async ({ page, insomnia }) => {
     test.setTimeout(60_000);
     await insomnia.projectPage.createProject('Non-Konnect Project');
@@ -392,21 +652,21 @@ test.describe('Konnect plugin info', () => {
   });
 });
 
-test.describe('Control Planes organization', () => {
+test.describe('Kong API Gateway organization', () => {
   test('shows intro card without a PAT, configure it, then sync', async ({ page }) => {
     await page.getByRole('button', { name: 'Organizations' }).click();
-    await page.getByRole('option', { name: 'Control Planes' }).click();
+    await page.getByRole('option', { name: 'Kong API Gateway' }).click();
     await expect.soft(page.getByText('Auto-sync your gateway service routes')).toBeVisible();
 
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Konnect Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
     await expect.soft(page.getByRole('heading', { name: 'Kong API Gateway settings' })).toBeHidden();
 
     // The Sync button and settings gear are both available even with zero projects synced yet.
-    await expect.soft(page.getByRole('button', { name: 'Sync Konnect' })).toBeVisible();
-    await expect.soft(page.getByRole('button', { name: 'Konnect settings' })).toBeVisible();
+    await expect.soft(page.getByRole('button', { name: 'Sync Kong API Gateway' })).toBeVisible();
+    await expect.soft(page.getByRole('button', { name: 'Kong API Gateway settings' })).toBeVisible();
     // The Konnect organization never offers manual project creation.
     await expect.soft(page.getByRole('button', { name: 'Create new Project' })).toBeHidden();
   });
@@ -422,10 +682,10 @@ test.describe('Control Planes organization', () => {
       await request.post('http://127.0.0.1:4010/v1/test-utils/user/entitlements', { data: {} });
     });
 
-    test('hides the Control Planes organization', async ({ page }) => {
+    test('hides the Kong API Gateway organization', async ({ page }) => {
       await page.reload({ waitUntil: 'networkidle' });
       await page.getByRole('button', { name: 'Organizations' }).click();
-      await expect.soft(page.getByRole('option', { name: 'Control Planes' })).toBeHidden();
+      await expect.soft(page.getByRole('option', { name: 'Kong API Gateway' })).toBeHidden();
     });
   });
 });
