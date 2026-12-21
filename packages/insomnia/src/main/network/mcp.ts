@@ -72,6 +72,7 @@ import type {
   McpNotificationEventWithoutBase,
   OpenMcpClientConnectionOptions,
   OpenMcpHTTPClientConnectionOptions,
+  OpenMcpStdioClientConnectionOptions,
 } from '~/main/mcp/types';
 
 import { ipcMainHandle, ipcMainOn } from '../ipc/electron';
@@ -222,6 +223,12 @@ export const isOpenMcpHTTPClientConnectionOptions = (
   return options.transportType === models.mcpRequest.TRANSPORT_TYPES.HTTP;
 };
 
+export const isOpenMcpStdioClientConnectionOptions = (
+  options: OpenMcpClientConnectionOptions,
+): options is OpenMcpStdioClientConnectionOptions => {
+  return options.transportType === models.mcpRequest.TRANSPORT_TYPES.STDIO;
+};
+
 const createTransportAndConnect = async (context: ConnectionContext, mcpClient: Client) => {
   let transport: StdioClientTransport | StreamableHTTPClientTransport;
   // Wrap the transport to log messages and errors, must be called before connecting the transport
@@ -245,7 +252,7 @@ const createTransportAndConnect = async (context: ConnectionContext, mcpClient: 
 
   const { options: connectionOptions } = context;
 
-  if (!isOpenMcpHTTPClientConnectionOptions(connectionOptions)) {
+  if (isOpenMcpStdioClientConnectionOptions(connectionOptions)) {
     transport = await createStdioTransport(context, connectionOptions);
     wrapTransport();
     await mcpClient.connect(transport);
@@ -285,7 +292,27 @@ const createTransportAndConnect = async (context: ConnectionContext, mcpClient: 
   }
 };
 
+// The grant modal lives in the renderer, so enforce the persisted grant here before spawning a process
+const assertStdioAccessGranted = async (requestId: string) => {
+  const mcpRequest = await services.mcpRequest.getById(requestId);
+  invariant(mcpRequest, 'MCP Request not found');
+  // Check mcpStdioAccess for the request itself first
+  if (mcpRequest.mcpStdioAccess) {
+    return;
+  }
+  // Check mcpStdioAccess from project
+  const workspace = await services.workspace.getById(mcpRequest.parentId);
+  const project = workspace ? await services.project.getById(workspace.parentId) : null;
+  if (!project?.mcpStdioAccess) {
+    throw new Error('STDIO access has not been granted for this MCP client');
+  }
+};
+
 const openMcpClientConnection = async (options: OpenMcpClientConnectionOptions) => {
+  if (isOpenMcpStdioClientConnectionOptions(options)) {
+    await assertStdioAccessGranted(options.requestId);
+  }
+
   const activeContext = getReadyActiveMcpConnectionContext(options.requestId);
   if (activeContext) {
     closeMcpConnection(activeContext);
