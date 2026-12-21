@@ -8,8 +8,8 @@ import { CDN_INVALIDATION_TTL } from '~/common/constants';
 import { useClearVaultKeyFetcher } from '~/routes/auth.clear-vault-key';
 import { useWorkspaceLoaderData } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
 import { useInsomniaSyncDataActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.insomnia-sync.sync-data';
-import { useOrganizationSyncProjectsActionFetcher } from '~/routes/organization.$organizationId.sync-projects';
 import uiEventBus, { CLOUD_SYNC_FILE_CHANGE } from '~/ui/event-bus';
+import { useSyncProjects } from '~/ui/hooks/data/use-project-sync';
 import { avatarImageCache } from '~/ui/hooks/image-cache';
 import { useInvalidateAccountData } from '~/ui/hooks/use-account-server-data';
 import { useActiveProject } from '~/ui/hooks/use-active-project';
@@ -101,7 +101,7 @@ export const InsomniaEventStreamProvider: FC<PropsWithChildren> = ({ children })
   const [presence, setPresence] = useState<UserPresence[]>([]);
   const invalidateAccountData = useInvalidateAccountData();
   const invalidateStorageRule = useInvalidateOrganizationStorageRule();
-  const { submit: syncProjectsSubmit } = useOrganizationSyncProjectsActionFetcher();
+  const { mutate: syncProjects } = useSyncProjects();
   const { submit: syncDataSubmit } = useInsomniaSyncDataActionFetcher();
   const { submit: clearVaultKeySubmit } = useClearVaultKeyFetcher();
 
@@ -193,9 +193,7 @@ export const InsomniaEventStreamProvider: FC<PropsWithChildren> = ({ children })
             ) {
               invalidateStorageRule(event.team);
             } else if (event.type === 'TeamProjectChanged' && event.team === organizationId) {
-              syncProjectsSubmit({
-                organizationId,
-              });
+              syncProjects(organizationId);
             } else if (
               event.type === 'FileDeleted' &&
               event.team === organizationId &&
@@ -259,7 +257,7 @@ export const InsomniaEventStreamProvider: FC<PropsWithChildren> = ({ children })
     revalidate,
     syncDataSubmit,
     invalidateAccountData,
-    syncProjectsSubmit,
+    syncProjects,
     invalidateStorageRule,
     userSession.accountId,
     userSession.id,

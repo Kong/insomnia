@@ -8,10 +8,6 @@ import { HAS_SEEN_ONBOARDING_KEY } from '~/common/constants';
 import { CURRENT_MIGRATION_VERSION } from '~/sync/git/git-migration-version';
 import { getKonnectOrganizationEscapeRoute } from '~/ui/organization-utils';
 
-export const enum AsyncTask {
-  SyncProjects,
-}
-
 const getMatchParams = (location: string) => {
   const workspaceMatch = matchPath(
     {
@@ -153,13 +149,7 @@ export const getInitialEntry = async () => {
         ? await getKonnectOrganizationEscapeRoute(organizationId)
         : null;
 
-      return {
-        pathname: escapeRoute ?? (await getInitialRouteForOrganization({ organizationId, navigateToWorkspace: true })),
-        state: {
-          // async task need to execute when first entry
-          asyncTaskList: [AsyncTask.SyncProjects],
-        },
-      };
+      return escapeRoute ?? (await getInitialRouteForOrganization({ organizationId, navigateToWorkspace: true }));
     }
 
     if (hasUserLoggedInBefore) {
