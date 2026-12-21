@@ -1,0 +1,10 @@
+{
+  "case": "http/cookies",
+  "facts": {
+    "cookieHeaderSorted": [
+      "c1=v1",
+      "jar=v2"
+    ],
+    "hits": 1
+  }
+}

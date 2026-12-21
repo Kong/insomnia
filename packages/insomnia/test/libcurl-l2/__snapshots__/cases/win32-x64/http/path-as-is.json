@@ -1,0 +1,9 @@
+{
+  "case": "http/path-as-is",
+  "facts": {
+    "serverPaths": [
+      "/b//c/d",
+      "/a/../b//c/./d"
+    ]
+  }
+}

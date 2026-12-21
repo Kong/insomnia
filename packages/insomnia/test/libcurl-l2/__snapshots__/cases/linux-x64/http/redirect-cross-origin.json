@@ -1,0 +1,14 @@
+{
+  "case": "http/redirect-cross-origin",
+  "facts": {
+    "altAuthorization": null,
+    "altCustomHeader": "keep",
+    "altHits": 1,
+    "altMethod": "GET",
+    "codes": [
+      302,
+      200
+    ],
+    "effectiveUrl": "http://127.0.0.1:{port:alt}/final"
+  }
+}
