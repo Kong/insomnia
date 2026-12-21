@@ -157,6 +157,11 @@ baselines by itself. Re-record only if the curl or addon version changes.
 - **`V2_0` negotiates, it does not force**: a server without h2 ALPN falls back to HTTP/1.1 (see
   `version/http-2-fallback`), so there is deliberately no "forcing h2 fails" case.
 - **HTTP/3 is request-only**: this build has no h3, and the case records the silent fallback to 1.1.
+- **`pfx` client certificates are not covered**: `tls/client-cert-pem` sends a PEM pair through `cert`+
+  `key`. The addon's `pfx` + `passphrase` branch needs a password-protected PKCS#12 bundle, which the
+  fixture does not generate yet, so a regression there would only surface in production.
+- **`V1_1` is not a separate case**: the default request already negotiates HTTP/1.1 against these
+  servers (`version/http-1-0` forces `V1_0`), so an explicit `V1_1` case would record the same facts.
 - **Unix sockets are excluded on Windows** (`PLATFORM_SKIPS`): `listen(path)` creates a named pipe there.
 - **Loopback only.** Anything that needs a real remote endpoint belongs in the `@libcurl` e2e jobs.
 - **Normalisation is lossy by design**: ports, volatile headers, absolute paths and negotiated curl

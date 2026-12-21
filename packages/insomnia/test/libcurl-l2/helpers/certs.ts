@@ -59,7 +59,17 @@ const validity = () => {
 };
 
 // Serial numbers only have to be unique within this throwaway PKI.
-const serialNumber = () => randomBytes(8).toString('hex');
+// RFC 5280 wants a positive serial, and a DER integer whose top bit is set reads as negative: half of
+// the raw random values would be serials like `-7f…` (OpenSSL prints them that way, and stricter Windows
+// backends reject them). Clearing the top bit - and never returning zero - keeps it positive.
+const serialNumber = () => {
+  const bytes = randomBytes(8);
+  bytes[0] &= 0x7f;
+  if (bytes[0] === 0) {
+    bytes[0] = 1;
+  }
+  return bytes.toString('hex');
+};
 
 // forge's typings expose `setExtensions(exts: any[])`, so the shape is spelled out here.
 interface CertificateExtension {

@@ -56,9 +56,9 @@ const clientFacts = (output: CurlRequestOutput): ClientSide => ({
   errorClass: tlsErrorClass(output.patch.error),
 });
 
-// `tlsClientError` is included only by `tls/client-cert-missing`, the one case that expects the handshake
-// to fail at the TLS layer; on the other cases it would carry Node's parsing noise (e.g. an alert being
-// read as a bad packet).
+// `tlsClientError` is read only by `tls/client-cert-missing`. `tls/untrusted-rejected` also fails in the
+// handshake, but there the alert is what curl reports; on this side Node adds parsing noise (e.g. an
+// alert read as a bad packet), which must not reach a snapshot.
 const serverFacts = (server: TlsFixture) => ({
   httpHits: server.facts.httpHits,
   handshakeErrors: server.facts.handshakeErrors,
@@ -66,6 +66,21 @@ const serverFacts = (server: TlsFixture) => ({
   alpn: server.facts.alpn,
   peerCertCN: server.facts.peerCertCN,
 });
+
+// The server records its own facts asynchronously: `secureConnection` / `tlsClientError` can land after
+// curl already gave up, so reading `server.facts` straight after `send()` occasionally sees none of them.
+// Poll with a bound rather than assuming, and fail loudly if the server never saw the attempt.
+const waitForServerAttempt = async (server: TlsFixture, timeoutMs = 2000) => {
+  const deadline = Date.now() + timeoutMs;
+
+  while (server.facts.httpHits + server.facts.handshakeErrors < 1) {
+    if (Date.now() >= deadline) {
+      throw new Error(`the server saw neither a request nor a handshake within ${timeoutMs}ms`);
+    }
+
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+};
 
 describe('l2 tls cases', () => {
   it.skipIf(skip)('tls/untrusted-rejected', async () => {
@@ -75,6 +90,7 @@ describe('l2 tls cases', () => {
       const output = await send(server.url('/secure'));
 
       expect(output.patch.error).toBeTruthy();
+      await waitForServerAttempt(server);
 
       const facts = {
         case: assertRegistered('tls/untrusted-rejected'),
@@ -164,6 +180,7 @@ describe('l2 tls cases', () => {
       // `<= 1` rather than `=== 1`: this only guards against counting the same failure twice; a backend
       // that rejects before Node's TLS layer runs can legitimately report 0.
       expect(server.facts.handshakeErrors).toBeLessThanOrEqual(1);
+      await waitForServerAttempt(server);
 
       const facts = {
         case: assertRegistered('tls/client-cert-missing'),

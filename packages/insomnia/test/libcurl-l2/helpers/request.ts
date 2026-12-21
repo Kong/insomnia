@@ -62,8 +62,9 @@ interface RequestLike {
   suppressUserAgent: boolean;
 }
 
-// TLS material is passed as files: production reads the same way (`CAINFO_BLOB`, `SSLCERT`, `SSLKEY`),
-// and the paths must live inside `settings.dataFolders` or `isPathAllowed` rejects them. Only the fields
+// TLS material is passed as files: production reads the same way (`CAINFO_BLOB`, `SSLCERT`, `SSLKEY`).
+// The certificate and key paths go through `isPathAllowed`, so they must live inside
+// `settings.dataFolders`; the CA path is read with `insecureReadFile` and is not checked. Only the fields
 // the curl setup actually reads are accepted; the persisted model carries much more.
 export interface TlsOverrides {
   // `Partial` because a case supplies the files it actually uses (a PEM cert/key pair, without pfx).

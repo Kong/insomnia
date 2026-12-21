@@ -9,7 +9,7 @@ import type { TLSSocket } from 'node:tls';
 // 1. the facts come from Node's side of the connection (`getProtocol`, `alpnProtocol`, peer CN), not
 //    from parsing curl output, so they are stable across curl builds and TLS backends;
 // 2. an HTTP/2 session has to be destroyed on teardown. Without it vitest hangs until the test
-//    timeout (reproduced while probing), because the session keeps the event loop alive.
+//    timeout, because the session keeps the event loop alive.
 
 interface TlsFacts {
   httpHits: number;
