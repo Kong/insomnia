@@ -26,10 +26,10 @@ export const NoProjectView: FC<Props> = ({ storageRules }) => {
       <div className="flex h-full w-full flex-col items-center gap-3 pt-[15%] text-center text-(--color-font)">
         <span className="text-xl font-semibold">No control planes synced yet</span>
         <span className="max-w-md text-(--hl)">
-          Projects here mirror your Konnect control planes.
+          Projects here mirror your Kong API Gateway control planes.
           {settings.hasKonnectPat || hasKonnectOAuth
-            ? ' Sync from Konnect to pull them in.'
-            : ' Connect to Konnect from the sidebar to get started.'}
+            ? ' Sync from Kong API Gateway to pull them in.'
+            : ' Connect to Kong API Gateway from the sidebar to get started.'}
         </span>
       </div>
     );

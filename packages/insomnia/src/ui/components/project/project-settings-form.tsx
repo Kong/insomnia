@@ -157,6 +157,20 @@ export const ProjectSettingsForm: FC<Props> = ({
     }
   }, [onSuccessUpdate, updateProjectFetcher.data]);
 
+  // A failed scan (e.g. repo blocked by the org's git policy) is shown in the form's error area, on the form view,
+  // rather than falling through to the "no Insomnia files found" results view.
+  useEffect(() => {
+    if (initCloneGitRepositoryFetcher.state !== 'idle') {
+      setError(null);
+      return;
+    }
+    const scanData = initCloneGitRepositoryFetcher.data;
+    if (scanData && 'errors' in scanData && scanData.errors?.length) {
+      setError(scanData.errors.join(' '));
+      setActiveView('project');
+    }
+  }, [initCloneGitRepositoryFetcher.data, initCloneGitRepositoryFetcher.state, setActiveView]);
+
   useEffect(() => {
     if (updateProjectFetcher.state === 'idle' && updateProjectFetcher.data && updateProjectFetcher.data?.error) {
       setError(updateProjectFetcher.data.error);
@@ -463,7 +477,7 @@ export const ProjectSettingsForm: FC<Props> = ({
                 <div className="flex h-7.5 items-center rounded-sm border border-(--hl-sm) px-2 opacity-75">
                   <div className="flex items-center gap-2">
                     <Icon icon="laptop" />
-                    <span>Synced from Konnect</span>
+                    <span>Synced from Kong API Gateway</span>
                   </div>
                 </div>
               </div>

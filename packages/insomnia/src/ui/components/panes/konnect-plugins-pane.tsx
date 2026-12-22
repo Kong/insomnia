@@ -20,17 +20,17 @@ export const KonnectPluginsPane = ({
 }) => {
   return (
     <section
-      aria-label="Konnect plugins on this route"
+      aria-label="Kong API Gateway plugins on this route"
       className="flex max-h-[150px] shrink-0 flex-col border-t border-solid border-(--hl-md)"
       data-testid="konnect-plugins-pane"
     >
       <div className="flex shrink-0 items-center justify-between px-3 py-1.5">
         <div className="flex items-center gap-1.5">
           <KongLogo width="1em" height="1em" />
-          <h3 className="text-xs font-bold tracking-wider text-(--hl) uppercase">Konnect plugins on this route</h3>
+          <h3 className="text-xs font-bold tracking-wider text-(--hl) uppercase">Kong API Gateway plugins on this route</h3>
         </div>
         <Button
-          aria-label="Hide Konnect plugins"
+          aria-label="Hide Kong API Gateway plugins"
           className="rounded-xs px-1 text-(--hl) hover:bg-(--hl-xs) hover:text-(--color-font)"
           onPress={onHide}
         >

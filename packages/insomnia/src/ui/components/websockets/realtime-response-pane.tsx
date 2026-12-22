@@ -46,7 +46,9 @@ import { ResponseHistoryDropdown } from '../dropdowns/response-history-dropdown'
 import { ErrorBoundary } from '../error-boundary';
 import { Icon } from '../icon';
 import { MarkdownPreview } from '../markdown-preview';
+import { McpCallList, McpCallView, type McpEventsViewMode, McpEventsViewSwitch } from '../mcp/calls-view';
 import { McpEventView } from '../mcp/event-view';
+import { getEventStatuses, type McpCall, pairMcpCalls } from '../mcp/mcp-calls';
 import { McpNotificationTab } from '../mcp/mcp-notification-tab';
 import { KonnectPluginsPane } from '../panes/konnect-plugins-pane';
 import { Pane, PaneHeader } from '../panes/pane';
@@ -236,6 +238,8 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
   const [clearEventsBefore, setClearEventsBefore] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [eventType, setEventType] = useState<CurlEvent['type']>();
+  const [mcpViewMode, setMcpViewMode] = useState<McpEventsViewMode>('stream');
+  const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
   const isConnected = readyState === 'connected';
 
   const protocol = useMemo(() => {
@@ -281,7 +285,7 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
     if (models.socketIOResponse.isSocketIOResponse(response)) {
       return <SocketIOEventView event={selectedEvent as SocketIOEvent} key={selectedEvent._id} />;
     } else if (models.mcpResponse.isMcpResponse(response)) {
-      return <McpEventView event={selectedEvent as McpEvent} key={selectedEvent._id} />;
+      return <McpEventView event={selectedEvent as McpEvent} key={selectedEvent._id} status={eventStatuses.get(selectedEvent._id)} />;
     }
 
     return <EventView event={selectedEvent as WebSocketEvent} key={selectedEvent._id} />;
@@ -336,7 +340,26 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
     }
   }, [events, autoSelectLatestEvent]);
 
+  // Pair on the unfiltered events, then keep a call when either its request or response matches the
+  // event type / search filters, so a match on one side doesn't split the pair
+  const calls = useMemo(() => {
+    if (protocol !== 'mcp') {
+      return [];
+    }
+    const matchedIds = new Set(events.map(event => event._id));
+    const visibleEvents = (allEvents as McpEvent[]).filter(
+      event => !clearEventsBefore || event.timestamp > clearEventsBefore,
+    );
+    return pairMcpCalls(visibleEvents).filter(
+      call => matchedIds.has(call.request._id) || (call.response && matchedIds.has(call.response._id)),
+    );
+  }, [allEvents, clearEventsBefore, events, protocol]);
+  const eventStatuses = useMemo(() => getEventStatuses(calls), [calls]);
+  const selectedCall: McpCall | undefined = calls.find(call => call.id === selectedCallId);
+  const isCallsMode = protocol === 'mcp' && mcpViewMode === 'calls';
+
   useEffect(() => {
+    setSelectedCallId(null);
     setSelectedEvent(null);
     setSearchQuery('');
     setClearEventsBefore(null);
@@ -500,6 +523,7 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
                       gap: 'var(--padding-sm)',
                     }}
                   >
+                    {protocol === 'mcp' && <McpEventsViewSwitch value={mcpViewMode} onChange={setMcpViewMode} />}
                     <select
                       disabled={protocol === 'curl'}
                       onChange={e => setEventType(e.currentTarget.value as CurlEvent['type'])}
@@ -510,7 +534,6 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
                       <option value="close">Close</option>
                       <option value="error">Error</option>
                     </select>
-
                     <SearchField
                       aria-label="Events filter"
                       className="group relative w-full flex-1"
@@ -541,7 +564,14 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
                     </Button>
                   </div>
 
-                  {Boolean(events?.length) && (
+                  {isCallsMode && Boolean(calls.length) && (
+                    <McpCallList
+                      calls={calls}
+                      selectionId={selectedCall?.id}
+                      onSelect={call => setSelectedCallId(id => (id === call.id ? null : call.id))}
+                    />
+                  )}
+                  {!isCallsMode && Boolean(events?.length) && (
                     <EventLogView
                       events={events}
                       onSelect={handleSelection}
@@ -561,7 +591,17 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
                     isMcpResponse
                   />
                 ) : null}
-                {selectedEvent && (
+                {isCallsMode && selectedCall && (
+                  <>
+                    <PanelResizeHandle className={'h-px w-full bg-(--hl-md)'} />
+                    <Panel minSize={10} defaultSize={85}>
+                      <div className="h-full flex-1">
+                        <McpCallView call={selectedCall} key={selectedCall.id} />
+                      </div>
+                    </Panel>
+                  </>
+                )}
+                {!isCallsMode && selectedEvent && (
                   <>
                     <PanelResizeHandle className={'h-px w-full bg-(--hl-md)'} />
                     <Panel minSize={10} defaultSize={models.mcpResponse.isMcpResponse(response) ? 85 : 60}>
