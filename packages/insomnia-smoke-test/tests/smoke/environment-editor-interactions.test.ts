@@ -25,6 +25,11 @@ interface EnvironmentMatcher {
   data?: Record<string, unknown>;
 }
 
+const getRenderedEnvironmentModified = (page: Page) =>
+  page
+    .getByTestId('workspace-environments-editor')
+    .evaluate(element => element.dataset.environmentModified ?? '');
+
 // Waiting for Close to be enabled alone can pass before the fetcher renders its submitting
 // state. Instead wait for the edit to reach the database, then for the editor to render the
 // same persisted revision so the revalidated route data has reached the UI.
@@ -75,15 +80,7 @@ const waitForPersistedEnvironment = async (page: Page, environmentName: string, 
       { timeout: 10_000 },
     )
     .toBe(true);
-  await expect
-    .poll(
-      () =>
-        page
-          .getByTestId('workspace-environments-editor')
-          .evaluate(element => element.dataset.environmentModified ?? ''),
-      { timeout: 10_000 },
-    )
-    .toBe(String(persistedModified));
+  await expect.poll(() => getRenderedEnvironmentModified(page), { timeout: 10_000 }).toBe(String(persistedModified));
 };
 
 test.describe('Environment Editor', () => {
@@ -202,7 +199,12 @@ test.describe('Environment Editor', () => {
     // silently clobber the row (e.g. editing a still-blank row's value before its name
     // commit has round-tripped discards the name).
     // disable the first row and verify the opacity change
+    const modifiedBeforeDisable = await getRenderedEnvironmentModified(page);
     await page.getByRole('button', { name: 'Disable Row' }).first().click();
+    await expect
+      .poll(() => getRenderedEnvironmentModified(page), { timeout: 10_000 })
+      .not.toBe(modifiedBeforeDisable);
+    await waitForSync();
     let firstRow = kvTable.getByRole('option').first();
     await expect.soft(firstRow).toHaveCSS('opacity', '0.4');
 
