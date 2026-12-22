@@ -10,7 +10,7 @@
         "HTTP/1.1"
       ]
     },
-    "httpVersionLog": "Using HTTP/3",
+    "httpVersionLog": "Using default HTTP version",
     "server": {
       "alpn": "http/1.1"
     }
