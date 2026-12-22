@@ -65,9 +65,10 @@ async function runProjectSync(organizationId: string): Promise<ProjectSyncResult
 }
 
 /**
- * The project sync of one organization as a query, shared by every component that reads it: the
- * organization layout, and the empty project view, which waits for it before deciding between the
- * empty form and a project. Its result does not go stale by itself and is kept for the session;
+ * The project sync of one organization as a query, shared by everything that reads it: the
+ * organization layout; the organization landing, which waits for it when the organization has no
+ * local projects yet (`syncProjectsIfOrganizationIsEmpty`); and the empty project view, which waits
+ * for a run still in flight before deciding between the empty form and a project. Its result does not go stale by itself and is kept for the session;
  * signing out reloads the renderer, so the next session syncs again. A failed run is not retried by
  * itself, not even when a component mounts again: the sync indicator offers the retry.
  *

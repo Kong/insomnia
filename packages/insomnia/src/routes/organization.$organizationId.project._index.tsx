@@ -14,8 +14,9 @@ import { useDBQuery, useServerQuery } from '~/ui/hooks/use-query';
  * `organization.$organizationId.project` layout, which stays mounted when the first project
  * appears and this route hands over to `project.$projectId`.
  *
- * Landing does not wait for the organization's project sync, so an organization whose projects are
- * not in the database yet lands here. It waits for the first sync of the session before deciding:
+ * The organization landing waits for the project sync of an organization with no local projects
+ * (`syncProjectsIfOrganizationIsEmpty`), so this view is usually reached once it is done. When the
+ * view is opened while the first sync of the session still runs, it waits for it before deciding:
  * the sync may bring projects in, or create the "Drafts" project of the account's first landing.
  *
  * Leaves once the cached organization data has projects: the project sync, or a

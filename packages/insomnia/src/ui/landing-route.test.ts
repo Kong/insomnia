@@ -2,6 +2,10 @@ import type * as InsomniaApi from 'insomnia-api';
 import type * as InsomniaData from 'insomnia-data';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const { runProjectSync } = vi.hoisted(() => ({
+  runProjectSync: vi.fn<(organizationId: string) => Promise<{ initialProjectId?: string }>>(),
+}));
+
 vi.mock('insomnia-data', async importOriginal => {
   const actual = await importOriginal<typeof InsomniaData>();
   return {
@@ -10,6 +14,7 @@ vi.mock('insomnia-data', async importOriginal => {
       ...actual.services,
       userSession: { ...actual.services.userSession, get: vi.fn() },
       organization: { ...actual.services.organization, list: vi.fn() },
+      project: { ...actual.services.project, count: vi.fn(), getById: vi.fn() },
     },
   };
 });
@@ -20,6 +25,14 @@ vi.mock('insomnia-api', async importOriginal => ({
 }));
 vi.mock('~/konnect/migrate-konnect-organization', () => ({ migrateKonnectProjectsIfUnambiguous: vi.fn() }));
 vi.mock('~/ui/account/session', () => ({ logout: vi.fn() }));
+vi.mock('~/ui/hooks/data/use-project-sync', () => ({
+  organizationProjectSyncQuery: (organizationId: string) => ({
+    queryKey: ['project-sync', organizationId],
+    queryFn: () => runProjectSync(organizationId),
+    staleTime: Infinity,
+    retry: false,
+  }),
+}));
 vi.mock('~/ui/organization-utils', () => ({
   findMigrationTargetSpaceId: vi.fn(() => 'org_target'),
   getKonnectOrganizationEscapeRoute: vi.fn(),
@@ -46,7 +59,13 @@ import {
 } from '~/ui/organization-utils';
 import { getInitialRouteForOrganization } from '~/ui/utils/router';
 
-import { enterOrganization, prepareAccount, resolveLandingRoute, resolveOrganizationLandingRoute } from './landing-route';
+import {
+  enterOrganization,
+  prepareAccount,
+  resolveLandingRoute,
+  resolveOrganizationLandingRoute,
+  syncProjectsIfOrganizationIsEmpty,
+} from './landing-route';
 
 const ACCOUNT_ID = 'acct_1';
 const ORGANIZATION_ID = 'org_1';
@@ -292,5 +311,75 @@ describe('resolveOrganizationLandingRoute', () => {
 
     expect(await resolveOrganizationLandingRoute(KONNECT_ORGANIZATION_ID)).toBe(`/organization/${ORGANIZATION_ID}`);
     expect(getInitialRouteForOrganization).not.toHaveBeenCalled();
+  });
+});
+
+describe('syncProjectsIfOrganizationIsEmpty', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.mocked(services.project.count).mockResolvedValue(0);
+    runProjectSync.mockResolvedValue({});
+  });
+
+  afterEach(() => {
+    serverQueryClient.clear();
+    vi.clearAllMocks();
+    vi.restoreAllMocks();
+  });
+
+  it('lands right away when the organization has local projects', async () => {
+    vi.mocked(services.project.count).mockResolvedValue(2);
+
+    expect(await syncProjectsIfOrganizationIsEmpty(ORGANIZATION_ID)).toBeUndefined();
+    expect(services.project.count).toHaveBeenCalledWith({ parentId: ORGANIZATION_ID });
+    expect(runProjectSync).not.toHaveBeenCalled();
+  });
+
+  it('waits for the project sync when the organization has no local projects', async () => {
+    let finishSync = () => {};
+    runProjectSync.mockReturnValue(
+      new Promise(resolve => {
+        finishSync = () => resolve({});
+      }),
+    );
+
+    let settled = false;
+    const landing = syncProjectsIfOrganizationIsEmpty(ORGANIZATION_ID).then(() => {
+      settled = true;
+    });
+    await vi.waitFor(() => expect(runProjectSync).toHaveBeenCalledWith(ORGANIZATION_ID));
+    expect(settled).toBe(false);
+
+    finishSync();
+    await landing;
+    expect(settled).toBe(true);
+  });
+
+  it('shares a sync that already ran in this session', async () => {
+    await serverQueryClient.fetchQuery({ queryKey: ['project-sync', ORGANIZATION_ID], queryFn: async () => ({}) });
+
+    await syncProjectsIfOrganizationIsEmpty(ORGANIZATION_ID);
+
+    expect(runProjectSync).not.toHaveBeenCalled();
+  });
+
+  it('returns the Drafts project the sync created for the first landing', async () => {
+    runProjectSync.mockResolvedValue({ initialProjectId: 'proj_drafts' });
+    vi.mocked(services.project.getById).mockResolvedValue({ _id: 'proj_drafts', parentId: ORGANIZATION_ID } as any);
+
+    expect(await syncProjectsIfOrganizationIsEmpty(ORGANIZATION_ID)).toBe('proj_drafts');
+  });
+
+  it('ignores a Drafts project that is gone since the sync created it', async () => {
+    runProjectSync.mockResolvedValue({ initialProjectId: 'proj_drafts' });
+    vi.mocked(services.project.getById).mockResolvedValue(null as any);
+
+    expect(await syncProjectsIfOrganizationIsEmpty(ORGANIZATION_ID)).toBeUndefined();
+  });
+
+  it('does not hold up landing when the sync fails', async () => {
+    runProjectSync.mockRejectedValue(new Error('network'));
+
+    expect(await syncProjectsIfOrganizationIsEmpty(ORGANIZATION_ID)).toBeUndefined();
   });
 });
