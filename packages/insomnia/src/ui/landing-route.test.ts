@@ -229,6 +229,7 @@ describe('enterOrganization', () => {
 describe('resolveLandingRoute', () => {
   beforeEach(() => {
     vi.mocked(getKonnectOrganizationEscapeRoute).mockResolvedValue(null);
+    vi.mocked(services.project.count).mockResolvedValue(1);
     serverQueryClient.setQueryData(accountServerDataKey(ACCOUNT_ID), { organizations: ORGANIZATIONS });
     stubLocalStorage({});
   });
@@ -292,7 +293,12 @@ describe('resolveLandingRoute', () => {
 });
 
 describe('resolveOrganizationLandingRoute', () => {
+  beforeEach(() => {
+    vi.mocked(services.project.count).mockResolvedValue(1);
+  });
+
   afterEach(() => {
+    serverQueryClient.clear();
     vi.clearAllMocks();
   });
 
@@ -310,6 +316,28 @@ describe('resolveOrganizationLandingRoute', () => {
     vi.mocked(getKonnectOrganizationEscapeRoute).mockResolvedValue(`/organization/${ORGANIZATION_ID}`);
 
     expect(await resolveOrganizationLandingRoute(KONNECT_ORGANIZATION_ID)).toBe(`/organization/${ORGANIZATION_ID}`);
+    expect(getInitialRouteForOrganization).not.toHaveBeenCalled();
+  });
+
+  it('lands on the projects an empty organization synced in', async () => {
+    vi.mocked(getKonnectOrganizationEscapeRoute).mockResolvedValue(null);
+    vi.mocked(services.project.count).mockResolvedValue(0);
+    runProjectSync.mockResolvedValue({});
+
+    expect(await resolveOrganizationLandingRoute(ORGANIZATION_ID)).toBe(`/organization/${ORGANIZATION_ID}/project`);
+    expect(runProjectSync).toHaveBeenCalledWith(ORGANIZATION_ID);
+    expect(getInitialRouteForOrganization).toHaveBeenCalled();
+  });
+
+  it('opens the Drafts project the sync of an empty organization created', async () => {
+    vi.mocked(getKonnectOrganizationEscapeRoute).mockResolvedValue(null);
+    vi.mocked(services.project.count).mockResolvedValue(0);
+    runProjectSync.mockResolvedValue({ initialProjectId: 'proj_drafts' });
+    vi.mocked(services.project.getById).mockResolvedValue({ _id: 'proj_drafts', parentId: ORGANIZATION_ID } as any);
+
+    expect(await resolveOrganizationLandingRoute(ORGANIZATION_ID, { navigateToWorkspace: true })).toBe(
+      `/organization/${ORGANIZATION_ID}/project/proj_drafts?isExpanded=true`,
+    );
     expect(getInitialRouteForOrganization).not.toHaveBeenCalled();
   });
 });

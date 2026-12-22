@@ -92,8 +92,9 @@ export async function enterOrganization(organizationId: string | undefined) {
 /**
  * Where to land when entering the given organization (`/organization/:organizationId`): escapes a
  * Konnect organization that just became invisible, otherwise picks the project — or, with
- * `navigateToWorkspace`, the workspace — from local data. Never waits for the network: the
- * organization's projects sync in the background once it is entered.
+ * `navigateToWorkspace`, the workspace — from local data. Waits for the network only when the
+ * organization has no local projects yet (`syncProjectsIfOrganizationIsEmpty`); otherwise its
+ * projects sync in the background once it is entered.
  */
 export async function resolveOrganizationLandingRoute(
   organizationId: string,
@@ -103,7 +104,15 @@ export async function resolveOrganizationLandingRoute(
   // Konnect project one at a time, or the bulk Disconnect action) — this is where it's decided
   // whether to land inside the organization normally or escape it because it just became invisible.
   const escapeRoute = await getKonnectOrganizationEscapeRoute(organizationId);
-  return escapeRoute ?? (await getInitialRouteForOrganization({ organizationId, navigateToWorkspace }));
+  if (escapeRoute) {
+    return escapeRoute;
+  }
+
+  const initialProjectId = await syncProjectsIfOrganizationIsEmpty(organizationId);
+  if (initialProjectId) {
+    return `${href('/organization/:organizationId/project/:projectId', { organizationId, projectId: initialProjectId })}?isExpanded=true`;
+  }
+  return getInitialRouteForOrganization({ organizationId, navigateToWorkspace });
 }
 
 /**

@@ -5,8 +5,9 @@ import { resolveOrganizationLandingRoute } from '~/ui/landing-route';
 import type { Route } from './+types/organization.$organizationId._index';
 
 // Lands from the projects already in the database: the organization layout syncs the team projects
-// in the background (`useOrganizationProjectSync`), and the empty project view waits for that sync
-// before showing the empty form.
+// in the background (`useOrganizationProjectSync`). Only an organization without local projects
+// waits for that sync first.
 export async function clientLoader({ params }: Route.ClientLoaderArgs) {
-  return redirect(await resolveOrganizationLandingRoute(params.organizationId));
+  const { organizationId } = params;
+  return redirect(await resolveOrganizationLandingRoute(organizationId));
 }
