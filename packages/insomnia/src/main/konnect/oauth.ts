@@ -559,14 +559,20 @@ async function _getOrRefreshAccessToken(
         await forgetStoredClient();
       }
       const existingOAuthToken = await services.oAuth2Token.getByParentId(organizationId);
-      // In case any in-flight login refreshes are happening, only clear the refresh token if it matches the one that was rejected.
-      if (existingOAuthToken && existingOAuthToken.refreshToken === token.refreshToken) {
-        // Clear the refresh token from the stored OAuth token since it has been rejected.
-        await services.oAuth2Token.update(existingOAuthToken, {
-          ...existingOAuthToken,
-          refreshToken: '',
-        });
+      if (!existingOAuthToken) {
+        // Signed out while the refresh was in flight: do not open a browser sign in.
+        return null;
       }
+      if (existingOAuthToken.refreshToken !== token.refreshToken) {
+        // A concurrent sign in already stored a newer token: use it instead of signing in again.
+        // Its refresh token differs from the rejected one, so this recursion cannot loop on the same token.
+        return _getOrRefreshAccessToken(existingOAuthToken, rejectedToken);
+      }
+      // Clear the refresh token from the stored OAuth token since it has been rejected.
+      await services.oAuth2Token.update(existingOAuthToken, {
+        ...existingOAuthToken,
+        refreshToken: '',
+      });
       // The refresh token is no longer valid: re-run the browser authorization flow, which overwrites the stored token.
       // Keep the stale token until login succeeds so that OAuth stays "configured"
       await performLogin(organizationId);

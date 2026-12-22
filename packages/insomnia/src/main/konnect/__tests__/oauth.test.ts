@@ -612,6 +612,19 @@ describe('getOrRefreshAccessToken', () => {
     expect(stored?.refreshToken).toBe('');
   });
 
+  it('keeps a refresh token stored by a concurrent sign in when the refresh is rejected', async () => {
+    seedClient();
+    await seedToken({ accessToken: 'old', refreshToken: 'rejected', expiresAt: Date.now() - 1000 });
+    const stale = (await services.oAuth2Token.getByParentId(ORG_ID))!;
+    await seedToken({ accessToken: 'new', refreshToken: 'newer', expiresAt: Date.now() + 3_600_000 });
+    routes[discoveryDocument.token_endpoint] = () => ({ status: 400, body: { error: 'invalid_grant' } });
+    const respond = vi.fn(() => new Error('Canceled by user.'));
+    browser.respond = respond;
+    await expect(getOrRefreshAccessToken(stale)).resolves.toMatchObject({ accessToken: 'new' });
+    expect(respond).not.toHaveBeenCalled();
+    expect((await services.oAuth2Token.getByParentId(ORG_ID))?.refreshToken).toBe('newer');
+  });
+
   it('keeps the token and throws on a transient failure', async () => {
     seedClient();
     await seedToken({ accessToken: 'old', refreshToken: 'refresh-1', expiresAt: Date.now() - 1000 });
