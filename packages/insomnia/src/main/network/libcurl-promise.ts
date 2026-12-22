@@ -103,12 +103,53 @@ const cancelCurlRequestHandlers: Record<string, () => void> = {};
 export const cancelCurlRequest = (id: string) => cancelCurlRequestHandlers[id]?.();
 export const curlRequest = (options: CurlRequestOptions) =>
   new Promise<CurlRequestOutput>(async resolve => {
+    let settled = false;
+    let activeCurl: Curl | undefined;
+    let responseBodyWriteStream: fs.WriteStream | undefined;
+    let responseBodyPath: string | undefined;
+    let requestBodyPath: string | undefined;
+    let requestFileDescriptor: number | undefined;
+    let isMultipart = false;
+    let debugTimeline: ResponseTimelineEntry[] = [];
+
+    const closeRequestBody = () => {
+      if (requestFileDescriptor !== undefined) {
+        closeReadFunction(isMultipart, requestFileDescriptor, requestBodyPath);
+        requestFileDescriptor = undefined;
+      }
+    };
+
+    const finish = async (
+      output: CurlRequestOutput | (() => Promise<CurlRequestOutput>),
+      removeResponseFile = false,
+    ) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      delete cancelCurlRequestHandlers[options.requestId];
+      closeRequestBody();
+      if (activeCurl?.isOpen) {
+        activeCurl.close();
+      }
+      if (responseBodyWriteStream) {
+        if (!responseBodyWriteStream.writableEnded) {
+          responseBodyWriteStream.end();
+        }
+        await waitForStreamToFinish(responseBodyWriteStream);
+      }
+      if (removeResponseFile && responseBodyPath) {
+        await fs.promises.unlink(responseBodyPath).catch(() => {});
+      }
+      resolve(typeof output === 'function' ? await output() : output);
+    };
+
     try {
       const userdataDirectory = process.env.INSOMNIA_DATA_PATH || electron.app.getPath('userData');
       const responsesDir = path.join(userdataDirectory, 'responses');
       // TODO: remove this check, its only used for network.test.ts
       await fs.promises.mkdir(responsesDir, { recursive: true });
-      const responseBodyPath = path.join(responsesDir, uuidv4() + '.response');
+      responseBodyPath = path.join(responsesDir, uuidv4() + '.response');
 
       const {
         requestId,
@@ -125,7 +166,7 @@ export const curlRequest = (options: CurlRequestOptions) =>
       invariant(!finalUrl.startsWith('file://'), 'Local file URIs are not supported');
       const caCert = caCertficatePath && (await insecureReadFile(caCertficatePath));
 
-      const { curl, debugTimeline } = await createConfiguredCurlInstance({
+      const configured = await createConfiguredCurlInstance({
         req: { ...req, url: finalUrl },
         settings,
         caCert,
@@ -133,6 +174,9 @@ export const curlRequest = (options: CurlRequestOptions) =>
         socketPath,
         noDecompress,
       });
+      const curl = configured.curl;
+      activeCurl = curl;
+      debugTimeline = configured.debugTimeline;
       const { method, body } = req;
       // Only set CURLOPT_CUSTOMREQUEST if not HEAD or GET.
       // See https://curl.haxx.se/libcurl/c/CURLOPT_CUSTOMREQUEST.html
@@ -147,10 +191,9 @@ export const curlRequest = (options: CurlRequestOptions) =>
         curl.setOpt(Curl.option.CUSTOMREQUEST, method);
       }
 
-      const requestBodyPath = await parseRequestBodyPath(body, settings);
+      requestBodyPath = await parseRequestBodyPath(body, settings);
       const requestBody = parseRequestBody({ body, method });
-      const isMultipart = body.mimeType === CONTENT_TYPE_FORM_DATA && requestBodyPath;
-      let requestFileDescriptor: number | undefined;
+      isMultipart = body.mimeType === CONTENT_TYPE_FORM_DATA && Boolean(requestBodyPath);
       const { authentication } = req;
       if (requestBodyPath) {
         const { isAllowed, securedPath } = isPathAllowed(requestBodyPath, settings.dataFolders);
@@ -167,8 +210,6 @@ export const curlRequest = (options: CurlRequestOptions) =>
         // read file into request and close file descriptor
         requestFileDescriptor = fs.openSync(securedPath, 'r');
         curl.setOpt(Curl.option.READDATA, requestFileDescriptor);
-        curl.on('end', () => closeReadFunction(isMultipart, requestFileDescriptor, requestBodyPath));
-        curl.on('error', () => closeReadFunction(isMultipart, requestFileDescriptor, requestBodyPath));
       } else if (requestBody !== undefined) {
         curl.setOpt(Curl.option.POSTFIELDS, requestBody);
       }
@@ -182,20 +223,31 @@ export const curlRequest = (options: CurlRequestOptions) =>
       curl.setOpt(Curl.option.HTTPHEADER, headerStrings);
 
       // Create instance and handlers, poke value options in, set up write and debug callbacks, listen for events
-      const responseBodyWriteStream = fs.createWriteStream(responseBodyPath);
+      const writeStream = fs.createWriteStream(responseBodyPath);
+      responseBodyWriteStream = writeStream;
       // cancel request by id map
       cancelCurlRequestHandlers[requestId] = () => {
-        if (requestFileDescriptor && responseBodyPath) {
-          closeReadFunction(isMultipart, requestFileDescriptor, requestBodyPath);
-        }
-        curl.isOpen && curl.close();
+        const patch = {
+          statusMessage: 'Abort',
+          error: 'Request aborted',
+          elapsedTime: (curl.getInfo(Curl.info.TOTAL_TIME) as number) * 1000,
+        };
+        void finish(
+          {
+            patch,
+            debugTimeline,
+            headerResults: [{ version: '', code: 0, reason: '', headers: [] }],
+          },
+          // A cancelled request never returns responseBodyPath, so keep no partial body file.
+          true,
+        );
       };
 
       // set up response writer
       let responseBodyBytes = 0;
       curl.setOpt(Curl.option.WRITEFUNCTION, buffer => {
         responseBodyBytes += buffer.length;
-        responseBodyWriteStream.write(buffer);
+        writeStream.write(buffer);
         return buffer.length;
       });
 
@@ -229,8 +281,6 @@ export const curlRequest = (options: CurlRequestOptions) =>
       // returns "rawHeaders" string in a buffer, rather than HeaderInfo[] type which is an object with deduped keys
       // this provides support for multiple set-cookies and duplicated headers
       curl.enable(CurlFeature.Raw);
-      // NOTE: legacy write end callback
-      curl.on('end', () => responseBodyWriteStream.end());
       curl.on('end', async (_1: any, _2: any, rawHeaders: Buffer) => {
         const patch = {
           bytesContent: responseBodyBytes,
@@ -238,24 +288,15 @@ export const curlRequest = (options: CurlRequestOptions) =>
           elapsedTime: (curl.getInfo(Curl.info.TOTAL_TIME) as number) * 1000,
           url: curl.getInfo(Curl.info.EFFECTIVE_URL) as string,
         };
-        curl.isOpen && curl.close();
-        delete cancelCurlRequestHandlers[requestId];
-        await waitForStreamToFinish(responseBodyWriteStream);
-
         const headerResults = _parseHeaders(rawHeaders);
-        resolve({ patch, debugTimeline, headerResults, responseBodyPath });
+        await finish({ patch, debugTimeline, headerResults, responseBodyPath });
       });
-      // NOTE: legacy write end callback
-      curl.on('error', () => responseBodyWriteStream.end());
       curl.on('error', async (err, code) => {
         const elapsedTime = (curl.getInfo(Curl.info.TOTAL_TIME) as number) * 1000;
-        curl.isOpen && curl.close();
-        delete cancelCurlRequestHandlers[requestId];
-        await waitForStreamToFinish(responseBodyWriteStream);
 
         // If libcurl can't decompress the response, retry without decompression
         if (code === CurlCode.CURLE_BAD_CONTENT_ENCODING && !noDecompress) {
-          resolve(curlRequest({ ...options, noDecompress: true }));
+          await finish(() => curlRequest({ ...options, noDecompress: true }));
           return;
         }
 
@@ -273,7 +314,11 @@ export const curlRequest = (options: CurlRequestOptions) =>
         };
 
         // NOTE: legacy, default headerResults
-        resolve({ patch, debugTimeline, headerResults: [{ version: '', code: 0, reason: '', headers: [] }] });
+        await finish({
+          patch,
+          debugTimeline,
+          headerResults: [{ version: '', code: 0, reason: '', headers: [] }],
+        });
       });
       curl.perform();
     } catch (error) {
@@ -283,7 +328,11 @@ export const curlRequest = (options: CurlRequestOptions) =>
         error: error.toString() || 'Something went wrong performing curl',
         elapsedTime: 0,
       };
-      resolve({ patch, debugTimeline: [], headerResults: [{ version: '', code: 0, reason: '', headers: [] }] });
+      await finish({
+        patch,
+        debugTimeline: [],
+        headerResults: [{ version: '', code: 0, reason: '', headers: [] }],
+      });
     }
   });
 
