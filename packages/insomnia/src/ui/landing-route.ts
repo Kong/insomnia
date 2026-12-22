@@ -100,9 +100,9 @@ export async function resolveOrganizationLandingRoute(
   organizationId: string,
   { navigateToWorkspace = false }: { navigateToWorkspace?: boolean } = {},
 ) {
-  // Every "no reachable project in this organization" fallback lands here (deleting the last
-  // Konnect project one at a time, or the bulk Disconnect action) — this is where it's decided
-  // whether to land inside the organization normally or escape it because it just became invisible.
+  // The Konnect organization becomes invisible once its last Konnect project is removed without an
+  // entitlement to fall back on (e.g. the bulk Disconnect action, whose project fallback lands
+  // here), so escape it before resolving a route inside it.
   const escapeRoute = await getKonnectOrganizationEscapeRoute(organizationId);
   if (escapeRoute) {
     return escapeRoute;
