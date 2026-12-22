@@ -260,7 +260,11 @@ export const WorkspaceEnvironmentsEditor = ({
   });
 
   return (
-    <div className="flex h-full flex-1 flex-col gap-4 overflow-hidden">
+    <div
+      className="flex h-full flex-1 flex-col gap-4 overflow-hidden"
+      data-testid="workspace-environments-editor"
+      data-environment-modified={selectedEnvironment?.modified ?? ''}
+    >
       <div className="flex w-full flex-1 basis-96 divide-x divide-solid divide-(--hl-md) overflow-hidden overflow-y-auto rounded-sm border border-solid border-(--hl-sm) select-none">
         <div className="flex w-full max-w-xs shrink-0 flex-col overflow-hidden">
           <div className="flex shrink-0 flex-col gap-1 border-b border-solid border-(--hl-sm) p-1">

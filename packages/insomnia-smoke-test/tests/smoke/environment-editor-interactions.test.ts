@@ -1,10 +1,100 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 import { loadFixture } from '../../playwright/paths';
 import { test } from '../../playwright/test';
 
+interface PersistedKvPair {
+  name?: string;
+  value?: string;
+  type?: string;
+}
+interface PersistedEnvironment {
+  _id?: string;
+  parentId?: string;
+  modified?: number;
+  data?: Record<string, unknown>;
+  kvPairData?: PersistedKvPair[];
+}
+interface KvPairMatcher {
+  name?: string;
+  value?: string | { includes: string };
+  type?: string;
+}
+interface EnvironmentMatcher {
+  kvPair?: KvPairMatcher;
+  data?: Record<string, unknown>;
+}
+
+// Waiting for Close to be enabled alone can pass before the fetcher renders its submitting
+// state. Instead wait for the edit to reach the database, then for the editor to render the
+// same persisted revision so the revalidated route data has reached the UI.
+const waitForPersistedEnvironment = async (page: Page, environmentName: string, expected: EnvironmentMatcher) => {
+  let persistedModified: number | null = null;
+  await expect
+    .poll(
+      async () => {
+        persistedModified = await page.evaluate(
+          async ({ environmentName, expected }) => {
+            const workspaceId = window.location.pathname.match(/\/workspace\/([^/]+)/)?.[1];
+            const baseEnvironment = workspaceId
+              ? await window.database.invoke<PersistedEnvironment | undefined>('findOne', 'Environment', {
+                  parentId: workspaceId,
+                })
+              : undefined;
+            const environment = await window.database.invoke<PersistedEnvironment | undefined>(
+              'findOne',
+              'Environment',
+              {
+                name: environmentName,
+                ...(baseEnvironment ? { parentId: baseEnvironment._id } : {}),
+              },
+            );
+            if (!environment) {
+              return null;
+            }
+            const matchesKvPair =
+              expected.kvPair === undefined ||
+              (environment.kvPairData ?? []).some(
+                pair =>
+                  (expected.kvPair?.name === undefined || pair.name === expected.kvPair.name) &&
+                  (expected.kvPair?.type === undefined || pair.type === expected.kvPair.type) &&
+                  (expected.kvPair?.value === undefined ||
+                    (typeof expected.kvPair.value === 'string'
+                      ? pair.value === expected.kvPair.value
+                      : (pair.value ?? '').includes(expected.kvPair.value.includes))),
+              );
+            const matchesData =
+              expected.data === undefined ||
+              Object.entries(expected.data).every(([key, value]) => environment.data?.[key] === value);
+            return matchesKvPair && matchesData ? (environment.modified ?? null) : null;
+          },
+          { environmentName, expected },
+        );
+        return persistedModified !== null;
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true);
+  await expect
+    .poll(
+      () =>
+        page
+          .getByTestId('workspace-environments-editor')
+          .evaluate(element => element.dataset.environmentModified ?? ''),
+      { timeout: 10_000 },
+    )
+    .toBe(String(persistedModified));
+};
+
 test.describe('Environment Editor', () => {
   test('manage environment', async ({ page, app, insomnia }) => {
+    const closeButton = page.getByRole('button', { name: 'Close', exact: true });
+    const waitForSync = () => expect.soft(closeButton).toBeEnabled();
+    const waitForPersisted = async (expected: EnvironmentMatcher) => {
+      await waitForPersistedEnvironment(page, 'Gandalf', expected);
+      await waitForSync();
+    };
+
     const text = await loadFixture('environments.yaml');
     await app.evaluate(async ({ clipboard }, text) => clipboard.writeText(text), text);
     await page.getByLabel('Import').click();
@@ -89,7 +179,7 @@ test.describe('Environment Editor', () => {
     await dialog.getByTestId('CodeEditor').getByRole('textbox').press('Enter');
     await dialog.getByTestId('CodeEditor').getByRole('textbox').fill('"testString":"Gandalf",');
 
-    // blur the editor before closing so the debounce flush is triggered by the button's mousedown
+    await waitForPersisted({ data: { testNumber: 9000, testString: 'Gandalf' } });
     await dialog.getByRole('button', { name: 'Close' }).click();
 
     // wait for the Manage Environments dialog to fully close before navigating
@@ -107,24 +197,18 @@ test.describe('Environment Editor', () => {
     await page.getByRole('button', { name: 'Table Edit' }).click();
     const kvTable = page.getByRole('listbox', { name: 'Environment Key Value Pair' });
 
-    // The environment update fetcher disables Close while a change is persisting (see the
-    // Close click at the end of this flow). Wait on it between edits too - each row commit
-    // is an async round-trip, and firing the next edit before it lands can race with it and
-    // silently clobber the row (e.g. editing a still-blank row's value before its name commit
-    // has round-tripped discards the name).
-    const closeButton = page.getByRole('button', { name: 'Close', exact: true });
-    const waitForSync = () => expect.soft(closeButton).toBeEnabled();
-
+    // Each row commit is an async round-trip; wait for it to be persisted and rendered
+    // before firing the next edit, otherwise the next edit can be sent from stale data and
+    // silently clobber the row (e.g. editing a still-blank row's value before its name
+    // commit has round-tripped discards the name).
     // disable the first row and verify the opacity change
     await page.getByRole('button', { name: 'Disable Row' }).first().click();
-    await waitForSync();
     let firstRow = kvTable.getByRole('option').first();
     await expect.soft(firstRow).toHaveCSS('opacity', '0.4');
 
     // delete all rows and wait for the list to clear
     await page.getByRole('dialog').getByRole('button', { name: 'Delete All' }).dblclick();
     await kvTable.getByRole('option').nth(2).waitFor({ state: 'hidden' });
-    await waitForSync();
 
     // add first row: exampleString = kvstring
     firstRow = kvTable.getByRole('option').first();
@@ -134,7 +218,7 @@ test.describe('Environment Editor', () => {
     // clicking the value cell blurs the key cell, triggering its debounce flush; wait for
     // that commit to round-trip before typing the value (see note above)
     await firstRow.getByTestId('OneLineEditor').nth(1).click();
-    await waitForSync();
+    await waitForPersisted({ kvPair: { name: 'exampleString' } });
     await page.keyboard.type('kvstring');
 
     // explicitly blur the value cell (rather than letting the Add Row click do it) so its
@@ -143,11 +227,10 @@ test.describe('Environment Editor', () => {
     // and the insert would be two separate writes fired by one gesture with no way to wait
     // between them, and the older one landing after the newer one silently drops the value.
     await page.keyboard.press('Tab');
-    await waitForSync();
+    await waitForPersisted({ kvPair: { name: 'exampleString', value: 'kvstring' } });
 
     // add second row: exampleObject (JSON type)
     await page.getByRole('button', { name: 'Add Row' }).click();
-    await waitForSync();
     // A trailing blank row is always present, so merely waiting for "something" at index 1
     // to be visible can succeed before Add Row's own pair has actually rendered - typing into
     // it then lands on the still-blank row instead, which commits as a brand new row built
@@ -162,9 +245,9 @@ test.describe('Environment Editor', () => {
     // clicking Type Selection blurs the key cell, triggering its debounce flush; wait for
     // that commit before changing the type, for the same reason as above
     await secondRow.getByRole('button', { name: 'Type Selection' }).click();
-    await waitForSync();
+    await waitForPersisted({ kvPair: { name: 'exampleObject' } });
     await page.getByRole('menuitemradio', { name: 'JSON' }).click();
-    await waitForSync();
+    await waitForPersisted({ kvPair: { name: 'exampleObject', type: 'json' } });
     await secondRow.getByRole('button', { name: 'Edit JSON' }).click();
 
     // wait for the JSON modal before typing
@@ -178,8 +261,7 @@ test.describe('Environment Editor', () => {
     await page.getByRole('button', { name: 'Modal Submit' }).click();
     await page.getByRole('dialog', { name: 'Modal' }).waitFor({ state: 'hidden' });
 
-    // wait for the environment update fetcher to finish (Close is disabled while it's in-flight)
-    await waitForSync();
+    await waitForPersisted({ kvPair: { name: 'exampleObject', value: { includes: 'kvAnotherStr' } } });
     await closeButton.click();
     await page.getByRole('heading', { name: 'Manage Environments' }).waitFor({ state: 'hidden' });
 
