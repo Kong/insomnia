@@ -5,6 +5,7 @@ import { invariant } from '~/common/utils/invariant';
 import { migrateKonnectProjectsIfUnambiguous } from '~/konnect/migrate-konnect-organization';
 import { logout } from '~/ui/account/session';
 import { serverQueryClient } from '~/ui/context/app/server-data-context';
+import { organizationProjectSyncQuery } from '~/ui/hooks/data/use-project-sync';
 import { accountServerDataQuery } from '~/ui/hooks/use-account-server-data';
 import {
   findMigrationTargetSpaceId,
@@ -83,4 +84,32 @@ export async function enterOrganization(organizationId: string | undefined) {
     throw redirect(href('/auth/login'));
   }
   await prepareAccount(sessionId, accountId);
+}
+
+/**
+ * Waits for the organization's project sync when the organization has no projects in the database
+ * yet (the first sign-in, or an organization never opened on this machine). There is nothing to land
+ * on before it, and landing on the empty project view first would leave it as soon as the sync
+ * brings projects in, closing whatever the user opened there meanwhile (e.g. the new project modal).
+ * An organization with local projects lands right away and syncs in the background, and a failed
+ * sync does not hold up landing.
+ *
+ * Returns the "Drafts" project the sync created for the account's first landing, while it still
+ * exists: the sync's result is kept for the session.
+ */
+export async function syncProjectsIfOrganizationIsEmpty(organizationId: string) {
+  if ((await services.project.count({ parentId: organizationId })) > 0) {
+    return;
+  }
+  try {
+    const { initialProjectId } = await serverQueryClient.fetchQuery(organizationProjectSyncQuery(organizationId));
+    if (!initialProjectId) {
+      return;
+    }
+    const initialProject = await services.project.getById(initialProjectId);
+    return initialProject?.parentId === organizationId ? initialProject._id : undefined;
+  } catch {
+    // Logged by the query; the sync indicator offers the retry.
+    return;
+  }
 }

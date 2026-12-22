@@ -1,5 +1,6 @@
-import { redirect } from 'react-router';
+import { href, redirect } from 'react-router';
 
+import { syncProjectsIfOrganizationIsEmpty } from '~/ui/landing-route';
 import { getKonnectOrganizationEscapeRoute } from '~/ui/organization-utils';
 import { getInitialRouteForOrganization } from '~/ui/utils/router';
 
@@ -17,8 +18,14 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   }
 
   // Lands from the projects already in the database: the organization layout syncs the team
-  // projects in the background (`useOrganizationProjectSync`), and the empty project view waits for
-  // that sync before showing the empty form.
+  // projects in the background (`useOrganizationProjectSync`). Only an organization without local
+  // projects waits for that sync first.
+  const initialProjectId = await syncProjectsIfOrganizationIsEmpty(organizationId);
+  if (initialProjectId) {
+    return redirect(
+      `${href('/organization/:organizationId/project/:projectId', { organizationId, projectId: initialProjectId })}?isExpanded=true`,
+    );
+  }
   const initialOrganizationRoute = await getInitialRouteForOrganization({ organizationId });
   return redirect(initialOrganizationRoute);
 }
