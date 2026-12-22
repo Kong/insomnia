@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { QueryClient, useMutation, useQuery } from '@tanstack/react-query';
+import { onlineManager, QueryClient, useMutation, useQuery } from '@tanstack/react-query';
 import React, { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -118,6 +118,21 @@ describe('useOrganizationProjectSync', () => {
     expect(syncProjects).toHaveBeenCalledTimes(3);
     expect(syncProjects).toHaveBeenLastCalledWith('org_1');
     expect(result.current?.status).toBe('idle');
+  });
+
+  it('syncs while offline instead of pausing, so a failed sync settles', async () => {
+    onlineManager.setOnline(false);
+    try {
+      vi.mocked(syncProjects).mockRejectedValueOnce(new Error('offline'));
+
+      await render('org_1');
+
+      expect(syncProjects).toHaveBeenCalledTimes(1);
+      expect(query.current?.status).toBe('error');
+      expect(result.current?.status).toBe('error');
+    } finally {
+      onlineManager.setOnline(true);
+    }
   });
 
   it('does nothing when logged out', async () => {

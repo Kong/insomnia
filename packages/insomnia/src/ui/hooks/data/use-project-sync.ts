@@ -51,9 +51,10 @@ export interface ProjectSyncResult {
 // Syncs the team projects of the given organization, then creates the first-landing project if it
 // is still empty. The account-wide project migration has already run in the organization layout's
 // middleware (`prepareAccount`), which every route inside an organization passes through first.
-// Results reach the UI through `db.changes` only: the project / workspace views derive their
-// project data from the organization data query, and the empty project view moves on by itself
-// once projects appear, so nothing needs to revalidate or redirect here.
+// The synced projects reach the UI through `db.changes`: the project / workspace views derive their
+// project data from the organization data query, so nothing needs to revalidate here. The returned
+// "Drafts" id lets the landing (`syncProjectsIfOrganizationIsEmpty`) and the empty project view
+// open the new project directly.
 async function runProjectSync(organizationId: string): Promise<ProjectSyncResult> {
   const { id: sessionId, accountId } = await services.userSession.get();
   // Logged out (the scratchpad): there is nothing to sync.
@@ -92,6 +93,10 @@ export const organizationProjectSyncQuery = (organizationId: string) =>
     gcTime: Infinity,
     retry: false,
     retryOnMount: false,
+    // Runs even when TanStack Query believes the app is offline, rather than pausing until it is
+    // back online: the landing and the empty project view wait for this query, and a sync without a
+    // network simply fails, which they handle.
+    networkMode: 'always',
   });
 
 /**
