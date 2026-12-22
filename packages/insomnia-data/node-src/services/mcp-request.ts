@@ -4,12 +4,29 @@ import { invariant } from 'insomnia-data/common';
 
 const { type } = models.mcpRequest;
 
+const SUPPORTED_TRANSPORT_TYPES: string[] = Object.values(models.mcpRequest.TRANSPORT_TYPES);
+
 export function create(patch: Partial<McpRequest> = {}) {
   if (!patch.parentId) {
     throw new Error('New McpRequest missing `parentId`');
   }
 
-  return db.docCreate<McpRequest>(type, patch);
+  const { transportType } = patch;
+
+  // Anything else would fall through to a STDIO spawn in the connection code
+  if (transportType !== undefined && !SUPPORTED_TRANSPORT_TYPES.includes(transportType)) {
+    throw new Error(
+      `Unsupported MCP transport type "${transportType}", expected one of: ${SUPPORTED_TRANSPORT_TYPES.join(', ')}`,
+    );
+  }
+
+  const clonedPatch = { ...patch };
+  if ('mcpStdioAccess' in clonedPatch) {
+    // Set mcpStdioAccess to false for new requests, regardless of transport type when available
+    clonedPatch.mcpStdioAccess = false;
+  }
+
+  return db.docCreate<McpRequest>(type, clonedPatch);
 }
 
 export function remove(obj: McpRequest) {

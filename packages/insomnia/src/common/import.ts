@@ -580,6 +580,8 @@ export const importResourcesToWorkspace = async ({
           await services.unitTest.create(objectToWrite as Partial<UnitTest>);
         } else if (isRequest(resource)) {
           await services.request.create(objectToWrite as Partial<Request>);
+        } else if (models.mcpRequest.isMcpRequest(resource)) {
+          await services.mcpRequest.create(objectToWrite as Partial<McpRequest>);
         } else {
           await db.docCreate(model.type, objectToWrite);
         }
@@ -689,6 +691,8 @@ export const importResourcesToNewWorkspace = async ({
         await services.unitTest.create(objectToWrite as Partial<UnitTest>);
       } else if (isRequest(resource)) {
         await services.request.create(objectToWrite as Partial<Request>);
+      } else if (models.mcpRequest.isMcpRequest(resource)) {
+        await services.mcpRequest.create(objectToWrite as Partial<McpRequest>);
       } else {
         await db.docCreate(model.type, objectToWrite);
       }

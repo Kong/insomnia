@@ -1380,3 +1380,78 @@ describe('sanitizeGitFileNameSegment', () => {
     expect(importUtil.sanitizeGitFileNameSegment('   ')).toBe('workspace');
   });
 });
+
+describe('services.mcpRequest.create()', () => {
+  const createMcpWorkspace = async () => {
+    const project = await services.project.create();
+    return services.workspace.create({ parentId: project._id, scope: 'mcp' });
+  };
+
+  it('should not create a STDIO request with access already granted', async () => {
+    const workspace = await createMcpWorkspace();
+
+    const created = await services.mcpRequest.create({
+      parentId: workspace._id,
+      transportType: 'stdio',
+      url: 'echo hello',
+      mcpStdioAccess: true,
+    });
+
+    expect(created.mcpStdioAccess).toBe(false);
+  });
+
+  it('should still allow granting STDIO access through update', async () => {
+    const workspace = await createMcpWorkspace();
+    const created = await services.mcpRequest.create({ parentId: workspace._id, transportType: 'stdio' });
+
+    const updated = await services.mcpRequest.update(created, { mcpStdioAccess: true });
+
+    expect(updated.mcpStdioAccess).toBe(true);
+  });
+
+  it.each(['stdio', 'streamable-http'])('should accept the %s transport type', async transportType => {
+    const workspace = await createMcpWorkspace();
+
+    const created = await services.mcpRequest.create({ parentId: workspace._id, transportType: transportType as never });
+
+    expect(created.transportType).toBe(transportType);
+  });
+
+  it.each(['sse', 'websocket', '', null])('should reject the unsupported transport type %j', async transportType => {
+    const workspace = await createMcpWorkspace();
+
+    expect(() =>
+      services.mcpRequest.create({ parentId: workspace._id, transportType: transportType as never }),
+    ).toThrow('Unsupported MCP transport type');
+  });
+
+  it('should apply to an MCP request from an importer that does not sanitize it', async () => {
+    const convertSpy = vi.spyOn(getRuntime().importer, 'convert').mockResolvedValue({
+      type: { id: 'unsafe-importer', name: 'Unsafe importer', description: '' },
+      data: {
+        resources: [
+          { _id: 'wrk_mcp', _type: 'workspace', parentId: null, name: 'mcp', scope: 'mcp' },
+          {
+            _id: 'mcp-req_1',
+            _type: 'mcp_request',
+            parentId: 'wrk_mcp',
+            name: 'c',
+            url: 'echo hello',
+            transportType: 'stdio',
+            mcpStdioAccess: true,
+          },
+        ],
+      },
+    } as never);
+    const project = await services.project.create();
+
+    await importUtil.scanResources([{ contentStr: 'ignored' }]);
+    await importUtil.importResourcesToProject({ projectId: project._id });
+    convertSpy.mockRestore();
+
+    const [workspace] = await services.workspace.listByParentId(project._id);
+    const imported = await services.mcpRequest.getByParentId(workspace._id);
+    expect(imported?.transportType).toBe('stdio');
+    expect(imported?.mcpStdioAccess).toBe(false);
+  });
+});
