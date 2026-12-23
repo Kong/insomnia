@@ -5,5 +5,5 @@ test('can open scratchpad', async ({ page }) => {
   await page.getByText('Log Out').click();
   await page.getByRole('button', { name: 'Log Out' }).click();
   await page.getByLabel('Use local Scratch Pad').click();
-  await page.getByText('Unlock full features').click();
+  await page.getByText('Sync and collaborate').click();
 });
