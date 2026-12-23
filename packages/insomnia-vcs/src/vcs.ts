@@ -292,6 +292,18 @@ export class VCS {
     return stage;
   }
 
+  /**
+   * Validates a branch name chosen by a user. Names ending in .hidden are reserved for the
+   * temporary branch created during pull, so only user-facing entry points should use this.
+   * Internal storage uses validateBranchName, which allows them.
+   */
+  static validateNewBranchName(branchName: string) {
+    if (branchName.endsWith('.hidden')) {
+      return 'Branch names must not end with .hidden, it is reserved for temporary branches';
+    }
+    return VCS.validateBranchName(branchName);
+  }
+
   static validateBranchName(branchName: string) {
     if (!branchName.match(/^[a-zA-Z0-9._/-]{3,}$/)) {
       return 'Branch names must be at least 3 characters long and can only contain English letters, numbers, period (.), hyphen (-), underscore (_) and forward slash (/)';
@@ -310,9 +322,6 @@ export class VCS {
     }
     if (branchName.includes('..')) {
       return 'Branch names must not contain consecutive periods (..)';
-    }
-    if (branchName.endsWith('.hidden')) {
-      return 'Branch names must not end with .hidden, it is reserved for temporary branches';
     }
     const parts = branchName.split('/');
     if (parts.length > 1) {
@@ -337,7 +346,7 @@ export class VCS {
 
   async fork(newBranchName: string) {
     const branch = await this._getCurrentBranch();
-    const errMsg = VCS.validateBranchName(newBranchName);
+    const errMsg = VCS.validateNewBranchName(newBranchName);
 
     if (errMsg) {
       throw new Error(errMsg);
