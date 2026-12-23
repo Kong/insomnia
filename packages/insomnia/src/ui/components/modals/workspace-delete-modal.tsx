@@ -70,7 +70,6 @@ export const WorkspaceDeleteModal = ({ workspace, project, organizationId, onClo
       className="fixed top-0 left-0 z-10 flex h-(--visual-viewport-height) w-full items-center justify-center bg-black/30"
     >
       <Modal
-        onOpenChange={() => onClose()}
         className="max-h-full w-full max-w-2xl rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) p-(--padding-lg) text-(--color-font)"
       >
         <Dialog className="outline-hidden">

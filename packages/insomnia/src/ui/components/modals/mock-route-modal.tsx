@@ -152,7 +152,7 @@ export const MockRouteModal = ({
           <Modal className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) text-(--color-font)">
             <Dialog className="flex flex-col overflow-hidden outline-hidden">
               <div className="flex items-center justify-between gap-2 p-(--padding-md)">
-                <Heading className="text-lg font-bold">{title}</Heading>
+                <Heading slot="title" className="text-lg font-bold">{title}</Heading>
                 <Button
                   className="flex aspect-square h-8 items-center justify-center rounded-xs text-(--color-font) hover:bg-(--hl-xs) focus:bg-(--hl-sm) focus:outline-hidden"
                   onPress={requestClose}
