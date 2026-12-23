@@ -1,15 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import type { CancelledNotification, CreateMessageResult, ElicitResult } from '@modelcontextprotocol/client';
 import {
-  type CancelledNotification,
-  type CreateMessageResult,
   CreateMessageResultSchema,
-  type ElicitResult,
   ElicitResultSchema,
-  JSONRPCErrorSchema,
+  JSONRPCErrorResponseSchema,
   ListRootsResultSchema,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/core';
 import electron from 'electron';
 import { BrowserWindow } from 'electron';
 import { HTTPSnippet } from 'httpsnippet';
@@ -357,7 +355,7 @@ export const parseAndLogMcpRequest = (context: ConnectionContext, message: any, 
         requestMethod = METHOD_ELICITATION_CREATE_MESSAGE;
       } else if (CreateMessageResultSchema.safeParse(message?.result).success) {
         requestMethod = METHOD_SAMPLING_CREATE_MESSAGE;
-      } else if (JSONRPCErrorSchema.safeParse(message).success) {
+      } else if (JSONRPCErrorResponseSchema.safeParse(message).success) {
         requestMethod = METHOD_JSONRPC_ERROR;
       } else {
         requestMethod = METHOD_UNKNOWN;

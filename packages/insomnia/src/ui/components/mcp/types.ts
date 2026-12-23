@@ -1,4 +1,9 @@
-import type { Prompt, Resource, ResourceTemplate, Tool } from '@modelcontextprotocol/sdk/types.js';
+import type {
+  Prompt,
+  Resource,
+  ResourceTemplateType as ResourceTemplate,
+  Tool,
+} from '@modelcontextprotocol/client';
 import type { McpServerPrimitiveTypes } from 'insomnia-data';
 
 import type { McpListValidationError } from '~/common/mcp-utils';

@@ -88,15 +88,21 @@ const mcp: McpBridgeAPI = {
   closeAll: () => ipcRenderer.send('mcp.closeAll'),
   authConfirmation: confirmed => ipcRenderer.send('mcp.authConfirmed', confirmed),
   primitive: {
-    listTools: options => invokeWithNormalizedError('mcp.primitive.listTools', options),
-    callTool: options => invokeWithNormalizedError('mcp.primitive.callTool', options),
-    listResources: options => invokeWithNormalizedError('mcp.primitive.listResources', options),
-    listResourceTemplates: options => invokeWithNormalizedError('mcp.primitive.listResourceTemplates', options),
-    readResource: options => invokeWithNormalizedError('mcp.primitive.readResource', options),
+    listTools: (options, requestOptions) =>
+      invokeWithNormalizedError('mcp.primitive.listTools', options, requestOptions),
+    callTool: (options, requestOptions) => invokeWithNormalizedError('mcp.primitive.callTool', options, requestOptions),
+    listResources: (options, requestOptions) =>
+      invokeWithNormalizedError('mcp.primitive.listResources', options, requestOptions),
+    listResourceTemplates: (options, requestOptions) =>
+      invokeWithNormalizedError('mcp.primitive.listResourceTemplates', options, requestOptions),
+    readResource: (options, requestOptions) =>
+      invokeWithNormalizedError('mcp.primitive.readResource', options, requestOptions),
     subscribeResource: options => invokeWithNormalizedError('mcp.primitive.subscribeResource', options),
     unsubscribeResource: options => invokeWithNormalizedError('mcp.primitive.unsubscribeResource', options),
-    listPrompts: options => invokeWithNormalizedError('mcp.primitive.listPrompts', options),
-    getPrompt: options => invokeWithNormalizedError('mcp.primitive.getPrompt', options),
+    listPrompts: (options, requestOptions) =>
+      invokeWithNormalizedError('mcp.primitive.listPrompts', options, requestOptions),
+    getPrompt: (options, requestOptions) =>
+      invokeWithNormalizedError('mcp.primitive.getPrompt', options, requestOptions),
   },
   notification: {
     rootListChange: options => invokeWithNormalizedError('mcp.notification.rootListChange', options),

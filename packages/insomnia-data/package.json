@@ -45,7 +45,6 @@
   },
   "devDependencies": {
     "@getinsomnia/node-libcurl": "3.3.2",
-    "@modelcontextprotocol/sdk": "^1.17.5",
     "@types/deep-equal": "^1.0.4",
     "mocha": "^11.7.5",
     "type-fest": "^4.40.0"
