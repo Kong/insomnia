@@ -175,7 +175,6 @@ const ProjectNavigationSidebarInner = (
   reactUse.useDebounce(() => setProjectNavigationSidebarFilter(filterInputValue), 300, [filterInputValue]);
   const activeFilter = (projectNavigationSidebarFilter || '').trim();
 
-  const isScratchPad = activeProjectId === models.project.SCRATCHPAD_PROJECT_ID;
   // The active project can't answer this while no project is selected, so gate the create-project
   // affordance on the organization instead — the Scratch Pad organization never accepts new ones.
   const isScratchPadOrganization = models.organization.isScratchpadOrganizationId(organizationId);
@@ -1375,12 +1374,11 @@ const ProjectNavigationSidebarInner = (
                           if (routeInfo?.resourceId === docId) {
                             toggleProjectOrWorkspace(docId);
                           } else {
-                            !isScratchPad &&
-                              window.main.trackAnalyticsEvent({
-                                event: AnalyticsEvent.projectSwitched,
-                                properties: { project_id: docId },
-                              });
-                            !isScratchPad && navigate(`/organization/${organizationId}/project/${docId}`);
+                            window.main.trackAnalyticsEvent({
+                              event: AnalyticsEvent.projectSwitched,
+                              properties: { project_id: docId },
+                            });
+                            navigate(`/organization/${organizationId}/project/${docId}`);
                           }
                         } else if (item.kind === 'workspace') {
                           if (item.doc.scope === 'collection' && enableCollectionFocus) {
