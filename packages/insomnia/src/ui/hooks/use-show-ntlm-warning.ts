@@ -1,5 +1,5 @@
-import type { ChangeBufferEvent, Request } from 'insomnia-data';
-import { models, services } from 'insomnia-data';
+import type { Request } from 'insomnia-data';
+import { services } from 'insomnia-data';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocalStorage } from 'react-use';
 
@@ -75,31 +75,9 @@ export const shouldShowNtlmWarningForRequest = async (
   request: Partial<Pick<Request, 'parentId' | 'authentication'>>,
 ): Promise<boolean> => (await getNtlmWarningForRequest(request)).show;
 
-const NTLM_AUTH_MODEL_TYPES = new Set([
-  models.request.type,
-  models.requestGroup.type,
-  models.workspace.type,
-  models.project.type,
-]);
 const REFRESH_INTERVAL_MS = 30 * 60 * 1000;
-const REQUEST_WARNING_REFRESH_DEBOUNCE_MS = 100;
+const REQUEST_WARNING_REFRESH_DEBOUNCE_MS = 1000;
 
-const affectsNtlmAuth = (changes: ChangeBufferEvent[]) =>
-  changes.some(([event, doc, patches]) => {
-    if (!NTLM_AUTH_MODEL_TYPES.has(doc.type)) {
-      return false;
-    }
-    if (doc.type === models.project.type) {
-      return event === 'update' && (patches.length === 0 || patches.some(patch => 'parentId' in patch));
-    }
-    if ('authentication' in doc && isNtlmAuthentication(doc.authentication)) {
-      return true;
-    }
-    return (
-      event === 'update' &&
-      (patches.length === 0 || patches.some(patch => 'authentication' in patch || 'parentId' in patch))
-    );
-  });
 export const useShowNtlmWarning = (organizationIds: string[]) => {
   const [isDismissed, setIsDismissed] = useLocalStorage<boolean>(NTLM_WARNING_DISMISSED_KEY, false);
   const [hasNtlmAuth, setHasNtlmAuth] = useState(false);
@@ -216,10 +194,7 @@ export const useShowNtlmWarningForRequest = (request?: Request): NtlmRequestWarn
     };
 
     void refresh();
-    const unsubscribe = window.main.on('db.changes', (_, changes: ChangeBufferEvent[]) => {
-      if (!affectsNtlmAuth(changes)) {
-        return;
-      }
+    const unsubscribe = window.main.on('db.changes', () => {
       window.clearTimeout(refreshTimer);
       refreshTimer = window.setTimeout(() => {
         void refresh();

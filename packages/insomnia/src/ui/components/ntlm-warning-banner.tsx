@@ -1,4 +1,4 @@
-import type { WorkspaceScope } from 'insomnia-data';
+import type { Request, WorkspaceScope } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 import { useEffect, useState } from 'react';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
@@ -9,8 +9,8 @@ import { scopeToBgColorMap, scopeToIconMap, scopeToTextColorMap } from '~/common
 import {
   NTLM_GLOBAL_WARNING_MESSAGE,
   NTLM_WARNING_MESSAGE,
-  type NtlmRequestWarningSource,
   useShowNtlmWarning,
+  useShowNtlmWarningForRequest,
 } from '../hooks/use-show-ntlm-warning';
 import { Icon } from './icon';
 import { formatMethodName,getRequestBadgeClassName } from './tags/method-tag';
@@ -55,12 +55,17 @@ const getResourceHref = (resource: NtlmAuthResource) => {
   return `${href('/organization/:organizationId/project/:projectId/workspace/:workspaceId/debug/request/:requestId', { ...params, requestId: resource.id })}?tab=auth`;
 };
 
-export const NtlmRequestWarningBanner = ({ source }: { source?: NtlmRequestWarningSource }) => {
+export const NtlmRequestWarning = ({ request }: { request: Request }) => {
+  const warning = useShowNtlmWarningForRequest(request);
   const { organizationId, projectId, workspaceId } = useParams() as {
     organizationId: string;
     projectId: string;
     workspaceId: string;
   };
+  if (!warning.show) {
+    return null;
+  }
+  const { source } = warning;
   const sourceHref = source
     ? source.type === 'workspace'
       ? `${href('/organization/:organizationId/project/:projectId/workspace/:workspaceId/debug', { organizationId, projectId, workspaceId })}?collectionActiveTab=auth`

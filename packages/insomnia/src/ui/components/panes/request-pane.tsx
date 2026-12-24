@@ -18,7 +18,6 @@ import {
 } from '../../../routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.request.$requestId';
 import { AnalyticsEvent } from '../../../ui/analytics';
 import { useRequestPatcher, useSettingsPatcher } from '../../hooks/use-request';
-import { useShowNtlmWarningForRequest } from '../../hooks/use-show-ntlm-warning';
 import { useGitVCSVersion } from '../../hooks/use-vcs-version';
 import { AuthWrapper } from '../editors/auth/auth-wrapper';
 import { BodyEditor } from '../editors/body/body-editor';
@@ -31,7 +30,7 @@ import { Icon } from '../icon';
 import { KongLogo } from '../kong-logo';
 import { MarkdownEditor } from '../markdown-editor';
 import { RequestSettingsModal } from '../modals/request-settings-modal';
-import { NtlmRequestWarningBanner } from '../ntlm-warning-banner';
+import { NtlmRequestWarning } from '../ntlm-warning-banner';
 import { RenderedQueryString } from '../rendered-query-string';
 import { RequestUrlBar, type RequestUrlBarHandle } from '../request-url-bar';
 import { Pane, PaneHeader } from './pane';
@@ -100,9 +99,6 @@ export const RequestPane: FC<Props> = ({ environmentId, settings, onPaste }) => 
     useWorkspaceLoaderData()!;
   // Force re-render when we switch requests, the environment gets modified, or the (Git|Sync)VCS version changes
   const uniqueKey = `${activeEnvironment?._id}::${activeEnvironment?.modified}::${activeGlobalEnvironment?._id}::${activeGlobalEnvironment?.modified}::${requestId}::${gitVersion}::${vcsVersion}::${activeRequestMeta?.activeResponseId}`;
-  const ntlmWarning = useShowNtlmWarningForRequest(activeRequest);
-  const showNtlmWarning = ntlmWarning.show;
-
   if (!activeRequest) {
     return <PlaceholderRequestPane />;
   }
@@ -138,7 +134,7 @@ export const RequestPane: FC<Props> = ({ environmentId, settings, onPaste }) => 
         </ErrorBoundary>
       </PaneHeader>
       <div className="flex min-h-0 flex-col">
-        {showNtlmWarning && <NtlmRequestWarningBanner source={ntlmWarning.source} />}
+        <NtlmRequestWarning request={activeRequest} />
         <Tabs
           aria-label="Request pane tabs"
           className="flex min-h-0 w-full flex-1 flex-col"
