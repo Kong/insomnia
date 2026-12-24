@@ -1,7 +1,7 @@
 import type { Request } from 'insomnia-data';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { shouldShowNtlmWarningForRequest } from './use-show-ntlm-warning';
+import { getNtlmWarningForRequest, shouldShowNtlmWarningForRequest } from './use-show-ntlm-warning';
 
 const mocks = vi.hoisted(() => ({
   getRequestGroup: vi.fn(),
@@ -22,7 +22,7 @@ const basicAuth = { type: 'basic' as const, disabled: false, username: 'u', pass
 const makeRequest = (authentication: Request['authentication'] = {}, parentId = 'wrk_1') =>
   ({ _id: 'req_1', parentId, authentication }) as Request;
 
-describe('shouldShowNtlmWarningForRequest', () => {
+describe('NTLM warning for request', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.getRequestGroup.mockResolvedValue(null);
@@ -30,44 +30,95 @@ describe('shouldShowNtlmWarningForRequest', () => {
   });
 
   it('shows when the request itself uses NTLM, including disabled settings', async () => {
-    await expect(shouldShowNtlmWarningForRequest(makeRequest(ntlmAuth))).resolves.toBe(true);
-    await expect(shouldShowNtlmWarningForRequest(makeRequest({ ...ntlmAuth, disabled: true }))).resolves.toBe(true);
+    await expect(getNtlmWarningForRequest(makeRequest(ntlmAuth))).resolves.toEqual({ show: true });
+    await expect(getNtlmWarningForRequest(makeRequest({ ...ntlmAuth, disabled: true }))).resolves.toEqual({
+      show: true,
+    });
   });
 
-  it('walks request groups and workspace and warns on any NTLM config, including disabled', async () => {
+  it('shows inherited NTLM from a folder and returns its source', async () => {
+    mocks.getRequestGroup.mockImplementation(async (id: string) => {
+      if (id === 'fld_inner') {
+        return { _id: 'fld_inner', parentId: 'wrk_1', authentication: ntlmAuth };
+      }
+      return null;
+    });
+
+    await expect(getNtlmWarningForRequest(makeRequest({}, 'fld_inner'))).resolves.toEqual({
+      show: true,
+      source: { type: 'requestGroup', id: 'fld_inner' },
+    });
+    expect(mocks.getRequestGroup).toHaveBeenCalledWith('fld_inner');
+  });
+
+  it('skips a disabled NTLM folder and points to the nearest enabled NTLM ancestor', async () => {
     mocks.getRequestGroup.mockImplementation(async (id: string) => {
       if (id === 'fld_inner') {
         return { _id: 'fld_inner', parentId: 'fld_outer', authentication: { ...ntlmAuth, disabled: true } };
       }
       if (id === 'fld_outer') {
-        return { _id: 'fld_outer', parentId: 'wrk_1', authentication: {} };
+        return { _id: 'fld_outer', parentId: 'wrk_1', authentication: ntlmAuth };
       }
       return null;
     });
 
-    await expect(shouldShowNtlmWarningForRequest(makeRequest({}, 'fld_inner'))).resolves.toBe(true);
-    expect(mocks.getRequestGroup).toHaveBeenCalledWith('fld_inner');
-    expect(mocks.getRequestGroup).not.toHaveBeenCalledWith('wrk_1');
+    await expect(getNtlmWarningForRequest(makeRequest({}, 'fld_inner'))).resolves.toEqual({
+      show: true,
+      source: { type: 'requestGroup', id: 'fld_outer' },
+    });
   });
 
-  it('continues through non-NTLM configs and checks the workspace', async () => {
+  it('does not show when the only inherited NTLM auth is disabled', async () => {
+    mocks.getRequestGroup.mockImplementation(async (id: string) =>
+      id === 'fld_inner' ? { _id: 'fld_inner', parentId: 'wrk_1', authentication: { ...ntlmAuth, disabled: true } } : null,
+    );
+
+    await expect(getNtlmWarningForRequest(makeRequest({}, 'fld_inner'))).resolves.toEqual({ show: false });
+  });
+
+  it('shows inherited NTLM from the workspace and returns its source', async () => {
+    mocks.getRequestGroup.mockImplementation(async (id: string) =>
+      id === 'fld_1' ? { _id: 'fld_1', parentId: 'wrk_1', authentication: {} } : null,
+    );
+    mocks.getWorkspace.mockResolvedValue({ _id: 'wrk_1', authentication: ntlmAuth });
+
+    await expect(getNtlmWarningForRequest(makeRequest({}, 'fld_1'))).resolves.toEqual({
+      show: true,
+      source: { type: 'workspace', id: 'wrk_1' },
+    });
+    expect(mocks.getWorkspace).toHaveBeenCalledWith('wrk_1');
+  });
+
+  it('does not show when a nearer non-NTLM auth overrides NTLM in an ancestor', async () => {
     mocks.getRequestGroup.mockImplementation(async (id: string) =>
       id === 'fld_1' ? { _id: 'fld_1', parentId: 'wrk_1', authentication: basicAuth } : null,
     );
     mocks.getWorkspace.mockResolvedValue({ _id: 'wrk_1', authentication: ntlmAuth });
 
-    await expect(shouldShowNtlmWarningForRequest(makeRequest({}, 'fld_1'))).resolves.toBe(true);
-    expect(mocks.getWorkspace).toHaveBeenCalledWith('wrk_1');
+    await expect(shouldShowNtlmWarningForRequest(makeRequest({}, 'fld_1'))).resolves.toBe(false);
   });
 
-  it('warns when an NTLM folder contains a request with an explicit non-NTLM auth', async () => {
+  it('does not show when an NTLM folder contains a request with explicit non-NTLM auth', async () => {
     mocks.getRequestGroup.mockImplementation(async (id: string) =>
       id === 'fld_1' ? { _id: 'fld_1', parentId: 'wrk_1', authentication: ntlmAuth } : null,
     );
 
     await expect(
       shouldShowNtlmWarningForRequest(makeRequest({ type: 'none', disabled: false }, 'fld_1')),
-    ).resolves.toBe(true);
+    ).resolves.toBe(false);
+  });
+
+  it('falls back to inherited NTLM when the request has disabled non-NTLM auth', async () => {
+    mocks.getRequestGroup.mockImplementation(async (id: string) =>
+      id === 'fld_1' ? { _id: 'fld_1', parentId: 'wrk_1', authentication: ntlmAuth } : null,
+    );
+
+    await expect(
+      getNtlmWarningForRequest(makeRequest({ ...basicAuth, disabled: true }, 'fld_1')),
+    ).resolves.toEqual({
+      show: true,
+      source: { type: 'requestGroup', id: 'fld_1' },
+    });
   });
 
   it('does not show when no NTLM authentication exists in the request hierarchy', async () => {

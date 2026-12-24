@@ -1,10 +1,10 @@
 import type { RequestParameter, Settings } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 import { deconstructQueryStringToParams, getContentTypeFromHeaders } from 'insomnia-data/common';
-import React, { type FC, Fragment, useRef, useState } from 'react';
+import React, { type FC, Fragment, useEffect, useRef, useState } from 'react';
 import { Button, Heading, Tab, TabList, TabPanel, Tabs, ToggleButton } from 'react-aria-components';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
-import { useParams } from 'react-router';
+import { useParams, useSearchParams } from 'react-router';
 import * as reactUse from 'react-use';
 
 import { extractQueryStringFromUrl } from '~/common/utils/url/querystring';
@@ -40,6 +40,7 @@ import { RequestPluginsTab } from './request-plugins-tab';
 import { ScriptsAIPluginTip } from './scripts-ai-plugin-tip';
 
 const { getCombinedPathParametersFromUrl } = models.request;
+const REQUEST_TAB_IDS = ['params', 'content-type', 'auth', 'headers', 'scripts', 'docs'];
 
 interface Props {
   environmentId: string;
@@ -50,6 +51,18 @@ interface Props {
 export const RequestPane: FC<Props> = ({ environmentId, settings, onPaste }) => {
   const { activeRequest, activeRequestMeta } = useRequestLoaderData() as RequestLoaderData;
   const { workspaceId, requestId } = useParams() as { workspaceId: string; requestId: string };
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  const isValidRequestedTab = requestedTab !== null && REQUEST_TAB_IDS.includes(requestedTab);
+  const [selectedTab, setSelectedTab] = useState<string>(isValidRequestedTab ? requestedTab : 'params');
+  useEffect(() => {
+    if (isValidRequestedTab) {
+      setSelectedTab(requestedTab);
+      const next = new URLSearchParams(searchParams);
+      next.delete('tab');
+      setSearchParams(next, { replace: true });
+    }
+  }, [isValidRequestedTab, requestedTab, searchParams, setSearchParams]);
 
   const patchSettings = useSettingsPatcher();
   const [isRequestSettingsModalOpen, setIsRequestSettingsModalOpen] = useState(false);
@@ -87,7 +100,8 @@ export const RequestPane: FC<Props> = ({ environmentId, settings, onPaste }) => 
     useWorkspaceLoaderData()!;
   // Force re-render when we switch requests, the environment gets modified, or the (Git|Sync)VCS version changes
   const uniqueKey = `${activeEnvironment?._id}::${activeEnvironment?.modified}::${activeGlobalEnvironment?._id}::${activeGlobalEnvironment?.modified}::${requestId}::${gitVersion}::${vcsVersion}::${activeRequestMeta?.activeResponseId}`;
-  const showNtlmWarning = useShowNtlmWarningForRequest(activeRequest);
+  const ntlmWarning = useShowNtlmWarningForRequest(activeRequest);
+  const showNtlmWarning = ntlmWarning.show;
 
   if (!activeRequest) {
     return <PlaceholderRequestPane />;
@@ -124,8 +138,13 @@ export const RequestPane: FC<Props> = ({ environmentId, settings, onPaste }) => 
         </ErrorBoundary>
       </PaneHeader>
       <div className="flex min-h-0 flex-col">
-        {showNtlmWarning && <NtlmRequestWarningBanner />}
-        <Tabs aria-label="Request pane tabs" className="flex min-h-0 w-full flex-1 flex-col">
+        {showNtlmWarning && <NtlmRequestWarningBanner source={ntlmWarning.source} />}
+        <Tabs
+          aria-label="Request pane tabs"
+          className="flex min-h-0 w-full flex-1 flex-col"
+          selectedKey={selectedTab}
+          onSelectionChange={key => setSelectedTab(String(key))}
+        >
           <TabList
             className="scrollbar-thin flex h-(--line-height-sm) w-full shrink-0 items-center overflow-x-auto border-b border-solid border-b-(--hl-md) bg-(--color-bg)"
             aria-label="Request pane tabs"

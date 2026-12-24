@@ -1,7 +1,6 @@
 /**
  * @vitest-environment jsdom
  */
-import { models } from 'insomnia-data';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -32,7 +31,7 @@ vi.mock('~/ui/analytics', () => ({
 const renderHook = () => {
   const result = { current: undefined as unknown as ReturnType<typeof useShowNtlmWarning> };
   const Harness = () => {
-    result.current = useShowNtlmWarning();
+    result.current = useShowNtlmWarning(['org_test']);
     return null;
   };
   const root = createRoot(document.createElement('div'));
@@ -73,7 +72,7 @@ describe('useShowNtlmWarning', () => {
 
     expect(result.current.showNtlmWarning).toBe(false);
     expect(mocks.hasNtlmAuth).not.toHaveBeenCalled();
-    expect(mocks.on).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
     unmount();
   });
 
@@ -101,53 +100,22 @@ describe('useShowNtlmWarning', () => {
     expect(result.current.showNtlmWarning).toBe(false);
     expect(localStorage.getItem(NTLM_WARNING_DISMISSED_KEY)).toBe('true');
     expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({ event: 'ntlmWarningDismissed' });
-    expect(mocks.unsubscribe).toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
     unmount();
   });
 
-  it('debounces a hidden-state change so newly imported NTLM appears promptly', async () => {
+  it('refreshes every 30 minutes without listening to db changes', async () => {
     mocks.hasNtlmAuth.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     const { result, unmount } = renderHook();
     await flush();
 
-    const onDbChanges = mocks.on.mock.calls[0][1] as (event: string, changes: unknown[]) => void;
-    act(() => {
-      onDbChanges('db.changes', [
-        ['insert', { type: models.request.type, authentication: { type: 'ntlm' } }, []],
-      ]);
-    });
+    expect(mocks.on).not.toHaveBeenCalled();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(99);
+      await vi.advanceTimersByTimeAsync(30 * 60 * 1000 - 1);
     });
     expect(mocks.hasNtlmAuth).toHaveBeenCalledTimes(1);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1);
-    });
-    await flush();
-
-    expect(mocks.hasNtlmAuth).toHaveBeenCalledTimes(2);
-    expect(result.current.showNtlmWarning).toBe(true);
-    unmount();
-  });
-
-  it('throttles visible-state changes to the 30-minute window', async () => {
-    mocks.hasNtlmAuth.mockResolvedValue(true);
-    const { result, unmount } = renderHook();
-    await flush();
-
-    const onDbChanges = mocks.on.mock.calls[0][1] as (event: string, changes: unknown[]) => void;
-    act(() => {
-      onDbChanges('db.changes', [
-        ['update', { type: models.request.type, authentication: {} }, [{ authentication: {} }]],
-      ]);
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
-    });
-    expect(mocks.hasNtlmAuth).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(20 * 60 * 1000);
     });
     await flush();
 

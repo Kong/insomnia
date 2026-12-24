@@ -24,7 +24,7 @@ import { useDocBodyKeyboardShortcuts } from '~/ui/components/keydown-binder';
 import { showModal } from '~/ui/components/modals';
 import { KonnectOrgMigrationModal } from '~/ui/components/modals/konnect-org-migration-modal';
 import { SettingsModal, showSettingsModal } from '~/ui/components/modals/settings-modal';
-import { NtlmGlobalWarningBanner } from '~/ui/components/ntlm-warning-banner';
+import { NtlmGlobalWarning } from '~/ui/components/ntlm-warning-banner';
 import { PresentUsers } from '~/ui/components/present-users';
 import { KonnectMovedOnboarding } from '~/ui/components/project/konnect-moved-onboarding';
 import { OrganizationSelect } from '~/ui/components/project/organization-select';
@@ -37,7 +37,6 @@ import { useCurrentPlan, useCurrentUser, useOrganizations } from '~/ui/hooks/use
 import { useCloseConnection } from '~/ui/hooks/use-close-connection';
 import { useKonnectOAuthConnected } from '~/ui/hooks/use-konnect-oauth-connected';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
-import { useShowNtlmWarning } from '~/ui/hooks/use-show-ntlm-warning';
 import { useUntrackedProjects } from '~/ui/hooks/use-untracked-projects';
 import { refreshKonnectAccess } from '~/ui/organization-utils';
 import type { AsyncTask } from '~/ui/utils/router';
@@ -244,6 +243,9 @@ const Component = () => {
   const { untrackedProjects, untrackedWorkspaces } = useUntrackedProjects(organizations, userSession.accountId);
   const hasUntrackedData = untrackedProjects.length > 0 || untrackedWorkspaces.length > 0;
   const isScratchPad = organizationId === models.organization.SCRATCHPAD_ORGANIZATION_ID;
+  const ntlmOrganizations = isScratchPad
+    ? [{ id: models.organization.SCRATCHPAD_ORGANIZATION_ID, name: 'Scratch Pad' }]
+    : organizations;
   const isLocalOrganization = models.organization.isLocalOrganizationId(organizationId);
   const isKonnectOrganization = models.organization.isKonnectOrganizationId(organizationId);
   const hasKonnectOAuth = useKonnectOAuthConnected();
@@ -253,7 +255,6 @@ const Component = () => {
   // Must wait for the migration-conflict check so it never races or overlaps the migration modal
   // (z-50 vs. the modal's z-10 backdrop — it would render on top of an unresolved choice otherwise).
   const [orgSelectNode, setOrgSelectNode] = useState<HTMLDivElement | null>(null);
-  const { showNtlmWarning, dismissNtlmWarning } = useShowNtlmWarning();
   const [hasSeenKonnectMovedNotice, setHasSeenKonnectMovedNotice] = reactUse.useLocalStorage(
     'hasSeenKonnectMovedNotice',
     false,
@@ -337,7 +338,7 @@ const Component = () => {
                 </div>
               </header>
               <div className="flex min-h-0 flex-col overflow-hidden border-b border-(--hl-md) [grid-area:Content]">
-                {showNtlmWarning && <NtlmGlobalWarningBanner onDismiss={dismissNtlmWarning} />}
+                <NtlmGlobalWarning organizations={ntlmOrganizations} />
                 <div className="min-h-0 flex-1 overflow-hidden">
                   <RunnerProvider>
                     <Outlet />
@@ -474,7 +475,7 @@ const Component = () => {
         </SidebarContext.Provider>
       </InsomniaTabProvider>
     </InsomniaEventStreamProvider>
-  );
-};
+    );
+  };
 
 export default Component;

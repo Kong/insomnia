@@ -3,7 +3,7 @@ import { models, services } from 'insomnia-data';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocalStorage } from 'react-use';
 
-import { getAuthObjectOrNull } from '~/network/authentication';
+import { getAuthObjectOrNull, isAuthEnabled } from '~/network/authentication';
 import { AnalyticsEvent } from '~/ui/analytics';
 
 export const NTLM_WARNING_MESSAGE =
@@ -20,38 +20,77 @@ export const isNtlmAuthentication = (authentication?: unknown): boolean =>
     authentication && typeof authentication === 'object' && 'type' in authentication && authentication.type === 'ntlm',
   );
 
-export const shouldShowNtlmWarningForRequest = async (
+export interface NtlmRequestWarningSource {
+  type: 'requestGroup' | 'workspace';
+  id: string;
+}
+
+export interface NtlmRequestWarning {
+  show: boolean;
+  source?: NtlmRequestWarningSource;
+}
+
+export const getNtlmWarningForRequest = async (
   request: Partial<Pick<Request, 'parentId' | 'authentication'>>,
-): Promise<boolean> => {
-  if (isNtlmAuthentication(getAuthObjectOrNull(request.authentication))) {
-    return true;
+): Promise<NtlmRequestWarning> => {
+  const ownAuth = getAuthObjectOrNull(request.authentication);
+  if (isNtlmAuthentication(ownAuth)) {
+    return { show: true };
+  }
+  if (ownAuth && request.authentication && isAuthEnabled(request.authentication)) {
+    return { show: false };
   }
 
   let parentId = request.parentId;
   while (parentId) {
     const requestGroup = await services.requestGroup.getById(parentId);
     if (requestGroup) {
-      if (isNtlmAuthentication(getAuthObjectOrNull(requestGroup.authentication))) {
-        return true;
+      const auth = getAuthObjectOrNull(requestGroup.authentication);
+      if (auth && requestGroup.authentication && isAuthEnabled(requestGroup.authentication)) {
+        return isNtlmAuthentication(auth)
+          ? { show: true, source: { type: 'requestGroup', id: requestGroup._id } }
+          : { show: false };
       }
       parentId = requestGroup.parentId;
       continue;
     }
 
     const workspace = await services.workspace.getById(parentId);
-    return isNtlmAuthentication(getAuthObjectOrNull(workspace?.authentication));
+    const workspaceAuth = getAuthObjectOrNull(workspace?.authentication);
+    if (
+      workspaceAuth &&
+      workspace?.authentication &&
+      isAuthEnabled(workspace.authentication) &&
+      isNtlmAuthentication(workspaceAuth)
+    ) {
+      return { show: true, source: { type: 'workspace', id: workspace._id } };
+    }
+    return { show: false };
   }
 
-  return false;
+  return { show: false };
 };
 
-const NTLM_AUTH_MODEL_TYPES = new Set([models.request.type, models.requestGroup.type, models.workspace.type]);
+export const shouldShowNtlmWarningForRequest = async (
+  request: Partial<Pick<Request, 'parentId' | 'authentication'>>,
+): Promise<boolean> => (await getNtlmWarningForRequest(request)).show;
+
+const NTLM_AUTH_MODEL_TYPES = new Set([
+  models.request.type,
+  models.requestGroup.type,
+  models.workspace.type,
+  models.project.type,
+]);
 const REFRESH_INTERVAL_MS = 30 * 60 * 1000;
+const REQUEST_WARNING_REFRESH_DEBOUNCE_MS = 100;
 
 const affectsNtlmAuth = (changes: ChangeBufferEvent[]) =>
   changes.some(([event, doc, patches]) => {
     if (!NTLM_AUTH_MODEL_TYPES.has(doc.type)) {
       return false;
+    }
+    if (doc.type === models.project.type) {
+      return event === 'update' && (patches.length === 0 || patches.some(patch => 'parentId' in patch));
     }
     if ('authentication' in doc && isNtlmAuthentication(doc.authentication)) {
       return true;
@@ -61,13 +100,13 @@ const affectsNtlmAuth = (changes: ChangeBufferEvent[]) =>
       (patches.length === 0 || patches.some(patch => 'authentication' in patch || 'parentId' in patch))
     );
   });
-const INITIAL_REFRESH_DEBOUNCE_MS = 100;
-
-export const useShowNtlmWarning = () => {
+export const useShowNtlmWarning = (organizationIds: string[]) => {
   const [isDismissed, setIsDismissed] = useLocalStorage<boolean>(NTLM_WARNING_DISMISSED_KEY, false);
   const [hasNtlmAuth, setHasNtlmAuth] = useState(false);
   const hasNtlmAuthRef = useRef(false);
+  const refreshRef = useRef<(() => Promise<boolean>) | null>(null);
   const dismissed = Boolean(isDismissed);
+  const organizationIdsKey = organizationIds.join(',');
 
   useEffect(() => {
     if (dismissed) {
@@ -77,89 +116,36 @@ export const useShowNtlmWarning = () => {
     }
     let active = true;
     let requestId = 0;
-    let refreshTimer: number | undefined;
-    let lastRefreshAt = 0;
-    let inFlight = false;
-    let pendingRefresh = false;
 
-    const clearScheduledRefresh = () => {
-      if (refreshTimer !== undefined) {
-        window.clearTimeout(refreshTimer);
-        refreshTimer = undefined;
-      }
-    };
-
-    const refresh = async () => {
-      if (inFlight) {
-        pendingRefresh = true;
-        return;
-      }
-      inFlight = true;
-      lastRefreshAt = Date.now();
+    const refresh = async (): Promise<boolean> => {
       const currentRequestId = ++requestId;
       try {
-        const nextHasNtlmAuth = await services.helpers.hasNtlmAuth();
+        const nextHasNtlmAuth = await services.helpers.hasNtlmAuth(
+          organizationIdsKey ? organizationIdsKey.split(',') : [],
+        );
         if (active && currentRequestId === requestId) {
-          const visibilityChanged = hasNtlmAuthRef.current !== nextHasNtlmAuth;
           hasNtlmAuthRef.current = nextHasNtlmAuth;
           setHasNtlmAuth(nextHasNtlmAuth);
-          if (visibilityChanged) {
-            clearScheduledRefresh();
-          }
         }
+        return nextHasNtlmAuth;
       } catch (error) {
         console.warn('Failed to check for NTLM authentication', error);
-      } finally {
-        inFlight = false;
-        if (active && pendingRefresh) {
-          pendingRefresh = false;
-          scheduleRefresh();
-        }
+        return hasNtlmAuthRef.current;
       }
     };
 
-    const scheduleRefresh = () => {
-      if (inFlight) {
-        pendingRefresh = true;
-        return;
-      }
-      if (hasNtlmAuthRef.current) {
-        // While visible, coalesce removals into one refresh at the end of the 30-minute window.
-        if (refreshTimer !== undefined) {
-          return;
-        }
-        const delay = Math.max(0, REFRESH_INTERVAL_MS - (Date.now() - lastRefreshAt));
-        if (delay === 0) {
-          void refresh();
-          return;
-        }
-        refreshTimer = window.setTimeout(() => {
-          refreshTimer = undefined;
-          void refresh();
-        }, delay);
-        return;
-      }
-      // While hidden, debounce so newly introduced NTLM appears promptly once edits settle.
-      clearScheduledRefresh();
-      refreshTimer = window.setTimeout(() => {
-        refreshTimer = undefined;
-        void refresh();
-      }, INITIAL_REFRESH_DEBOUNCE_MS);
-    };
-
+    refreshRef.current = refresh;
     void refresh();
-    const unsubscribe = window.main.on('db.changes', (_, changes: ChangeBufferEvent[]) => {
-      if (affectsNtlmAuth(changes)) {
-        scheduleRefresh();
-      }
-    });
+    const interval = window.setInterval(() => {
+      void refresh();
+    }, REFRESH_INTERVAL_MS);
 
     return () => {
       active = false;
-      unsubscribe();
-      clearScheduledRefresh();
+      refreshRef.current = null;
+      window.clearInterval(interval);
     };
-  }, [dismissed]);
+  }, [dismissed, organizationIdsKey]);
 
   const showNtlmWarning = !dismissed && hasNtlmAuth;
 
@@ -176,17 +162,22 @@ export const useShowNtlmWarning = () => {
     window.main.trackAnalyticsEvent({ event: AnalyticsEvent.ntlmWarningDismissed });
   }, [setIsDismissed]);
 
-  return { showNtlmWarning, dismissNtlmWarning };
+  const refreshNtlmWarning = useCallback(async () => {
+    return (await refreshRef.current?.()) ?? false;
+  }, []);
+
+  return { showNtlmWarning, dismissNtlmWarning, refreshNtlmWarning };
 };
 
-export const useShowNtlmWarningForRequest = (request?: Request) => {
+export const useShowNtlmWarningForRequest = (request?: Request): NtlmRequestWarning => {
   const requestId = request?._id;
   const authenticationType = request?.authentication?.type;
+  const authenticationDisabled = request?.authentication?.disabled;
   const parentId = request?.parentId;
-  const [showNtlmWarning, setShowNtlmWarning] = useState(false);
+  const [warning, setWarning] = useState<NtlmRequestWarning>({ show: false });
 
   useEffect(() => {
-    setShowNtlmWarning(false);
+    setWarning({ show: false });
     if (!requestId) {
       return;
     }
@@ -204,12 +195,14 @@ export const useShowNtlmWarningForRequest = (request?: Request) => {
       inFlight = true;
       const currentRequestId = ++requestSequence;
       try {
-        const nextShowNtlmWarning = await shouldShowNtlmWarningForRequest({
+        const nextWarning = await getNtlmWarningForRequest({
           parentId,
-          authentication: authenticationType ? ({ type: authenticationType } as Request['authentication']) : undefined,
+          authentication: authenticationType
+            ? ({ type: authenticationType, disabled: authenticationDisabled } as Request['authentication'])
+            : undefined,
         });
         if (active && currentRequestId === requestSequence) {
-          setShowNtlmWarning(nextShowNtlmWarning);
+          setWarning(nextWarning);
         }
       } catch (error) {
         console.warn('Failed to check request for NTLM authentication', error);
@@ -230,7 +223,7 @@ export const useShowNtlmWarningForRequest = (request?: Request) => {
       window.clearTimeout(refreshTimer);
       refreshTimer = window.setTimeout(() => {
         void refresh();
-      }, INITIAL_REFRESH_DEBOUNCE_MS);
+      }, REQUEST_WARNING_REFRESH_DEBOUNCE_MS);
     });
 
     return () => {
@@ -238,7 +231,7 @@ export const useShowNtlmWarningForRequest = (request?: Request) => {
       unsubscribe();
       window.clearTimeout(refreshTimer);
     };
-  }, [requestId, authenticationType, parentId]);
+  }, [requestId, authenticationType, authenticationDisabled, parentId]);
 
-  return showNtlmWarning;
+  return warning;
 };

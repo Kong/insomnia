@@ -16,7 +16,17 @@ test('shows NTLM warnings for existing requests and remembers global dismissal',
   await expect.soft(insomnia.page.getByTestId('ntlm-global-warning')).toBeHidden();
 
   await insomnia.projectPage.importFixture('ntlm-warning-collection.yaml');
-  await expect.soft(insomnia.page.getByTestId('ntlm-global-warning')).toBeVisible({ timeout: 15_000 });
+  await insomnia.relaunch();
+  await dismissEncryptionNotice();
+  await expect.soft(insomnia.page.getByTestId('ntlm-global-warning')).toBeVisible();
+
+  await insomnia.page.getByRole('button', { name: 'See All NTLM usage' }).click();
+  const ntlmUsageDialog = insomnia.page.getByRole('dialog').filter({ hasText: 'NTLM usage' });
+  await expect.soft(ntlmUsageDialog).toBeVisible();
+  await expect.soft(ntlmUsageDialog.getByText('own ntlm request')).toBeVisible();
+  await expect.soft(ntlmUsageDialog.getByText('ntlm folder')).toBeVisible();
+  await expect.soft(ntlmUsageDialog.getByText('Open Folder')).toBeVisible();
+  await ntlmUsageDialog.getByRole('button', { name: 'Close' }).click();
 
   await insomnia.navigationSidebar.clickRequestOrFolder('own ntlm request');
   await expect.soft(insomnia.page.getByTestId('ntlm-request-warning')).toBeVisible();
@@ -28,7 +38,7 @@ test('shows NTLM warnings for existing requests and remembers global dismissal',
   await expect.soft(insomnia.page.getByTestId('ntlm-request-warning')).toBeHidden();
 
   await insomnia.navigationSidebar.clickRequestOrFolder('overridden ntlm request');
-  await expect.soft(insomnia.page.getByTestId('ntlm-request-warning')).toBeVisible();
+  await expect.soft(insomnia.page.getByTestId('ntlm-request-warning')).toBeHidden();
 
   await insomnia.navigationSidebar.clickRequestOrFolder('own ntlm request');
   await insomnia.page.getByRole('button', { name: 'Got it' }).click();
