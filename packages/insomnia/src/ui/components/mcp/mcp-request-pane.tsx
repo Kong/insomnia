@@ -1,12 +1,18 @@
 import { type RJSFSchema } from '@rjsf/utils';
 import type { EditorChange } from 'codemirror';
-import type { Environment, EnvironmentKvPairData, McpPayload } from 'insomnia-data';
+import type { Environment, EnvironmentKvPairData, McpPayload, McpProtocolEra } from 'insomnia-data';
 import React, { type FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Heading, Tab, TabList, TabPanel, Tabs, Toolbar } from 'react-aria-components';
+import { Button, Heading, Radio, RadioGroup, Tab, TabList, TabPanel, Tabs, Toolbar } from 'react-aria-components';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import { useLatest } from 'react-use';
 
 import { docsMcpClient } from '~/common/documentation';
+import {
+  getEffectiveProtocolEra,
+  PROTOCOL_ERA_DESCRIPTIONS,
+  PROTOCOL_ERA_LABELS,
+  SUPPORTED_PROTOCOL_ERAS,
+} from '~/common/mcp-protocol-era';
 import { buildResourceJsonSchema, fillUriTemplate } from '~/common/mcp-utils';
 import type { McpReadyState } from '~/main/mcp/types';
 import { useWorkspaceLoaderData } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
@@ -32,7 +38,7 @@ import { McpUrlActionBar } from './mcp-url-bar';
 import type { PrimitiveSubItem } from './types';
 
 const supportedAuthTypes: AuthTypes[] = ['basic', 'oauth2', 'bearer', 'apikey'];
-export type RequestPaneTabs = 'params' | 'auth' | 'headers' | 'roots';
+export type RequestPaneTabs = 'params' | 'auth' | 'headers' | 'roots' | 'protocol';
 
 const PaneReadOnlyBanner = () => {
   return (
@@ -119,8 +125,18 @@ export const McpRequestPane: FC<Props> = ({
   const mcpPayloadPatcher = useRequestPayloadPatcher();
   const latestPayloadPatcherRef = useLatest(mcpPayloadPatcher);
 
+  const protocolEra = getEffectiveProtocolEra(activeRequest.protocolEra);
   const isConnected = readyState === 'connected';
   const isDisconnected = readyState === 'disconnected';
+
+  // Switch to the params tab once the connection is established, so the server primitives are shown
+  const previousReadyStateRef = useRef(readyState);
+  useEffect(() => {
+    if (previousReadyStateRef.current !== 'connected' && readyState === 'connected') {
+      onTabChange('params');
+    }
+    previousReadyStateRef.current = readyState;
+  }, [readyState, onTabChange]);
 
   // Reset the response pane state when we switch requests, the environment gets modified
   // Some of the UI(tokens) depends on the readyState, so we include it here as well
@@ -274,6 +290,12 @@ export const McpRequestPane: FC<Props> = ({
           className="flex h-(--line-height-sm) w-full shrink-0 items-center overflow-x-auto border-b border-solid border-b-(--hl-md) bg-(--color-bg)"
           aria-label="Request pane tabs"
         >
+          <Tab
+            className="flex h-full shrink-0 cursor-pointer items-center justify-between gap-2 px-3 py-1 text-(--hl) outline-hidden transition-colors duration-300 select-none hover:bg-(--hl-sm) hover:text-(--color-font) focus:bg-(--hl-sm) aria-selected:bg-(--hl-xs) aria-selected:text-(--color-font) aria-selected:hover:bg-(--hl-sm) aria-selected:focus:bg-(--hl-sm)"
+            id="protocol"
+          >
+            <span>Protocol</span>
+          </Tab>
           <Tab
             className="flex h-full shrink-0 cursor-pointer items-center justify-between gap-2 px-3 py-1 text-(--hl) outline-hidden transition-colors duration-300 select-none hover:bg-(--hl-sm) hover:text-(--color-font) focus:bg-(--hl-sm) aria-selected:bg-(--hl-xs) aria-selected:text-(--color-font) aria-selected:hover:bg-(--hl-sm) aria-selected:focus:bg-(--hl-sm)"
             id="params"
@@ -443,6 +465,28 @@ export const McpRequestPane: FC<Props> = ({
             textOnly
             onChange={handleEnvChange}
           />
+        </TabPanel>
+        <TabPanel className="w-full flex-1 overflow-y-auto" id="protocol">
+          {!isDisconnected && <PaneReadOnlyBanner />}
+          <RadioGroup
+            aria-label="Protocol era"
+            name="protocolEra"
+            className="flex flex-col gap-2 p-(--padding-md)"
+            value={protocolEra}
+            isDisabled={!isDisconnected}
+            onChange={era => patchRequest(requestId, { protocolEra: era as McpProtocolEra })}
+          >
+            {SUPPORTED_PROTOCOL_ERAS.map(era => (
+              <Radio
+                key={era}
+                value={era}
+                className="rounded-sm border border-solid border-(--hl-md) p-3 transition-colors hover:bg-(--hl-xs) focus:bg-(--hl-sm) focus:outline-hidden data-disabled:opacity-50 data-selected:border-(--color-surprise) data-selected:ring-2 data-selected:ring-(--color-surprise)"
+              >
+                <p className="font-bold">{PROTOCOL_ERA_LABELS[era]}</p>
+                <p className="text-(--hl)">{PROTOCOL_ERA_DESCRIPTIONS[era]}</p>
+              </Radio>
+            ))}
+          </RadioGroup>
         </TabPanel>
         <TabPanel className="flex w-full flex-1 flex-col overflow-hidden" id="roots">
           <McpRootsPanel request={activeRequest} readyState={readyState} />
