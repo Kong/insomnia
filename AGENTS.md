@@ -86,6 +86,7 @@ See also `DEVELOPMENT.md`.
 
 Repo-developer skills live in `.agents/skills/<name>/SKILL.md`. Use them for matching tasks:
 
+- `add-model-property`: add a property to an existing data model without making untouched items show as changed in Git Sync or Cloud Sync (`.agents/skills/add-model-property/SKILL.md`).
 - `component-docs`: add or update a component doc in `packages/insomnia-component-docs` (`.agents/skills/component-docs/SKILL.md`).
 - `fix-scripting-feature`: debug pre-request/after-response/test script (`pm.*` / `insomnia.*`) failures (`.agents/skills/fix-scripting-feature/SKILL.md`).
 - `fix-test-cli-ci`: reproduce and fix `test-cli.yml` / `inso` bundle test failures locally (`.agents/skills/fix-test-cli-ci/SKILL.md`).
