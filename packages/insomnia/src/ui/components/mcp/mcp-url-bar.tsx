@@ -6,6 +6,7 @@ import { Button as RaButton, Heading, Radio, RadioGroup } from 'react-aria-compo
 import { useParams } from 'react-router';
 import { useLatest } from 'react-use';
 
+import { getEffectiveProtocolEra } from '~/common/mcp-protocol-era';
 import { getConfidentialBasicAuthHeaderValue } from '~/common/network/sensitive-value-collector';
 import { getDataFromKVPair } from '~/common/utils/environment-utils';
 import type { McpReadyState } from '~/main/mcp/types';
@@ -145,6 +146,7 @@ export const McpUrlActionBar = ({
         console.error('[mcp] Failed to get auth header', error);
       }
     }
+    const protocolEra = getEffectiveProtocolEra(request.protocolEra);
 
     return {
       url: rendered.url,
@@ -154,6 +156,7 @@ export const McpUrlActionBar = ({
       suppressUserAgent: rendered.suppressUserAgent,
       cookieJar: rendered.workspaceCookieJar,
       env: rendered.env,
+      protocolEra,
       sensitiveValues,
     };
   }, [environmentId, request]);
