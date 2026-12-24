@@ -35,9 +35,13 @@ test('shows NTLM warnings for existing requests and remembers global dismissal',
   await expect.soft(insomnia.page.getByTestId('ntlm-request-warning')).toBeVisible();
 
   await insomnia.navigationSidebar.clickRequestOrFolder('plain request');
+  // Let the async ancestor lookup settle before asserting the warning stays hidden.
+  await new Promise(resolve => setTimeout(resolve, 500));
   await expect.soft(insomnia.page.getByTestId('ntlm-request-warning')).toBeHidden();
 
   await insomnia.navigationSidebar.clickRequestOrFolder('overridden ntlm request');
+  // Let the async ancestor lookup settle before asserting the warning stays hidden.
+  await new Promise(resolve => setTimeout(resolve, 500));
   await expect.soft(insomnia.page.getByTestId('ntlm-request-warning')).toBeHidden();
 
   await insomnia.navigationSidebar.clickRequestOrFolder('own ntlm request');
