@@ -82,11 +82,15 @@ export const fetchRequestData = async (
   requestId: string,
   // Override the active environment id to use for the request
   overrideEnvironmentId?: string,
+  // The request to execute instead of the stored one. Its ancestors (and so its
+  // scripts) still come from the stored request at `requestId`; the Try-it flow
+  // uses this to send an unsaved copy of an example's snapshot.
+  requestOverride?: Request,
 ) => {
-  const request = await services.request.getById(requestId);
-  invariant(request, 'failed to find request ' + requestId);
+  const storedRequest = await services.request.getById(requestId);
+  invariant(storedRequest, 'failed to find request ' + requestId);
   const ancestors = await db.withAncestors<Request | RequestGroup | Workspace | Project | MockRoute | MockServer>(
-    request,
+    storedRequest,
     [
       models.request.type,
       models.requestGroup.type,
@@ -97,6 +101,7 @@ export const fetchRequestData = async (
     ],
   );
 
+  const request = requestOverride ?? storedRequest;
   const workspaceDoc = ancestors.find(models.workspace.isWorkspace);
   invariant(workspaceDoc?._id, 'failed to find workspace');
   const workspaceId = workspaceDoc._id;
@@ -188,6 +193,8 @@ export const fetchMcpRequestData = async (mcpRequestId: string) => {
   };
 };
 
+export type FetchRequestDataResult = Awaited<ReturnType<typeof fetchRequestData>>;
+
 export const fetchWorkspaceData = async (workspaceId: string) => {
   const workspace = await services.workspace.getById(workspaceId);
   invariant(workspace, 'failed to find workspace ' + workspaceId);
@@ -233,7 +240,7 @@ export const tryToExecutePreRequestScript = async (
     timelinePath,
     responseId,
     ancestors,
-  }: Awaited<ReturnType<typeof fetchRequestData>>,
+  }: FetchRequestDataResult,
   transientVariables: Environment,
   userUploadEnvironment?: UserUploadEnvironment,
   iteration?: number,

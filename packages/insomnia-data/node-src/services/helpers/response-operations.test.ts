@@ -6,7 +6,7 @@ import type { McpResponse, Response, RunnerTestResult, SocketIOResponse, WebSock
 import { database as db, models, services } from 'insomnia-data';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { removeAllResponseHistory } from './response-operations';
+import { removeAllResponseHistory, removeResponseFiles } from './response-operations';
 
 const writeFile = (dir: string, name: string) => {
   const filePath = path.join(dir, name);
@@ -106,5 +106,42 @@ describe('removeAllResponseHistory', () => {
     // A file left behind still holds the confidential body, so the caller must hear about it
     // instead of being told the history was cleared.
     await expect(removeAllResponseHistory()).rejects.toThrow('EPERM');
+  });
+});
+
+describe('removeResponseFiles', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('unlinks the body and timeline files', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'remove-response-files-'));
+    const bodyPath = writeFile(dir, 'body');
+    const timelinePath = writeFile(dir, 'timeline');
+
+    await removeResponseFiles({ bodyPath, timelinePath });
+
+    expect(fs.existsSync(bodyPath)).toBe(false);
+    expect(fs.existsSync(timelinePath)).toBe(false);
+  });
+
+  it('ignores files that are already gone', async () => {
+    await expect(
+      removeResponseFiles({
+        bodyPath: path.join(os.tmpdir(), 'missing-body'),
+        timelinePath: path.join(os.tmpdir(), 'missing-timeline'),
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('surfaces an unlink failure that is not a missing file', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'remove-response-files-'));
+    const permissionError: NodeJS.ErrnoException = new Error('EPERM: operation not permitted');
+    permissionError.code = 'EPERM';
+    vi.spyOn(fs.promises, 'unlink').mockRejectedValue(permissionError);
+
+    await expect(
+      removeResponseFiles({ bodyPath: writeFile(dir, 'locked-body'), timelinePath: writeFile(dir, 'locked-timeline') }),
+    ).rejects.toThrow('EPERM');
   });
 });

@@ -61,6 +61,27 @@ export async function removeResponsesForRequest(requestId: string, environmentId
   await db.removeWhere(type, query);
 }
 
+// Only a file that is already gone is ignored. Anything else (a locked or read-only file)
+// means a confidential body or timeline is still on disk, so it has to reach the caller
+// rather than be reported as a successful clear.
+const unlinkIfExists = (path?: string) =>
+  path
+    ? fs.promises.unlink(path).catch((err: NodeJS.ErrnoException) => {
+        if (err.code !== 'ENOENT') {
+          throw err;
+        }
+      })
+    : Promise.resolve();
+
+/**
+ * Deletes the body and timeline files of a response that has no DB row, such as the one Try it
+ * builds in memory. Nothing else will ever point at them, so without this they stay on disk
+ * forever. A file that is already gone is ignored; anything else reaches the caller.
+ */
+export async function removeResponseFiles(response: Pick<Response, 'bodyPath' | 'timelinePath'>) {
+  await Promise.all([unlinkIfExists(response.bodyPath), unlinkIfExists(response.timelinePath)]);
+}
+
 /**
  * Delete every locally stored response and collection-runner result, across every project
  * and collection.
@@ -71,18 +92,6 @@ export async function removeResponsesForRequest(requestId: string, environmentId
  * just the database rows. None of these types sync, so this only affects this machine.
  */
 export async function removeAllResponseHistory() {
-  // Only a file that is already gone is ignored. Anything else (a locked or read-only file)
-  // means a confidential body or timeline is still on disk, so it has to reach the caller
-  // rather than be reported as a successful clear.
-  const unlinkIfExists = (path?: string) =>
-    path
-      ? fs.promises.unlink(path).catch((err: NodeJS.ErrnoException) => {
-          if (err.code !== 'ENOENT') {
-            throw err;
-          }
-        })
-      : Promise.resolve();
-
   for (const type of [
     responseType,
     models.webSocketResponse.type,

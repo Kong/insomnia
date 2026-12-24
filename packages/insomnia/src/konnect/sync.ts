@@ -13,6 +13,7 @@ import {
   type KonnectRoute,
   type KonnectService,
 } from './api';
+import type { TokenSource } from './auth';
 import { applyExpressionFields } from './expression-parser';
 import { matchesProjectFilter } from './project-filter';
 import { getKonnectDeploymentType } from './transform';
@@ -55,7 +56,7 @@ export interface SyncResult {
 }
 
 interface SyncParams {
-  pat: string;
+  pat: TokenSource;
   organizationId: string;
   signal?: AbortSignal;
   /** Dev only: sync just the control planes whose name matches (see `matchesProjectFilter`). */
@@ -65,7 +66,7 @@ interface SyncParams {
 
 /** Invariants that are constant for the lifetime of a single Control Plane sync pass. */
 interface ServiceSyncContext {
-  pat: string;
+  pat: TokenSource;
   controlPlane: KonnectControlPlane;
   project: Project;
   region: string;
@@ -590,7 +591,7 @@ interface ControlPlaneSyncAccumulators {
 }
 
 interface SyncContext {
-  pat: string;
+  pat: TokenSource;
   organizationId: string;
   existingProjectsByKonnectId: Map<string, Project>;
   signal?: AbortSignal;

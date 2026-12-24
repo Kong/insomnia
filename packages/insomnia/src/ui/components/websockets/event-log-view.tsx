@@ -1,7 +1,17 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { format } from 'date-fns';
-import React, { type FC, useEffect, useRef, useState } from 'react';
-import { Button, Cell, Column, Row, Table, TableBody, TableHeader } from 'react-aria-components';
+import React, { type FC, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Button,
+  Cell,
+  Column,
+  Row,
+  Table,
+  TableBody,
+  TableHeader,
+  Tooltip,
+  TooltipTrigger,
+} from 'react-aria-components';
 
 import { HelpTooltip } from '~/ui/components/help-tooltip';
 import { Icon } from '~/ui/components/icon';
@@ -11,6 +21,8 @@ import type { McpEvent } from '../../../main/mcp/types';
 import type { CurlEvent } from '../../../main/network/curl';
 import type { SocketIOEvent } from '../../../main/network/socket-io';
 import type { WebSocketEvent } from '../../../main/network/websocket';
+import { PairedIcon } from '../mcp/calls-view';
+import { pairMcpCalls } from '../mcp/mcp-calls';
 import { type IconId, SvgIcon } from '../svg-icon';
 
 type EventTypes = WebSocketEvent | CurlEvent | SocketIOEvent | McpEvent;
@@ -190,6 +202,38 @@ export const EventLogView: FC<Props> = ({
     getItemKey: index => events[index]._id,
   });
 
+  // For mcp, map each request/response event to its counterpart so a row can jump to it
+  const linkedEvents = useMemo(() => {
+    // `label` names what the counterpart is, taken from the pairing itself rather than the direction,
+    // since both client- and server-initiated requests exist
+    const links = new Map<string, { event: McpEvent; label: 'request' | 'response' }>();
+    if (protocol !== 'mcp') {
+      return links;
+    }
+    for (const call of pairMcpCalls(events as McpEvent[])) {
+      if (call.request && call.response) {
+        links.set(call.request._id, { event: call.response, label: 'response' });
+        links.set(call.response._id, { event: call.request, label: 'request' });
+      }
+    }
+    return links;
+  }, [events, protocol]);
+
+  const selectLinkedEvent = (linked: McpEvent) => {
+    // The pressed button keeps focus, which would leave its own row highlighted via `focus-within`
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    // onSelect toggles, so don't call it when the linked row is already selected
+    if (linked._id !== selectionId) {
+      onSelect(linked);
+    }
+    const index = events.findIndex(e => e._id === linked._id);
+    if (index !== -1) {
+      virtualizer.scrollToIndex(index);
+    }
+  };
+
   useEffect(() => {
     // re-measure the virtualizer when EventLogView mounted, especially when switched in a tab
     virtualizer.measure();
@@ -233,6 +277,11 @@ export const EventLogView: FC<Props> = ({
             </Column>
             <Column className="p-3 text-left text-xs font-semibold focus:outline-hidden">Data</Column>
             <Column className="p-3 text-left text-xs font-semibold focus:outline-hidden">Time</Column>
+            {protocol === 'mcp' && (
+              <Column className="p-3 text-left text-xs font-semibold focus:outline-hidden">
+                <span />
+              </Column>
+            )}
           </TableHeader>
           <TableBody
             style={{ height: virtualizer.getTotalSize() }}
@@ -250,6 +299,7 @@ export const EventLogView: FC<Props> = ({
                   ? 'bg-(--hl-sm) outline-hidden'
                   : 'focus-within:bg-(--hl-sm) focus:outline-hidden';
               const icon = getIcon(event);
+              const link = linkedEvents.get(event._id);
               return (
                 <Row data-testid="event-row" className={`group transition-colors ${rowExtraClasses}`}>
                   <Cell
@@ -270,6 +320,33 @@ export const EventLogView: FC<Props> = ({
                   >
                     <Timestamp time={event.timestamp} />
                   </Cell>
+                  {protocol === 'mcp' && (
+                    <Cell
+                      data-testid="event-cell-link"
+                      className="w-8 border-b border-solid border-(--hl-sm) pr-2 text-right align-middle group-last-of-type:border-none focus:outline-hidden"
+                    >
+                      {link && (
+                        <TooltipTrigger delay={400}>
+                          <Button
+                            aria-label={`View linked ${link.label}`}
+                            className="inline-flex items-center justify-center rounded-sm p-1 text-(--hl) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) hover:text-(--color-font) focus:ring-(--hl-md) focus:ring-inset"
+                            onPress={() => {
+                              selectLinkedEvent(link.event);
+                            }}
+                          >
+                            <PairedIcon className="size-3.5" />
+                          </Button>
+                          <Tooltip
+                            offset={8}
+                            placement="left"
+                            className="max-w-xs rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) px-3 py-2 text-sm text-(--color-font) shadow-lg select-none focus:outline-hidden"
+                          >
+                            {`View linked ${link.label}`}
+                          </Tooltip>
+                        </TooltipTrigger>
+                      )}
+                    </Cell>
+                  )}
                 </Row>
               );
             }}

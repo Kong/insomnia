@@ -11,6 +11,7 @@ export type TabType =
   | 'environment'
   | 'mockServer'
   | 'mockRoute'
+  | 'example'
   | 'document'
   | 'collection'
   | 'runner'
@@ -293,16 +294,16 @@ export const InsomniaTabProvider: FC<PropsWithChildren> = ({ children }) => {
       }
 
       const currentTabs = appTabsRef?.current?.[organizationId];
-      if (!currentTabs) {
+      const closingTabs = currentTabs?.tabList.filter(tab => deleteIds.includes(tab.id)) ?? [];
+      if (!currentTabs || closingTabs.length === 0) {
         return;
       }
 
       if (!options.removeFromClosedTabs) {
-        const closingTabs = currentTabs.tabList.filter(tab => deleteIds.includes(tab.id));
         addClosedTabs(closingTabs);
       }
 
-      if (currentTabs.tabList.every(tab => deleteIds.includes(tab.id))) {
+      if (closingTabs.length === currentTabs.tabList.length) {
         if (options.navigateOnAllClose !== false && !models.organization.isScratchpadOrganizationId(organizationId)) {
           navigate(`/organization/${organizationId}/project/${projectId}`);
         }

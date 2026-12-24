@@ -28,6 +28,11 @@ export const cloudCredentialKeys = {
   all: ['cloudCredentials'],
 };
 
+// Git repositories connected to a local project in any organization.
+export const connectedGitRepoKeys = {
+  all: ['connectedGitRepos'],
+};
+
 export const untrackedProjectsKeys = {
   all: ['untracked-projects'],
   byTrackedOrganizationIds: (trackedOrganizationIds: string[]) => [
@@ -52,6 +57,14 @@ export const exampleKeys = {
   // the database (debounced in the example route). A DB change echo from an
   // earlier write must not roll them back.
   pendingPatch: (exampleId: string) => [...exampleKeys.all, exampleId, 'pendingPatch'],
+};
+
+// In-memory Try-it state per example, so a send stays visible across the
+// example editor's route changes. No DB document backs it: entries expire with
+// the cache's gcTime, and their response files are deleted when they expire.
+export const exampleTryKeys = {
+  all: ['exampleTry'],
+  byExample: (exampleId: string) => [...exampleTryKeys.all, exampleId],
 };
 
 export const mergeExamplePatch = <T extends Example | ExamplePatch>(base: T, patch: ExamplePatch): T => ({
@@ -296,6 +309,7 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
   const organizationIdsToRevalidate = new Set<string>();
   const workspaceIdsToRevalidate = new Set<string>();
   let shouldRevalidateCloudCredentials = false;
+  let shouldRevalidateConnectedGitRepos = false;
   let shouldRevalidateUntrackedProjects = false;
 
   // We do not use the patches here because some db operations do not contain patches like git repo file watcher
@@ -308,6 +322,10 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
 
     if (!MONITOR_DOC_TYPES.includes(doc.type)) {
       continue;
+    }
+
+    if (doc.type === models.project.type || doc.type === models.gitRepository.type) {
+      shouldRevalidateConnectedGitRepos = true;
     }
 
     if (doc.type === models.project.type) {
@@ -378,6 +396,9 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
       // instead of refetching on every keystroke's write.
       if (event === 'remove') {
         queryClient.removeQueries({ queryKey: exampleKeys.byId(doc._id) });
+        // The try entry has no DB document of its own; removing it here covers
+        // every removal path and lets its eviction listener delete the files.
+        queryClient.removeQueries({ queryKey: exampleTryKeys.byExample(doc._id) });
       } else {
         queryClient.setQueryData<Example>(exampleKeys.byId(doc._id), previous => {
           if (!previous) {
@@ -472,6 +493,9 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
   );
   if (shouldRevalidateCloudCredentials) {
     queryClient.invalidateQueries({ queryKey: cloudCredentialKeys.all, refetchType: 'all' });
+  }
+  if (shouldRevalidateConnectedGitRepos) {
+    queryClient.invalidateQueries({ queryKey: connectedGitRepoKeys.all, refetchType: 'all' });
   }
   if (shouldRevalidateUntrackedProjects) {
     queryClient.invalidateQueries({ queryKey: untrackedProjectsKeys.all });

@@ -328,7 +328,7 @@ export const CodeEditor = memo(
               if (updateFilter && filter) {
                 try {
                   const codeObj = JSON.parse(code);
-                  const results = JSONPath({ json: codeObj, path: filter.trim() });
+                  const results = JSONPath({ json: codeObj, path: filter.trim() }) as unknown[];
                   setJsonFilterMatchCount(results.length);
                   jsonString = JSON.stringify(results);
                 } catch (err) {

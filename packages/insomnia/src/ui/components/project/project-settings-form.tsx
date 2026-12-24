@@ -30,12 +30,18 @@ import { useGitProviderEmailsLoaderFetcher } from '~/routes/git-provider.emails'
 import type { GitProviderOption } from '~/sync/git/providers/types';
 import { GitConnectionInfo } from '~/ui/components/git/connection-info';
 import { GitOauthAuthBanner } from '~/ui/components/git/git-oauth-auth-banner';
+import {
+  getGitProjectShareMode,
+  shouldShareWithOrganization,
+} from '~/ui/components/project/git-project-discovery';
 import { GitRepoForm } from '~/ui/components/project/git-repo-form';
 import { GitRepoScanResult } from '~/ui/components/project/git-repo-scan-result';
 import { ProjectTypeSelect } from '~/ui/components/project/project-type-select';
 import { ProjectTypeWarning } from '~/ui/components/project/project-type-warning';
 import { useActiveView } from '~/ui/components/project/utils';
 import { useIsLightTheme } from '~/ui/hooks/theme';
+import { useOrganizations } from '~/ui/hooks/use-account-server-data';
+import { useDiscoverableGitProjects } from '~/ui/hooks/use-discoverable-git-projects';
 import { useIsGitSyncEnabled } from '~/ui/hooks/use-organization-features';
 import { resolveGitRepoBaseDir } from '~/ui/utils/git-repo-path';
 import { selectFileOrFolder } from '~/ui/utils/select-file-or-folder';
@@ -91,6 +97,9 @@ export const ProjectSettingsForm: FC<Props> = ({
   const upsertFormId = useId();
 
   const isGitSyncEnabled = useIsGitSyncEnabled(organizationId);
+  // Repositories shared in the organization cannot be linked again, same as when creating a project.
+  const discoverableGitProjects = useDiscoverableGitProjects(organizationId);
+  const organizationName = useOrganizations().find(o => o.id === organizationId)?.name || '';
 
   const isLightTheme = useIsLightTheme();
 
@@ -115,6 +124,7 @@ export const ProjectSettingsForm: FC<Props> = ({
     credentialsId?: string;
     connectRepositoryLater?: boolean;
     selectedAuthorEmail?: string | null;
+    shareWithOrganization?: boolean;
   }>({
     name: project?.name || defaultProjectName,
     uri: gitRepository?.uri || '',
@@ -146,6 +156,20 @@ export const ProjectSettingsForm: FC<Props> = ({
       onSuccessUpdate();
     }
   }, [onSuccessUpdate, updateProjectFetcher.data]);
+
+  // A failed scan (e.g. repo blocked by the org's git policy) is shown in the form's error area, on the form view,
+  // rather than falling through to the "no Insomnia files found" results view.
+  useEffect(() => {
+    if (initCloneGitRepositoryFetcher.state !== 'idle') {
+      setError(null);
+      return;
+    }
+    const scanData = initCloneGitRepositoryFetcher.data;
+    if (scanData && 'errors' in scanData && scanData.errors?.length) {
+      setError(scanData.errors.join(' '));
+      setActiveView('project');
+    }
+  }, [initCloneGitRepositoryFetcher.data, initCloneGitRepositoryFetcher.state, setActiveView]);
 
   useEffect(() => {
     if (updateProjectFetcher.state === 'idle' && updateProjectFetcher.data && updateProjectFetcher.data?.error) {
@@ -185,6 +209,7 @@ export const ProjectSettingsForm: FC<Props> = ({
         projectData: {
           ...projectData,
           storageType,
+          shareWithOrganization: shouldShareWithOrganization(shareMode, projectData.shareWithOrganization),
         },
       });
     };
@@ -224,6 +249,17 @@ export const ProjectSettingsForm: FC<Props> = ({
   const selectedProvider = providers.find(p => p.type === selectedCredential?.provider);
 
   const hideActionButtons = storageType === 'git' && !projectData.connectRepositoryLater && credentials.length === 0;
+
+  // Connecting a project to a repository for the first time, either a "connect later" Git project or a
+  // local or Cloud Sync project converted to Git, is offered for sharing like a new Git project.
+  const isFirstGitConnection =
+    storageType === 'git' &&
+    !projectData.connectRepositoryLater &&
+    (isSwitchingStorageType(project!, storageType) ||
+      project?.gitRepositoryId === models.project.EMPTY_GIT_PROJECT_ID);
+  const shareMode = isFirstGitConnection
+    ? getGitProjectShareMode(discoverableGitProjects, projectData.uri, false)
+    : 'none';
 
   // Switching to git (or reconnecting an empty/unauthenticated git project) scans
   // the remote for files first; every other case updates directly.
@@ -441,7 +477,7 @@ export const ProjectSettingsForm: FC<Props> = ({
                 <div className="flex h-7.5 items-center rounded-sm border border-(--hl-sm) px-2 opacity-75">
                   <div className="flex items-center gap-2">
                     <Icon icon="laptop" />
-                    <span>Synced from Konnect</span>
+                    <span>Synced from Kong API Gateway</span>
                   </div>
                 </div>
               </div>
@@ -699,6 +735,9 @@ export const ProjectSettingsForm: FC<Props> = ({
               providers={providers}
               formId={gitFormId}
               onCredentialValidationChange={setIsGitCredentialInvalid}
+              organizationName={organizationName}
+              discoverableGitProjects={discoverableGitProjects}
+              shareMode={shareMode}
             />
           )}
         </div>
@@ -715,8 +754,8 @@ export const ProjectSettingsForm: FC<Props> = ({
       {/* Actions */}
 
       {activeView === 'project' && !hideActionButtons && (
-        <div className="flex w-full items-center justify-end gap-2 px-0.5">
-          <div className="flex items-center gap-2">
+        <div className="flex w-full flex-col gap-3 px-0.5">
+          <div className="flex items-center gap-2 self-end">
             {onCancel && (
               <Button
                 onPress={onCancel}

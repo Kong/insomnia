@@ -54,6 +54,9 @@ function inferTabType(resource: TabResource): TabType | null {
   if (models.mockRoute.isMockRoute(resource)) {
     return 'mockRoute';
   }
+  if (models.example.isExampleLike(resource)) {
+    return 'example';
+  }
   if (models.unitTestSuite.isUnitTestSuite(resource)) {
     return 'testSuite';
   }

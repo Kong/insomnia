@@ -78,9 +78,6 @@ export const SyncHistoryModal = ({ history, onClose }: Props) => {
       className="fixed top-0 left-0 z-10 flex h-(--visual-viewport-height) w-full items-center justify-center bg-black/30"
     >
       <Modal
-        onOpenChange={isOpen => {
-          !isOpen && onClose();
-        }}
         className="flex max-h-full w-full max-w-4xl flex-col rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) p-(--padding-lg) text-(--color-font)"
       >
         <Dialog className="flex h-full flex-1 flex-col overflow-hidden outline-hidden">

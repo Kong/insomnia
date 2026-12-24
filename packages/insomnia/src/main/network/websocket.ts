@@ -38,6 +38,7 @@ import { addSetCookiesToToughCookieJar } from '../../network/set-cookie-util';
 import { ipcMainHandle, ipcMainOn } from '../ipc/electron';
 import { insecureReadFile, secureReadFile } from '../secure-read-file';
 import { createSensitiveValuesRegistry } from './sensitive-values-registry';
+import { waitForStreamEnd } from './wait-for-stream-end';
 
 export interface WebSocketConnection extends WebSocket {
   _id: string;
@@ -408,6 +409,10 @@ const openWebSocketConnection = async (
         internalRequestHeader,
       );
       timeline.forEach(t => writeTimelineEntry(options.requestId, t));
+      // Kong rejects an ACL upgrade with a small HTTP body that can arrive a tick after the
+      // headers. The response pane reads this timeline once, so let the body land before the
+      // response row exists; the bounded wait keeps a stalled body from blocking the row.
+      await waitForStreamEnd(incomingMessage);
       const responsePatch: Partial<WebSocketResponse> = {
         _id: responseId,
         parentId: request._id,
@@ -426,6 +431,8 @@ const openWebSocketConnection = async (
       const settings = await services.settings.get();
       const res = await services.webSocketResponse.create(responsePatch, settings.maxHistoryResponses);
       services.requestMeta.updateOrCreateByParentId(request._id, { activeResponseId: res._id });
+      // Past the bounded wait the body is either complete or stalled; a stalled body is
+      // treated as no evidence instead of holding the response row back further.
       deleteRequestMaps(request._id, `Unexpected response ${incomingMessage.statusCode}`);
     });
 

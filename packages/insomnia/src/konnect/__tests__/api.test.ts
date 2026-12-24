@@ -7,8 +7,10 @@ import {
   fetchAvailablePluginNames,
   fetchKonnectOrganizationId,
   fetchRoutesForService,
+  fetchWithRetry,
   validatePat,
 } from '../api';
+import type { KonnectCredential } from '../auth';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -96,7 +98,7 @@ describe('validatePat', () => {
 
     const result = await validatePat('any-token');
 
-    expect(result).toEqual({ valid: false, error: 'Konnect returned 500.' });
+    expect(result).toEqual({ valid: false, error: 'Kong API Gateway returned 500.' });
   });
 
   it('returns error when fetch throws a network error', async () => {
@@ -112,7 +114,7 @@ describe('validatePat', () => {
 
     const result = await validatePat('any-token');
 
-    expect(result).toEqual({ valid: false, error: 'Could not reach Konnect.' });
+    expect(result).toEqual({ valid: false, error: 'Could not reach Kong API Gateway.' });
   });
 });
 
@@ -181,7 +183,7 @@ describe('fetchAllControlPlanes', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 500 })));
 
     const gen = fetchAllControlPlanes('faketoken', 'us');
-    await expect(gen.next()).rejects.toThrow('Konnect API error 500 fetching control planes');
+    await expect(gen.next()).rejects.toThrow('Kong API Gateway error 500 fetching control planes');
   });
 
   it('normalizes omitted proxy_urls to null', async () => {
@@ -302,7 +304,7 @@ describe('fetchAllServices', () => {
   it('throws on non-ok response', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 502 })));
 
-    await expect(fetchAllServices('faketoken', 'cp-1', 'us')).rejects.toThrow('Konnect API error 502');
+    await expect(fetchAllServices('faketoken', 'cp-1', 'us')).rejects.toThrow('Kong API Gateway error 502');
   });
 });
 
@@ -431,7 +433,7 @@ describe('fetchAllPlugins', () => {
   it('throws on non-ok response', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 403 })));
 
-    await expect(fetchAllPlugins('faketoken', 'cp-1', 'us')).rejects.toThrow('Konnect API error 403');
+    await expect(fetchAllPlugins('faketoken', 'cp-1', 'us')).rejects.toThrow('Kong API Gateway error 403');
   });
 });
 
@@ -460,7 +462,7 @@ describe('fetchAvailablePluginNames', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ nope: true })));
 
     await expect(fetchAvailablePluginNames('faketoken', 'cp-1', 'us')).rejects.toThrow(
-      'Unexpected Konnect available-plugins response shape',
+      'Unexpected Kong API Gateway available-plugins response shape',
     );
   });
 
@@ -468,7 +470,7 @@ describe('fetchAvailablePluginNames', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ names: ['datakit', { name: 'cors' }] })));
 
     await expect(fetchAvailablePluginNames('faketoken', 'cp-1', 'us')).rejects.toThrow(
-      'Unexpected Konnect available-plugins item shape',
+      'Unexpected Kong API Gateway available-plugins item shape',
     );
   });
 
@@ -476,7 +478,7 @@ describe('fetchAvailablePluginNames', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 500 })));
 
     await expect(fetchAvailablePluginNames('faketoken', 'cp-1', 'us')).rejects.toThrow(
-      'Konnect API error 500 fetching available plugins',
+      'Kong API Gateway error 500 fetching available plugins',
     );
   });
 });
@@ -570,7 +572,7 @@ describe('retry on 429', () => {
     await drainRetryTimers();
     await promise;
 
-    expect(error?.message).toMatch('Konnect API error 429');
+    expect(error?.message).toMatch('Kong API Gateway error 429');
     // 1 initial + 5 retries = 6 total calls
     expect(fetchMock).toHaveBeenCalledTimes(6);
   });
@@ -655,6 +657,131 @@ describe('retry on 429', () => {
     expect(pages).toHaveLength(1);
     expect(pages[0]).toEqual(page1Data.map(cp => ({ ...cp, region: 'us', proxy_urls: null })));
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+// ─── Token source (single entrance for Konnect API calls) ────────────────────
+
+describe('fetchWithRetry with a token source', () => {
+  const authorizations = (fetchMock: ReturnType<typeof vi.fn>) =>
+    fetchMock.mock.calls.map(([, init]) => init.headers.Authorization);
+  const servicesPage = (offset: string | null) => jsonResponse({ data: [], offset });
+  const oauth = (token: string): KonnectCredential => ({ token, source: 'oauth', expiresAt: null });
+  const pat = (token: string): KonnectCredential => ({ token, source: 'pat', expiresAt: null });
+
+  it('asks the provider for a token on every page request', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(servicesPage('cursor')).mockResolvedValueOnce(servicesPage(null));
+    vi.stubGlobal('fetch', fetchMock);
+    const tokens = ['token-1', 'token-2'];
+
+    await fetchAllServices(async () => oauth(tokens.shift()!), 'cp-1', 'us');
+
+    expect(authorizations(fetchMock)).toEqual(['Bearer token-1', 'Bearer token-2']);
+  });
+
+  it('resolves a fresh token for each 429 retry', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(rateLimitResponse()).mockResolvedValueOnce(servicesPage(null));
+    vi.stubGlobal('fetch', fetchMock);
+    const tokens = ['token-1', 'token-2'];
+
+    const promise = fetchAllServices(async () => oauth(tokens.shift()!), 'cp-1', 'us');
+    await drainRetryTimers();
+    await promise;
+
+    expect(authorizations(fetchMock)).toEqual(['Bearer token-1', 'Bearer token-2']);
+  });
+
+  it('resends once with the replacement token after a 401', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('', { status: 401 }))
+      .mockResolvedValueOnce(servicesPage(null));
+    vi.stubGlobal('fetch', fetchMock);
+    const provider = vi.fn().mockResolvedValueOnce(oauth('stale')).mockResolvedValueOnce(oauth('fresh'));
+
+    await fetchAllServices(provider, 'cp-1', 'us');
+
+    expect(provider.mock.calls).toEqual([[], ['stale']]);
+    expect(authorizations(fetchMock)).toEqual(['Bearer stale', 'Bearer fresh']);
+  });
+
+  it('does not resend after a second 401', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response('', { status: 401 }));
+    vi.stubGlobal('fetch', fetchMock);
+    let n = 0;
+
+    await expect(fetchAllServices(async () => oauth(`token-${++n}`), 'cp-1', 'us')).rejects.toThrow(
+      'Kong API Gateway error 401',
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not ask for a replacement when a PAT gets a 401', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response('', { status: 401 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const provider = vi.fn().mockResolvedValue(pat('kpat_secret'));
+
+    await expect(fetchAllServices(provider, 'cp-1', 'us')).rejects.toThrow('Kong API Gateway error 401');
+
+    expect(provider.mock.calls).toEqual([[]]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns the 401 without resending when the provider has nothing new', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response('', { status: 401 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchAllServices(async () => oauth('same'), 'cp-1', 'us')).rejects.toThrow(
+      'Kong API Gateway error 401',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    let calls = 0;
+    await expect(fetchAllServices(async () => (calls++ === 0 ? oauth('token') : null), 'cp-1', 'us')).rejects.toThrow(
+      'Kong API Gateway error 401',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry a 401 for a fixed token', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response('', { status: 401 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchAllServices('pat', 'cp-1', 'us')).rejects.toThrow('Kong API Gateway error 401');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails before fetching when there is no token', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchAllServices(async () => null, 'cp-1', 'us')).rejects.toThrow(
+      'No Kong API Gateway credentials found.',
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('sends the method and a JSON body with a content type', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({}));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await fetchWithRetry('https://example.test/x', 'pat', undefined, { method: 'POST', body: { a: 1 } });
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.method).toBe('POST');
+    expect(init.body).toBe('{"a":1}');
+    expect(init.headers).toEqual({ 'Authorization': 'Bearer pat', 'Content-Type': 'application/json' });
+  });
+
+  it('returns the first 429 when rate limit retries are disabled', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(rateLimitResponse('30'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const response = await fetchWithRetry('https://example.test/x', 'pat', undefined, { maxRateLimitRetries: 0 });
+
+    expect(response.status).toBe(429);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 

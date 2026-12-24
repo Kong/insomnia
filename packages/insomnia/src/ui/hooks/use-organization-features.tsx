@@ -3,6 +3,7 @@ import { models, services } from 'insomnia-data';
 import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router';
 
+import { organizationServerKeys } from '~/ui/hooks/data/organization-server-keys';
 import { useServerQuery } from '~/ui/hooks/use-query';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
@@ -40,7 +41,7 @@ export function useOrganizationPermissions(organizationIdParam?: string) {
   const isEnabled = !!organizationId && !models.organization.isLocalOrganizationId(organizationId);
 
   const { data } = useServerQuery({
-    queryKey: ['organization-features', organizationId],
+    queryKey: organizationServerKeys.features(organizationId),
     queryFn: async () => {
       const { id: sessionId } = await services.userSession.get();
       const result = await getOrganizationFeatures({ organizationId, sessionId });
@@ -127,10 +128,14 @@ export function useHideSecretValues(organizationIdParam?: string) {
 
   // Only the organization's enforcement comes from the main process. The user's preference is read
   // from the root loader so toggling it takes effect immediately; this query would not refetch on its own.
+  // `staleTime: 0`: the main process already caches the features (with a TTL) and the send/render path
+  // reads that cache directly, so every mount asks it again instead of adding a second cache layer
+  // here that could disagree with what is actually sent. Each mount costs one IPC call.
   const { data: isEnforcedByOrganization = false } = useServerQuery({
-    queryKey: ['organization-hide-secret-values', organizationId],
+    queryKey: organizationServerKeys.hideSecretValues(organizationId),
     queryFn: async () =>
       (await services.organization.resolveHideSecretValuesAndOrgEnforced(organizationId)).orgEnforced,
+    staleTime: 0,
   });
 
   return {

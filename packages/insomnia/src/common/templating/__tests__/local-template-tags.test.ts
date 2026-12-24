@@ -2,7 +2,7 @@
  * Necessary because implementation assumes browser environment, e.g. Node.ELEMENT_NODE
  * @vitest-environment jsdom
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { invariant } from '~/common/utils/invariant';
 
@@ -143,6 +143,19 @@ describe('response tag', () => {
       const ctx = makeResponseContext('{"n": 0.0}');
       const result = await responseTag.run(ctx, 'body', 'req_1', '$.n', 'never', 60);
       expect(result).toBe('0');
+    });
+  });
+
+  describe('JSONPath filter expressions', () => {
+    it('evaluates filter expressions and script indexes', async () => {
+      const ctx = makeResponseContext('{"items": [{"price": 5}, {"price": 20}]}');
+
+      await expect(responseTag.run(ctx, 'body', 'req_1', '$.items[?(@.price < 10)]', 'never', 60)).resolves.toBe(
+        '{"price":5}',
+      );
+      await expect(responseTag.run(ctx, 'body', 'req_1', '$.items[(@.length-1)]', 'never', 60)).resolves.toBe(
+        '{"price":20}',
+      );
     });
   });
 
@@ -438,6 +451,42 @@ describe('jsonpath tag - standalone', () => {
     await expect(
       jsonpathTag.run({} as PluginTemplateTagContext, '{"a": 1}', '$.missing'),
     ).rejects.toThrow(/JSONPath query returned no results/);
+  });
+});
+
+describe('jsonpath tag script evaluation', () => {
+  // INS-4039: jsonpath-plus < 11.0.0 evaluates this
+  // Function-constructor payload from a template-tag argument (attacker-controlled data).
+  const rcePayload =
+    "$..[?(@.constructor[( @.getPrototypeOf(@).constructor('globalThis.__INSOMNIA_JSONPATH_RCE__ = true')() )])]";
+  const marker = globalThis as { __INSOMNIA_JSONPATH_RCE__?: boolean };
+
+  afterEach(() => {
+    delete marker.__INSOMNIA_JSONPATH_RCE__;
+  });
+
+  it('rejects the payload without evaluating it', async () => {
+    const jsonpathTag = localTemplateTags.find(p => p.templateTag.name === 'jsonpath')?.templateTag;
+    invariant(jsonpathTag, 'missing jsonpath tag in localTemplateTags');
+
+    await expect(jsonpathTag.run({} as PluginTemplateTagContext, '{"a": {"b": 1}}', rcePayload)).rejects.toThrow(
+      /Invalid JSONPath query/,
+    );
+    expect(marker.__INSOMNIA_JSONPATH_RCE__).toBeUndefined();
+  });
+
+  // Script evaluation stays enabled on purpose: filters are a documented feature, so the fix is the
+  // hardened 11.x interpreter, not `eval: false`. These keep that decision honest.
+  it('still evaluates filter and script expressions', async () => {
+    const jsonpathTag = localTemplateTags.find(p => p.templateTag.name === 'jsonpath')?.templateTag;
+    invariant(jsonpathTag, 'missing jsonpath tag in localTemplateTags');
+
+    await expect(
+      jsonpathTag.run({} as PluginTemplateTagContext, '{"a": [{"price": 5}, {"price": 20}]}', '$.a[?(@.price < 10)]'),
+    ).resolves.toEqual({ price: 5 });
+    await expect(
+      jsonpathTag.run({} as PluginTemplateTagContext, '{"a": [1, 2, 3]}', '$.a[(@.length-1)]'),
+    ).resolves.toBe(3);
   });
 });
 

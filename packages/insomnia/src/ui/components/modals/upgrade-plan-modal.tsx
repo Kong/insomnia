@@ -3,12 +3,11 @@ import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 
 import { getAppWebsiteBaseURL } from '~/common/constants';
-import { useTrialCheckLoaderFetcher } from '~/routes/trial.check';
-import { useTrialStartActionFetcher } from '~/routes/trial.start';
 import { Icon } from '~/ui/components/icon';
 import { TrialConfirmationModal } from '~/ui/components/modals/trial-confirmation-modal';
 import { usePlanData } from '~/ui/hooks/use-plan';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
+import { useStartTrial, useTrialEligibility } from '~/ui/hooks/use-trial';
 
 export interface UpgradeModalOptions extends Partial<any> {
   featureName: string;
@@ -28,8 +27,11 @@ export const UpgradePlanModal = () => {
   const { firstName, email, accountId } = userSession;
   const [open, setOpen] = useState(false);
   const [showTrialConfirmation, setShowTrialConfirmation] = useState(false);
-  const { load: checkerLoad, data: checkerData } = useTrialCheckLoaderFetcher();
-  const startFetcher = useTrialStartActionFetcher();
+  const [shouldCheckEligibility, setShouldCheckEligibility] = useState(false);
+  const { data: eligibilityData } = useTrialEligibility({ enabled: shouldCheckEligibility });
+  // A disabled query can still return cached eligibility data. Only use the data when the eligibility check is enabled.
+  const checkerData = shouldCheckEligibility ? eligibilityData : undefined;
+  const startTrial = useStartTrial();
 
   const handleUpgrade = () => {
     window.main.openInBrowser(`${getAppWebsiteBaseURL()}/app/pricing?source=app_welcome_modal`);
@@ -41,9 +43,12 @@ export const UpgradePlanModal = () => {
     setOpen(false);
   };
 
-  const handleStartTrial = () => {
-    if (startFetcher.state === 'idle') {
-      startFetcher.submit();
+  const handleStartTrial = async () => {
+    if (!startTrial.isPending) {
+      const result = await startTrial.mutateAsync();
+      if (result.success) {
+        setOpen(false);
+      }
     }
     setShowTrialConfirmation(false);
     setOpen(false);
@@ -57,9 +62,9 @@ export const UpgradePlanModal = () => {
     }
     const dismissedDate = window.localStorage.getItem(`upgrade-modal-dismissed:${accountId}`);
     if (!dismissedDate || new Date(dismissedDate).getTime() + SIXTY_DAYS < Date.now()) {
-      checkerLoad();
+      setShouldCheckEligibility(true);
     }
-  }, [checkerLoad, accountId, isFreePlan]);
+  }, [accountId, isFreePlan]);
 
   useEffect(() => {
     if (checkerData?.isEligible) {
@@ -79,12 +84,6 @@ export const UpgradePlanModal = () => {
     }
   }, [checkerData?.isEligible]);
 
-  useEffect(() => {
-    if (startFetcher.data?.success) {
-      setOpen(false);
-    }
-  }, [startFetcher.data?.success]);
-
   return (
     <ModalOverlay
       isOpen={open}
@@ -94,9 +93,6 @@ export const UpgradePlanModal = () => {
       className="fixed top-0 left-0 z-10 flex h-(--visual-viewport-height) w-full items-center justify-center bg-black/30"
     >
       <Modal
-        onOpenChange={isOpen => {
-          !isOpen && handleClose();
-        }}
         className={classnames(
           'flex w-[540px] flex-col rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) p-(--padding-lg) text-(--color-font)',
         )}
@@ -125,7 +121,7 @@ export const UpgradePlanModal = () => {
                   <li className="flex flex-col py-2">
                     <div className="flex items-center gap-[8px]">
                       <Icon icon="check-circle" className="h-[16px] text-(--color-surprise)" />
-                      <span className="font-semibold">Native Kong Konnect integrations</span>
+                      <span className="font-semibold">Native Kong API Gateway integrations</span>
                     </div>
                     <span className="mt-1 ml-[24px] text-sm">
                       Use Insomnia alongside your Kong gateways to quickly troubleshoot control plane configurations.
@@ -181,7 +177,7 @@ export const UpgradePlanModal = () => {
         isOpen={showTrialConfirmation}
         onClose={() => setShowTrialConfirmation(false)}
         onStartTrial={handleStartTrial}
-        isLoading={startFetcher.state !== 'idle'}
+        isLoading={startTrial.isPending}
       />
     </ModalOverlay>
   );

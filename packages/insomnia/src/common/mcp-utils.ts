@@ -343,7 +343,9 @@ const findListPageResult = (
   }
   const incomingEvent = mcpEvents.find(event => {
     if (event.type === 'message' && event.direction === 'INCOMING') {
-      return 'id' in event.data && event.data.id === outgoingRequestId;
+      // Server-initiated requests (e.g. roots/list) use their own id space and can collide with the client's
+      // request id, so only a JSON-RPC response (no `method`) can answer the outgoing request.
+      return !('method' in event.data) && 'id' in event.data && event.data.id === outgoingRequestId;
     }
     if (event.type === 'error') {
       return event.error?.requestId === outgoingRequestId;

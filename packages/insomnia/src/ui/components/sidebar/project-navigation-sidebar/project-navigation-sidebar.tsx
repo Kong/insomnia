@@ -1,6 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { StorageRules } from 'insomnia-api';
-import type { CollectionWorkspaceChildren, RequestGroup, Workspace } from 'insomnia-data';
+import type { DiscoverableGitProject, StorageRules } from 'insomnia-api';
+import type { CollectionWorkspaceChildren, ExampleSummary, RequestGroup, Workspace } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 import { fuzzyMatchAll } from 'insomnia-data/common';
 import {
@@ -25,6 +25,7 @@ import { database } from '~/common/database';
 import { scopeToBgColorMap, scopeToIconMap, scopeToTextColorMap } from '~/common/get-workspace-label';
 import { getUnsyncedRemoteWorkspaces } from '~/common/project';
 import { sortMethodMap } from '~/common/sorting';
+import { hasSeenKonnectOAuthNotice, markKonnectOAuthNoticeSeen } from '~/konnect/konnect-oauth-utils';
 import { useProjectDeleteActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.delete';
 import { AnalyticsEvent } from '~/ui/analytics';
 import type { WorkspaceSortOrder } from '~/ui/components/dropdowns/sidebar-project-dropdown';
@@ -33,21 +34,28 @@ import { SidebarWorkspaceDropdown } from '~/ui/components/dropdowns/sidebar-work
 import { matchesKeyBindings, useKeyboardShortcuts } from '~/ui/components/keydown-binder';
 import { showModal } from '~/ui/components/modals';
 import { AlertModal } from '~/ui/components/modals/alert-modal';
+import { getUnclonedDiscoverableGitProjects } from '~/ui/components/project/git-project-discovery';
 import { NewProjectButton, SidebarSearchField } from '~/ui/components/sidebar/project-navigation-sidebar/components';
+import { DiscoverableGitProjectNode } from '~/ui/components/sidebar/project-navigation-sidebar/discoverable-git-project-node';
 import { EmptyNode } from '~/ui/components/sidebar/project-navigation-sidebar/empty-node';
 import { KonnectEnvOnboarding } from '~/ui/components/sidebar/project-navigation-sidebar/konnect-env-onboarding';
+import { KonnectOAuthOnboarding } from '~/ui/components/sidebar/project-navigation-sidebar/konnect-oauth-onboarding';
 import { KonnectSyncIntro } from '~/ui/components/sidebar/project-navigation-sidebar/konnect-sync-intro/konnect-sync-intro';
 import { SidebarFocusOnboarding } from '~/ui/components/sidebar/project-navigation-sidebar/sidebar-focus-onboarding';
 import { UnsyncedWorkspaceNode } from '~/ui/components/sidebar/project-navigation-sidebar/unsynced-workspace-node';
 import { useProjectNavigationSidebarData } from '~/ui/components/sidebar/project-navigation-sidebar/use-navigation-sidebar-data';
 import { useDBQueryClient } from '~/ui/context/app/insomnia-app-data-context';
+import { useConnectedGitRepoUris } from '~/ui/hooks/data/use-connected-git-repos';
+import { useDiscoverableGitProjects } from '~/ui/hooks/use-discoverable-git-projects';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
+import { useKonnectOAuthConnected } from '~/ui/hooks/use-konnect-oauth-connected';
 import { useRemoteFilesByProjectId } from '~/ui/hooks/use-remote-files';
 import { useSettingsPatcher } from '~/ui/hooks/use-request';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { isPrimaryClickModifier } from '~/ui/utils';
 
 import { Icon } from '../../icon';
+import { ExampleNode } from './example-node';
 import {
   KonnectSyncActionsRow,
   KonnectSyncProgressLine,
@@ -55,6 +63,7 @@ import {
   useKonnectSyncBar,
 } from './konnect-sync-bar';
 import {
+  areRequestExamplesCollapsed,
   getIdsWithExpandedChildren,
   getSidebarGridListItemId,
   getSidebarItemParentId,
@@ -73,6 +82,7 @@ interface ProjectNavigationSidebarProps {
   storageRules: StorageRules;
   activeNodeId?: string;
   onCreateProject: () => void;
+  onCloneSharedProject: (sharedProject: DiscoverableGitProject) => void;
 }
 
 export interface ProjectNavigationSidebarHandle {
@@ -86,7 +96,7 @@ const workspaceManualSortMethod = (a: Workspace, b: Workspace, localOrder: strin
 };
 
 const ProjectNavigationSidebarInner = (
-  { storageRules, onCreateProject }: ProjectNavigationSidebarProps,
+  { storageRules, onCreateProject, onCloneSharedProject }: ProjectNavigationSidebarProps,
   ref: ForwardedRef<ProjectNavigationSidebarHandle>,
 ) => {
   const navigate = useNavigate();
@@ -174,6 +184,19 @@ const ProjectNavigationSidebarInner = (
   // (deduped with the project view). Refresh is handled inside the hook via CLOUD_SYNC_FILE_CHANGE.
   const unsyncedFilesByProjectId = useRemoteFilesByProjectId(organizationId, organizationProjects);
 
+  // Git projects other members shared with the organization, listed after the local projects until the
+  // repository is cloned on this machine, in this or any other organization.
+  const { projects: discoverableGitProjects } = useDiscoverableGitProjects(organizationId);
+  const connectedGitRepoUris = useConnectedGitRepoUris();
+  const unclonedDiscoverableGitProjects = useMemo(
+    () =>
+      getUnclonedDiscoverableGitProjects(discoverableGitProjects, [
+        ...connectedGitRepoUris,
+        ...organizationProjects.map(p => p.gitRepository?.uri ?? ''),
+      ]),
+    [discoverableGitProjects, connectedGitRepoUris, organizationProjects],
+  );
+
   useEffect(() => {
     if (projectNavigationSidebarFilter) {
       window.main.trackAnalyticsEvent({
@@ -192,6 +215,53 @@ const ProjectNavigationSidebarInner = (
       const activeFilterLower = activeFilter.toLowerCase();
 
       const collectionChildrenAndMetaByWorkspaceIds = collectionByWorkspaceIds;
+
+      // Group examples by their parent request id across the loaded collection
+      // workspaces. A request that can no longer host examples is hidden
+      // everywhere else, so its cached summaries must not render either: the
+      // app-data update path patches requests in place and cannot re-apply that
+      // filter itself. The read-side filter in `workspace-data.ts` is the primary
+      // gate — this is the fallback for the patched cache.
+      const examplesByRequestId = new Map<string, ExampleSummary[]>();
+      for (const workspaceChildren of collectionByWorkspaceIds.values()) {
+        const hostableRequestIds = new Set(
+          workspaceChildren.data.requestsAndGroups
+            .filter(models.request.isRequest)
+            .filter(models.example.canHostExamples)
+            .map(request => request._id),
+        );
+        for (const example of workspaceChildren.data.examples) {
+          if (!hostableRequestIds.has(example.parentId)) {
+            continue;
+          }
+          const examples = examplesByRequestId.get(example.parentId);
+          if (examples) {
+            examples.push(example);
+          } else {
+            examplesByRequestId.set(example.parentId, [example]);
+          }
+        }
+      }
+      for (const examples of examplesByRequestId.values()) {
+        examples.sort((a, b) => a.metaSortKey - b.metaSortKey);
+      }
+
+      // Examples are searchable rows of the collection tree, matched on the same
+      // fields `filterCollection` searches for requests (name, description).
+      const matchingExampleIds = new Set<string>();
+      if (activeFilter) {
+        for (const examples of examplesByRequestId.values()) {
+          for (const example of examples) {
+            const matches = fuzzyMatchAll(activeFilter, [example.name ?? '', example.description ?? ''], {
+              splitSpace: false,
+              loose: true,
+            });
+            if (matches?.indexes) {
+              matchingExampleIds.add(example._id);
+            }
+          }
+        }
+      }
 
       for (const project of organizationProjects) {
         const projectId = project._id;
@@ -287,9 +357,9 @@ const ProjectNavigationSidebarInner = (
               hidden: isProjectCollapsed,
             });
 
-            const requestsAndMetaInWorkspace = collectionChildrenAndMetaByWorkspaceIds.get(
-              workspaceId,
-            ) as CollectionWorkspaceChildren;
+            const requestsAndMetaInWorkspace = collectionChildrenAndMetaByWorkspaceIds.get(workspaceId) as
+              | CollectionWorkspaceChildren
+              | undefined;
             // build collection children if it's a collection workspace and parent workspace and project are not collapsed or there is an active filter
             const shouldHideCollectionChildren = isWorkspaceCollapsed || isProjectCollapsed;
             let collectionChildren =
@@ -305,6 +375,24 @@ const ProjectNavigationSidebarInner = (
             if (activeFilter) {
               // apply filter to collection children first
               collectionChildren = filterCollection(collectionChildren, activeFilter);
+              // A matching example keeps its request and that request's folders
+              // visible, the same way a matching request keeps its ancestors.
+              const collectionChildrenById = new Map(collectionChildren.map(child => [child.doc._id, child]));
+              collectionChildren.forEach(child => {
+                const hasMatchingExample = (examplesByRequestId.get(child.doc._id) ?? []).some(example =>
+                  matchingExampleIds.has(example._id),
+                );
+                if (!models.request.isRequest(child.doc) || !hasMatchingExample) {
+                  return;
+                }
+                child.hidden = false;
+                (child.ancestors ?? []).forEach(ancestorId => {
+                  const ancestor = collectionChildrenById.get(ancestorId);
+                  if (ancestor) {
+                    ancestor.hidden = false;
+                  }
+                });
+              });
               const collectionChildMatchesFilter = collectionChildren.some(child => !child.hidden);
               const workspaceMatchesFilter = Boolean(
                 fuzzyMatchAll(
@@ -351,7 +439,38 @@ const ProjectNavigationSidebarInner = (
               });
             });
 
+            // The workspace children may not be cached yet (a collapsed workspace
+            // is not fetched), so this lookup has to tolerate an absent entry:
+            // the loop below is empty then, but the map is built either way.
+            const requestMetaByParentId = new Map(
+              (requestsAndMetaInWorkspace?.dataMetas.allRequestMetas ?? [])
+                .filter(models.requestMeta.isRequestMeta)
+                .map(meta => [meta.parentId, meta] as const),
+            );
+
             collectionChildren.forEach(child => {
+              // A request's rows are its examples — all of them normally, only
+              // the matching ones while a filter is active.
+              const allExamples = models.request.isRequest(child.doc)
+                ? (examplesByRequestId.get(child.doc._id) ?? [])
+                : [];
+              const examples = activeFilter
+                ? allExamples.filter(example => matchingExampleIds.has(example._id))
+                : allExamples;
+              const hasChildren = examples.length > 0;
+              // A request's children are its examples: reuse the same `collapsed`
+              // field folders use, sourced from the app-data cache. A request with
+              // no stored meta (fresh clone, import) starts collapsed.
+              const requestMeta = requestMetaByParentId.get(child.doc._id);
+              // While filtering, the tree is force-expanded (the loader ignores
+              // parentIsCollapsed then), so a persisted collapse must not hide
+              // the examples of a matching request.
+              const collapsed = areRequestExamplesCollapsed({
+                requestCollapsed: child.collapsed,
+                hasExamples: hasChildren,
+                activeFilter: Boolean(activeFilter),
+                requestMetaCollapsed: requestMeta?.collapsed,
+              });
               items.push({
                 kind: 'collectionChild',
                 organizationId,
@@ -360,11 +479,25 @@ const ProjectNavigationSidebarInner = (
                 children: child.children,
                 ancestors: child.ancestors,
                 doc: child.doc,
-                collapsed: child.collapsed,
+                collapsed,
                 hidden: child.hidden,
                 level: child.level,
                 pinned: child.pinned,
+                hasChildren,
               });
+              if (!child.hidden && hasChildren && !collapsed) {
+                examples.forEach(example => {
+                  items.push({
+                    kind: 'example',
+                    organizationId,
+                    project: project,
+                    workspace: workspace as Workspace,
+                    doc: example,
+                    hidden: false,
+                    level: child.level + 1,
+                  });
+                });
+              }
               if (
                 models.requestGroup.isRequestGroupId(child.doc._id) &&
                 child.children?.length === 0 &&
@@ -415,6 +548,15 @@ const ProjectNavigationSidebarInner = (
         }
       }
 
+      for (const sharedProject of unclonedDiscoverableGitProjects) {
+        items.push({
+          kind: 'discoverableGitProject',
+          organizationId,
+          doc: { ...sharedProject, _id: `discoverable-git-project-${sharedProject.id}` },
+          hidden: activeFilter ? !sharedProject.name.toLowerCase().includes(activeFilterLower) : false,
+        });
+      }
+
       // If there is an active filter, expand all items to show matched results and their ancestors
       if (activeFilter) {
         items.forEach(item => {
@@ -438,6 +580,7 @@ const ProjectNavigationSidebarInner = (
     organizationWorkspaces,
     pendingCollectionWorkspaceIds,
     projectWorkspaceSortOrder,
+    unclonedDiscoverableGitProjects,
     unsyncedFilesByProjectId,
     workspaceMetas,
   ]);
@@ -631,7 +774,8 @@ const ProjectNavigationSidebarInner = (
         const requestGroupMeta = requestGroupMetas.find(meta => meta.parentId === requestGroupId);
         return {
           requestGroupId,
-          collapsed: collapsed ?? (requestGroupMeta ? !requestGroupMeta.collapsed : true),
+          // A folder without a meta renders collapsed (see flattenCollectionChildren), so toggling it expands it
+          collapsed: collapsed ?? (requestGroupMeta ? !requestGroupMeta.collapsed : false),
         };
       });
 
@@ -660,6 +804,22 @@ const ProjectNavigationSidebarInner = (
     [activeFilter, queryClient],
   );
 
+  const toggleRequest = useCallback(
+    async (requestId: string, collapsed: boolean) => {
+      // A filtered tree is force-expanded, so a click on a disclosure arrow has
+      // nothing to collapse; persist nothing (same rule as folders above).
+      if (activeFilter) {
+        return;
+      }
+      const requestMeta = await services.requestMeta.getByParentId(requestId);
+      if ((requestMeta?.collapsed ?? true) === collapsed) {
+        return;
+      }
+      await services.requestMeta.updateOrCreateByParentId(requestId, { collapsed });
+    },
+    [activeFilter],
+  );
+
   // Ids of expanded items that have at least one expanded immediate child, i.e. the items "Collapse All" has something to do for.
   // Filtering force-expands every item and toggling is disabled meanwhile, so nothing can be collapsed then.
   const idsWithExpandedChildren = useMemo(
@@ -667,7 +827,8 @@ const ProjectNavigationSidebarInner = (
     [activeFilter, flatItems],
   );
 
-  // Collapse the immediate children of a project (collections), collection (top-level folders) or folder (sub-folders).
+  // Collapse the immediate children of a project (collections), collection or folder (sub-folders
+  // and open examples sections).
   const collapseAllChildren = useCallback(
     async (item: FlatItem) => {
       if (activeFilter || !idsWithExpandedChildren.has(item.doc._id)) {
@@ -691,9 +852,26 @@ const ProjectNavigationSidebarInner = (
             !i.collapsed,
         )
         .map(i => i.doc._id);
+      // A request's "children" are its examples; its collapse flag lives on the
+      // request meta, not on the request-group meta above.
+      const expandedExampleRequestIds = flatItems
+        .filter(
+          i =>
+            i.kind === 'collectionChild' &&
+            i.doc.parentId === item.doc._id &&
+            models.request.isRequest(i.doc) &&
+            Boolean(i.hasChildren) &&
+            !i.collapsed,
+        )
+        .map(i => i.doc._id);
       const bufferId = await database.bufferChangesIndefinitely();
       try {
         await toggleRequestGroups(expandedChildFolderIds, workspace, true);
+        await Promise.all(
+          expandedExampleRequestIds.map(requestId =>
+            services.requestMeta.updateOrCreateByParentId(requestId, { collapsed: true }),
+          ),
+        );
       } finally {
         await database.flushChanges(bufferId);
       }
@@ -770,9 +948,13 @@ const ProjectNavigationSidebarInner = (
     onWorkspaceReorder: handleLocalWorkspaceReorder,
     expandedProjectAndWorkspaceIds,
     depthOffset: treeDepthOffset,
+    // Filtered rows are a subset: a midpoint computed from them would not match
+    // the order the items actually land in.
+    disableReorder: Boolean(activeFilter),
   });
   const { selectedItemId, routeInfo } = useProjectNavigationSidebarNavigation({
     toggleRequestGroups,
+    toggleRequest,
     expandProjectOrWorkspaces,
     visibleFlatItems,
     virtualizer,
@@ -900,12 +1082,20 @@ const ProjectNavigationSidebarInner = (
   });
 
   const { hasKonnectPat } = settings;
-  const showKonnectSyncIntro = isKonnectOrganization && !hasKonnectPat;
+  const hasKonnectOAuth = useKonnectOAuthConnected();
+  const showKonnectSyncIntro = isKonnectOrganization && !hasKonnectPat && !hasKonnectOAuth;
   const [onboardingEnvWorkspaceId, setOnboardingEnvWorkspaceId] = useState<string | null>(null);
   const [envOnboardingNode, setEnvOnboardingNode] = useState<HTMLDivElement | null>(null);
 
   const dismissEnvOnboarding = useCallback(() => {
     setOnboardingEnvWorkspaceId(null);
+  }, []);
+
+  const [konnectSettingsNode, setKonnectSettingsNode] = useState<HTMLButtonElement | null>(null);
+  const [konnectOAuthNoticeDismissed, setKonnectOAuthNoticeDismissed] = useState(false);
+  const dismissKonnectOAuthNotice = useCallback(() => {
+    markKonnectOAuthNoticeSeen();
+    setKonnectOAuthNoticeDismissed(true);
   }, []);
 
   const konnectSyncBar = useKonnectSyncBar({
@@ -914,6 +1104,14 @@ const ProjectNavigationSidebarInner = (
     onFirstSyncEnvWorkspace: setOnboardingEnvWorkspaceId,
     setExpandedProjectAndWorkspaceIds,
   });
+
+  // Determine whether to show the Konnect OAuth notice for legacy PAT users who haven't seen it yet.
+  const showKonnectOAuthNotice =
+    isKonnectOrganization &&
+    hasKonnectPat &&
+    !hasKonnectOAuth &&
+    !konnectOAuthNoticeDismissed &&
+    !hasSeenKonnectOAuthNotice();
 
   // One-time nudge explaining collection focus mode, anchored to the "back to
   // all projects" arrow (only rendered while a collection is actually focused).
@@ -1011,7 +1209,7 @@ const ProjectNavigationSidebarInner = (
                 onChange={setFilterInputValue}
               />
               {isKonnectOrganization ? (
-                <KonnectSyncActionsRow {...konnectSyncBar} />
+                <KonnectSyncActionsRow {...konnectSyncBar} settingsButtonRef={setKonnectSettingsNode} />
               ) : (
                 !isScratchPadOrganization && <NewProjectButton onPress={onCreateProject} />
               )}
@@ -1100,17 +1298,19 @@ const ProjectNavigationSidebarInner = (
               }
               // ArrowRight expands a collapsed item; ArrowLeft collapses an expanded one.
               const expand = e.key === 'ArrowRight';
+              const isFolder = item.kind === 'collectionChild' && models.requestGroup.isRequestGroup(item.doc);
+              const isCollapsibleRequest = item.kind === 'collectionChild' && Boolean(item.hasChildren);
               const isExpandable =
-                (item.kind === 'collectionChild' && models.requestGroup.isRequestGroup(item.doc)) ||
-                item.kind === 'project' ||
-                item.kind === 'workspace';
+                isFolder || isCollapsibleRequest || item.kind === 'project' || item.kind === 'workspace';
               if (!isExpandable || item.collapsed !== expand) {
                 return;
               }
               e.preventDefault();
               e.stopPropagation();
-              if (item.kind === 'collectionChild') {
+              if (isFolder) {
                 toggleRequestGroups([docId], item.workspace, !expand);
+              } else if (isCollapsibleRequest) {
+                toggleRequest(docId, !expand);
               } else {
                 toggleProjectOrWorkspace(docId);
               }
@@ -1156,7 +1356,7 @@ const ProjectNavigationSidebarInner = (
                       data-index={virtualItem.index}
                       textValue={item.doc.name || item.kind}
                       onAuxClick={e => {
-                        if (e.button === 1 && item.kind === 'collectionChild') {
+                        if (e.button === 1 && (item.kind === 'collectionChild' || item.kind === 'example')) {
                           e.preventDefault();
                           tabNavigate(
                             {
@@ -1229,18 +1429,22 @@ const ProjectNavigationSidebarInner = (
                               { withTab: isPrimaryClickModifier(e), shouldNavigate: true, searchParams },
                             );
                           }
-                        } else if (item.kind === 'collectionChild' || item.kind === 'pinnedRequest') {
-                          // Clicking anything inside a collection (folder, request, etc.) focuses it.
+                        } else if (
+                          item.kind === 'collectionChild' ||
+                          item.kind === 'pinnedRequest' ||
+                          item.kind === 'example'
+                        ) {
                           // Guard so re-clicking within an already-focused collection doesn't replay the transition.
                           if (enableCollectionFocus && focusedWorkspaceId !== item.workspace._id) {
                             focusWorkspace(item.workspace._id, item.project._id);
                           }
-                          if (
-                            routeInfo?.resourceId === docId &&
-                            models.requestGroup.isRequestGroupId(docId) &&
-                            routeInfo?.routeId !== 'runner'
-                          ) {
+                          // Folder and collection rows toggle when they are already
+                          // active; a request row does the same for its examples.
+                          const isActiveRow = routeInfo?.resourceId === docId && routeInfo?.routeId !== 'runner';
+                          if (isActiveRow && models.requestGroup.isRequestGroupId(docId)) {
                             toggleRequestGroups([docId], item.workspace);
+                          } else if (isActiveRow && item.kind === 'collectionChild' && item.hasChildren) {
+                            toggleRequest(docId, !item.collapsed);
                           } else {
                             tabNavigate(
                               {
@@ -1308,6 +1512,7 @@ const ProjectNavigationSidebarInner = (
                         <RequestNode
                           item={item}
                           onToggleFolder={toggleRequestGroups}
+                          onToggleRequest={toggleRequest}
                           depthOffset={treeDepthOffset}
                           onRename={() => showRenameModal(item)}
                           onCollapseAll={getCollapseAllHandler(item)}
@@ -1316,7 +1521,13 @@ const ProjectNavigationSidebarInner = (
                         />
                       )}
 
+                      {item.kind === 'example' && <ExampleNode item={item} depthOffset={treeDepthOffset} />}
+
                       {item.kind === 'unsyncedWorkspace' && <UnsyncedWorkspaceNode item={item} />}
+
+                      {item.kind === 'discoverableGitProject' && (
+                        <DiscoverableGitProjectNode item={item} onClone={({ doc }) => onCloneSharedProject(doc)} />
+                      )}
 
                       {item.kind === 'emptyProject' ||
                       item.kind === 'emptyCollection' ||
@@ -1363,6 +1574,9 @@ const ProjectNavigationSidebarInner = (
           has Konnect projects but no PAT. */}
       {isKonnectOrganization && <KonnectSyncResultPanel {...konnectSyncBar} />}
 
+      {showKonnectOAuthNotice && (
+        <KonnectOAuthOnboarding triggerElement={konnectSettingsNode} onDismiss={dismissKonnectOAuthNotice} />
+      )}
       {onboardingEnvWorkspaceId && envOnboardingNode && (
         <KonnectEnvOnboarding triggerElement={envOnboardingNode} onDismiss={dismissEnvOnboarding} />
       )}

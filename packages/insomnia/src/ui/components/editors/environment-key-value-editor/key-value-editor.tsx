@@ -18,6 +18,7 @@ import {
 import { checkNestedKeys, ensureKeyIsValid } from '~/common/utils/environment-utils';
 import { base64decode } from '~/common/utils/vault';
 import { getRuntime } from '~/runtimes';
+import { AnalyticsEvent } from '~/ui/analytics';
 import { purgeCachedEditorStates } from '~/ui/components/.client/codemirror/editor-state-cache';
 import { OneLineEditor, type OneLineEditorHandle } from '~/ui/components/.client/codemirror/one-line-editor';
 
@@ -37,6 +38,8 @@ interface EditorProps {
   isPrivate?: boolean;
   textOnly?: boolean;
   disabled?: boolean;
+  // Used for analytics only; the confidential toggle is tracked when this is set.
+  environmentType?: 'project' | 'collection' | 'folder';
 }
 const cellCommonStyle = 'h-full px-2 flex items-center';
 
@@ -70,6 +73,7 @@ export const EnvironmentKVEditor = ({
   isPrivate = false,
   textOnly = false,
   disabled = false,
+  environmentType,
 }: EditorProps) => {
   // The persisted pairs (everything that lives in the data model and shows up in diffs).
   // Deduped by id - react-aria-components' ListBox keys rows by id, and two rows sharing
@@ -494,7 +498,17 @@ export const EnvironmentKVEditor = ({
                 aria-label={isConfidential ? 'Mark variable as not confidential' : 'Mark variable as confidential'}
                 aria-pressed={isConfidential}
                 isDisabled={disabled}
-                onPress={() => handleItemChange(id, 'isConfidential', !isConfidential)}
+                onPress={() => {
+                  handleItemChange(id, 'isConfidential', !isConfidential);
+                  if (environmentType) {
+                    window.main.trackAnalyticsEvent({
+                      event: isConfidential
+                        ? AnalyticsEvent.environmentVariableMarkedNotConfidential
+                        : AnalyticsEvent.environmentVariableMarkedConfidential,
+                      properties: { environmentType },
+                    });
+                  }
+                }}
               >
                 <Icon
                   icon={isConfidential ? 'lock' : 'unlock'}
