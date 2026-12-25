@@ -146,7 +146,7 @@ If you use Claude Code, enable Developer Mode and run `git config core.symlinks 
 
 You can use any editor you'd like, but make sure to have support/plugins for the following tools:
 
-- [ESLint](http://eslint.org/) - For catching syntax problems and common errors
+- [ESLint](https://eslint.org/) - For catching syntax problems and common errors
 - [JSX Syntax](https://facebook.github.io/react/docs/jsx-in-depth.html) - For React components
 
 </details>
