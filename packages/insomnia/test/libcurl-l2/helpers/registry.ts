@@ -35,6 +35,20 @@ export const CASES: readonly string[] = [
   'version/http-2-prior-knowledge-mismatch',
   'version/http-3',
   'socket/unix',
+  'proxy/http-absolute-form',
+  'proxy/no-proxy-match',
+  'proxy/no-proxy-miss',
+  'proxy/no-proxy-cidr',
+  'proxy/no-proxy-wildcard',
+  'proxy/auth-basic',
+  'proxy/auth-missing',
+  'proxy/connect-tunnel',
+  'proxy/connect-auth',
+  'proxy/connect-auth-wrong-password',
+  'proxy/connect-auth-missing',
+  'proxy/socks5-ip',
+  'proxy/socks5h-domain',
+  'proxy/socks5-refused',
 ];
 
 // Cases that cannot run on a platform at all. Keyed by `process.platform` (not `<os>-<arch>`), because

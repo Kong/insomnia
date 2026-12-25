@@ -1,0 +1,37 @@
+{
+  "case": "proxy/auth-basic",
+  "facts": {
+    "client": {
+      "bytesContent": 2,
+      "codes": [
+        407,
+        200
+      ],
+      "error": null,
+      "reasons": [
+        "Proxy Authentication Required",
+        "OK"
+      ]
+    },
+    "proxy": {
+      "hits": 2,
+      "requests": [
+        {
+          "hasProxyAuthorization": false,
+          "host": "127.0.0.1:{port}",
+          "kind": "absolute",
+          "requestLine": "GET http://127.0.0.1:{port}/x HTTP/1.1"
+        },
+        {
+          "hasProxyAuthorization": true,
+          "host": "127.0.0.1:{port}",
+          "kind": "absolute",
+          "requestLine": "GET http://127.0.0.1:{port}/x HTTP/1.1"
+        }
+      ]
+    },
+    "target": {
+      "hits": 1
+    }
+  }
+}

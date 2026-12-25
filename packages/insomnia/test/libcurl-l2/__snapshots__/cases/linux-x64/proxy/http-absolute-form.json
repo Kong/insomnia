@@ -1,0 +1,30 @@
+{
+  "case": "proxy/http-absolute-form",
+  "facts": {
+    "client": {
+      "bytesContent": 2,
+      "codes": [
+        200
+      ],
+      "error": null,
+      "reasons": [
+        "OK"
+      ]
+    },
+    "proxy": {
+      "hits": 1,
+      "requests": [
+        {
+          "hasProxyAuthorization": false,
+          "host": "127.0.0.1:{port}",
+          "kind": "absolute",
+          "requestLine": "GET http://127.0.0.1:{port}/x HTTP/1.1"
+        }
+      ]
+    },
+    "target": {
+      "hits": 1,
+      "path": "/x"
+    }
+  }
+}

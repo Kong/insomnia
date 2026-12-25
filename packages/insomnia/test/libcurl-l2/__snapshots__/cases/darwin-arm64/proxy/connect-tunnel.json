@@ -1,0 +1,31 @@
+{
+  "case": "proxy/connect-tunnel",
+  "facts": {
+    "client": {
+      "bytesContent": 2,
+      "codes": [
+        200,
+        200
+      ],
+      "error": null,
+      "reasons": [
+        "Connection Established",
+        "OK"
+      ]
+    },
+    "proxy": {
+      "hits": 1,
+      "requests": [
+        {
+          "hasProxyAuthorization": false,
+          "kind": "connect",
+          "target": "127.0.0.1:{port}"
+        }
+      ]
+    },
+    "tls": {
+      "httpHits": 1,
+      "tlsProtocol": "TLSv1.3"
+    }
+  }
+}

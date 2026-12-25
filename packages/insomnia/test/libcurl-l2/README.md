@@ -6,7 +6,8 @@ the current binary behaves; after it, the same cases must produce the same facts
 difference is a line of review.
 
 Everything here runs the **real addon under Electron's ABI**: plain HTTP, plus loopback TLS against a
-test CA generated at run time (no key material is committed). No network, no proxy.
+test CA generated at run time (no key material is committed). No external network; the proxies are
+loopback fixtures defined inside the case file.
 
 ## Running
 
@@ -46,6 +47,8 @@ test/libcurl-l2/
   cases/tls.l2.ts              certificate validation, custom CA, mutual TLS (PKI generated per run)
   cases/version.l2.ts          HTTP/1.0, HTTP/2 (ALPN, fallback, prior knowledge), HTTP/3 request
   cases/socket.l2.ts           unix domain socket (excluded on Windows)
+  cases/proxy.l2.ts            manual proxies: forwarding, CONNECT tunnelling, SOCKS5 (proxies are
+                               defined inside the case file)
   cases/meta.l2.ts             platform/version metadata (one file per platform)
   fixtures/upload.txt          the 15-byte file used by the multipart and upload cases
   manifest.l2.ts               registry <-> snapshot tree consistency
@@ -89,7 +92,7 @@ Platforms are recorded from CI, because the baseline must describe the binary CI
             packages/insomnia/test/libcurl-l2/__snapshots__/
    ```
    (`rsync`, not `cp -R`: the latter nests the directory on macOS.)
-4. Sanity-check: one meta file plus one snapshot per _runnable_ case (31 today; 30 on `win32-x64`,
+4. Sanity-check: one meta file plus one snapshot per _runnable_ case (43 today; 42 on `win32-x64`,
    where `socket/unix` is excluded through `PLATFORM_SKIPS`), `jq -r .platform` / `.abi` / `.curl` as
    expected, no CRLF (`grep -c $'\r'` must be 0), and `git status` showing additions only.
 5. Commit. The gate workflow then re-runs on that commit, this time comparing.
@@ -139,7 +142,13 @@ baselines by itself. Re-record only if the curl or addon version changes.
 - **One platform per baseline.** A platform without `__snapshots__/meta/<platform>.json` is skipped
   with a warning; CI sets `L2_REQUIRE_BASELINE=1`, which turns that skip into a failure so the gap
   cannot last.
-- **No proxy coverage** yet. `helpers/normalize.ts` grows a rule only together with a selftest.
+- **Manual proxies only**: `httpProxy` / `httpsProxy` / `noProxy` and SOCKS5. `proxy/socks5-refused`
+  pins the SOCKS5 _reply_ path: curl 7.86 reports a non-zero REP as "proxy handshake error"
+  (`CURLE_PROXY`), not as a connection error. The system-proxy path
+  (`electron.session.resolveProxy`, PAC files) cannot run under `ELECTRON_RUN_AS_NODE`, so it stays with
+  the `@libcurl` e2e jobs. SOCKS4 is not covered either: the manual path only passes a URL string, so
+  there is no Insomnia-side mapping to observe. `helpers/normalize.ts` grows a rule only together with a
+  selftest.
 - **TLS is loopback-only**: the suite trusts a CA it generates in a temporary directory at startup
   (`helpers/certs.ts`, RSA-2048, 100-year validity), never the public store, and never talks to a real
   host. Certificate _chain_ validation against real roots is therefore a blind spot, and the key material
