@@ -139,6 +139,7 @@ describe('l2 timing cases', () => {
       expect(output.patch.error).toBeTruthy();
       expect(output.headerResults[0]?.code).toBe(0);
       expect(server.hits).toBe(1);
+      expect(output.patch.elapsedTime).toBeGreaterThanOrEqual(TIMEOUT_MS * 0.9);
 
       const facts = { case: assertRegistered('timeout/no-response'), facts: timeoutFacts(output) };
 
@@ -157,6 +158,7 @@ describe('l2 timing cases', () => {
       expect(output.patch.error).toBeTruthy();
       expect(output.headerResults[0]?.code).toBe(0);
       expect(server.hits).toBe(1);
+      expect(output.patch.elapsedTime).toBeGreaterThanOrEqual(TIMEOUT_MS * 0.9);
       // The point of this variant: data arrived, and was still discarded when the deadline hit.
       expect(sawDataChunk(output)).toBe(true);
 
