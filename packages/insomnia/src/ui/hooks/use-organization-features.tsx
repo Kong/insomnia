@@ -4,8 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router';
 
 import { organizationServerKeys } from '~/ui/hooks/data/organization-server-keys';
+import { useSettings } from '~/ui/hooks/data/use-settings';
 import { useServerQuery } from '~/ui/hooks/use-query';
-import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 export const fallbackFeatures = Object.freeze<FeatureList>({
   bulkImport: { enabled: false, reason: 'Insomnia API unreachable' },
@@ -124,7 +124,7 @@ export function useAIFeatureStatus(): AIFeatureStatus {
 export function useHideSecretValues(organizationIdParam?: string) {
   const params = useParams() as { organizationId?: string };
   const organizationId = organizationIdParam ?? params.organizationId ?? '';
-  const { settings } = useRootLoaderData()!;
+  const { settings } = useSettings();
 
   // Only the organization's enforcement comes from the main process. The user's preference is read
   // from the root loader so toggling it takes effect immediately; this query would not refetch on its own.

@@ -18,7 +18,7 @@ const { HashiCorpCredentialType } = models.cloudCredential;
 
 const mockCloudCredentialsData = vi.hoisted(() => ({ cloudCredentials: [] as unknown[] }));
 
-vi.mock('~/ui/hooks/data/use-cloud-credentials', () => ({
+vi.mock('~/ui/hooks/data/use-cloud-credential', () => ({
   useCloudCredentials: () => ({ cloudCredentials: mockCloudCredentialsData.cloudCredentials, isPending: false }),
 }));
 

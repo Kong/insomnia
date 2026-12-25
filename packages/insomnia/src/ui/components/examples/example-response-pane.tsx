@@ -28,9 +28,9 @@ import { ResponseHeadersViewer } from '~/ui/components/viewers/response-headers-
 import { ResponseTimelineViewer } from '~/ui/components/viewers/response-timeline-viewer';
 import { ResponseViewer } from '~/ui/components/viewers/response-viewer';
 import { useExampleEditorContext } from '~/ui/context/example-editor-context';
+import { useSettings } from '~/ui/hooks/data/use-settings';
 import type { ExampleTryResult } from '~/ui/hooks/use-example-try-it';
 import { useExecutionState } from '~/ui/hooks/use-execution-state';
-import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { trackExampleResponseApplied } from '~/ui/utils/example-telemetry';
 
 const { MAX_EXAMPLE_RESPONSE_BODY_BYTES, isExampleResponseBodyWithinLimit } = models.example;
@@ -44,7 +44,7 @@ interface ExampleResponsePaneProps {
 export const ExampleResponsePane = ({ tryItResult, isSending }: ExampleResponsePaneProps) => {
   const { exampleId, response, patchExampleResponse } = useExampleEditorContext()!;
   const { projectId, workspaceId } = useParams() as { projectId: string; workspaceId: string };
-  const { settings } = useRootLoaderData()!;
+  const { settings } = useSettings();
   const [view, setView] = useState<'canned' | 'actual'>('canned');
   const [previewMode, setPreviewMode] = useState<PreviewMode>(PREVIEW_MODE_FRIENDLY);
   const { steps } = useExecutionState({ requestId: isSending ? exampleId : undefined });
@@ -179,10 +179,7 @@ export const ExampleResponsePane = ({ tryItResult, isSending }: ExampleResponseP
                   statusMessage={tryItResult.response.statusMessage}
                 />
                 <TimeTag milliseconds={tryItResult.response.elapsedTime} steps={steps} />
-                <SizeTag
-                  bytesRead={tryItResult.response.bytesRead}
-                  bytesContent={tryItResult.response.bytesContent}
-                />
+                <SizeTag bytesRead={tryItResult.response.bytesRead} bytesContent={tryItResult.response.bytesContent} />
               </>
             ) : (
               <StatusTag statusCode={response.statusCode} statusMessage={response.statusMessage} />
@@ -327,10 +324,7 @@ const ActualResponseTabs = ({
         <ResponseHeadersViewer headers={response.headers} />
       </TabPanel>
       <TabPanel className="flex w-full flex-1 flex-col overflow-y-auto" id="timeline">
-        <ResponseTimelineViewer
-          timeline={deserializeNDJSON(timeline.join('\n'))}
-          pinToBottom
-        />
+        <ResponseTimelineViewer timeline={deserializeNDJSON(timeline.join('\n'))} pinToBottom />
       </TabPanel>
     </Tabs>
   );

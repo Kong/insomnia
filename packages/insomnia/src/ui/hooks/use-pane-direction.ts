@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
+import { useSettings } from '~/ui/hooks/data/use-settings';
 
 export type PaneDirection = 'horizontal' | 'vertical';
 
@@ -9,7 +9,7 @@ export type PaneDirection = 'horizontal' | 'vertical';
  * settings, otherwise vertical below the narrow-layout breakpoint.
  */
 export const usePaneDirection = (): PaneDirection => {
-  const { settings } = useRootLoaderData()!;
+  const { settings } = useSettings();
   const [direction, setDirection] = useState<PaneDirection>(() =>
     settings.forceVerticalLayout || window.matchMedia('(max-width: 880px)').matches ? 'vertical' : 'horizontal',
   );
