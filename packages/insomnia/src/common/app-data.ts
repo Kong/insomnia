@@ -268,6 +268,21 @@ function replaceById<T extends Pick<BaseModel, '_id' | 'parentId'>>(
   return next;
 }
 
+function didRequestHostabilityChange(
+  collectionChildren: CollectionWorkspaceChildren | undefined,
+  doc: BaseModel,
+): boolean {
+  if (!collectionChildren || !models.request.isRequest(doc)) {
+    return false;
+  }
+  const previousRequest = collectionChildren.data.requestsAndGroups.find(item => item._id === doc._id);
+  return (
+    !!previousRequest &&
+    models.request.isRequest(previousRequest) &&
+    models.example.canHostExamples(previousRequest) !== models.example.canHostExamples(doc)
+  );
+}
+
 function updateCollectionChildrenWithUpdatedDoc(
   collectionChildren: CollectionWorkspaceChildren,
   doc: BaseModel,
@@ -418,6 +433,12 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
         // update the cached collection children if the doc is already cached, otherwise invalidate the cache for the workspace
         let isUpdated = false;
         if (docWorkspaceId) {
+          const hostabilityChanged = didRequestHostabilityChange(
+            queryClient.getQueryData<CollectionWorkspaceChildren>(
+              workspaceChildrenKeys.byWorkspaceId(docWorkspaceId),
+            ),
+            doc,
+          );
           queryClient.setQueryData<CollectionWorkspaceChildren>(
             workspaceChildrenKeys.byWorkspaceId(docWorkspaceId),
             previous => {
@@ -431,6 +452,12 @@ export function updateAppDataOnDbChanges(queryClient: QueryClient, changes: Chan
               return previous;
             },
           );
+          // Example summaries are fetched only for requests that can host them,
+          // so a hostability change needs a refetch to add or drop them. The
+          // request itself is still patched above so hiding stays immediate.
+          if (isUpdated && hostabilityChanged) {
+            workspaceIdsToRevalidate.add(docWorkspaceId);
+          }
         }
         if (isUpdated) {
           continue;
