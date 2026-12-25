@@ -9,7 +9,7 @@ import type { Duplex } from 'node:stream';
 
 import * as bodyParser from 'body-parser';
 import cookieParser from 'cookie-parser';
-import express from 'express';
+import express, { type Response } from 'express';
 import { createHandler } from 'graphql-http/lib/use/http';
 
 interface GitBackendService {
@@ -68,6 +68,67 @@ app.get('/sse', (_req, res) => {
   res.write('data: hello-from-sse-1\n\n');
   res.write('data: hello-from-sse-2\n\n');
   res.end();
+});
+
+// Gated SSE: the test releases each event through the control routes below, so it never sleeps and
+// "not yet arrived" is decided by server state rather than by elapsed time. `req.on('close')` clears
+// the slot so a failed test cannot leave a dangling subscription behind for the next one.
+let gatedSse: Response | null = null;
+
+app.get('/sse-gated', (req, res) => {
+  // A second subscription would overwrite the slot and leave the previous response open forever.
+  gatedSse?.end();
+  gatedSse = res;
+  // Both listeners are registered before the first byte is written: a client that disconnects early, or a
+  // write that fails, must still free the slot, otherwise every later release would target a dead
+  // response.
+  const releaseSlot = () => {
+    if (gatedSse === res) {
+      gatedSse = null;
+    }
+  };
+  req.on('close', releaseSlot);
+  res.on('error', releaseSlot);
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    'Connection': 'keep-alive',
+  });
+  res.write('data: gated-event-one\n\n');
+});
+
+// A released event is a constant frame looked up by name, so the value from the query string is only ever
+// a key: nothing the request carries is written to the stream (the endpoint has no reflected input). The
+// name travels as a query parameter because `express.json()` is mounted further down, so a JSON body would
+// depend on middleware ordering.
+const GATED_EVENT_FRAMES = new Map([
+  ['gated-event-one', 'data: gated-event-one\n\n'],
+  ['gated-event-two', 'data: gated-event-two\n\n'],
+]);
+
+app.post('/sse-gated/release', (req, res) => {
+  const event = req.query.event;
+  if (!gatedSse) {
+    res.status(409).json({ ok: false, reason: 'no-open-stream' });
+    return;
+  }
+  if (typeof event !== 'string' || event === '') {
+    res.status(409).json({ ok: false, reason: 'missing-event' });
+    return;
+  }
+  const frame = GATED_EVENT_FRAMES.get(event);
+  if (!frame) {
+    res.status(400).json({ ok: false, reason: 'invalid-event' });
+    return;
+  }
+  gatedSse.write(frame);
+  res.json({ ok: true });
+});
+
+app.post('/sse-gated/close', (_req, res) => {
+  gatedSse?.end();
+  gatedSse = null;
+  res.json({ ok: true });
 });
 
 app.get('/large-json', (_req, res) => {
