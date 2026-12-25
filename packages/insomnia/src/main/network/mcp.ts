@@ -3,9 +3,6 @@ import {
   type JSONRPCMessage,
   type JSONRPCRequest,
   type JSONRPCResponse,
-  type Request,
-  type RequestOptions,
-  type StandardSchemaV1,
   type StreamableHTTPClientTransport,
 } from '@modelcontextprotocol/client';
 import type { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
@@ -54,7 +51,6 @@ import {
 import {
   buildMcpRequestCurl,
   cancelRequest,
-  clearAbortControllerForMcpRequest,
   clearConnectionContext,
   findMany,
   findNotifications,
@@ -62,12 +58,11 @@ import {
   getMcpReadyState,
   hasRequestResponded,
   parseAndLogMcpRequest,
-  setAbortControllerForMcpRequest,
   updateMcpConnectionState,
   writeEventLogAndNotify,
 } from '~/main/mcp/common';
 import { isMCPAuthError, McpOAuthClientProvider } from '~/main/mcp/oauth-client-provider';
-import { peekNextRequestId } from '~/main/mcp/request-id';
+import { wrapClientRequestWithAbort } from '~/main/mcp/request-abort';
 import { createStdioTransport } from '~/main/mcp/transport-stdio';
 import { createStreamableHTTPTransport } from '~/main/mcp/transport-streamable-http';
 import type {
@@ -80,13 +75,6 @@ import type {
 } from '~/main/mcp/types';
 
 import { ipcMainHandle, ipcMainOn } from '../ipc/electron';
-
-// The untyped shape of Client.request, covering both of its overloads
-type RawClientRequest = (
-  request: Request,
-  schemaOrOptions?: StandardSchemaV1 | RequestOptions,
-  maybeOptions?: RequestOptions,
-) => Promise<unknown>;
 
 // Mcp connection and request options
 interface CommonMcpOptions {
@@ -409,25 +397,7 @@ const performConnection = async (context: ConnectionContext) => {
       }
     }
   });
-  const originClientRequest = mcpClient.request.bind(mcpClient) as RawClientRequest;
-  const requestWithAbortController: RawClientRequest = (request, schemaOrOptions, maybeOptions) => {
-    const messageId = peekNextRequestId(mcpClient).toString();
-    // add abort controller for each MCP client request
-    const abortController = setAbortControllerForMcpRequest(context, { requestId, messageId });
-    const withSignal = (options?: RequestOptions) => ({ ...options, signal: abortController.signal });
-    const isStandardSchema = (value: unknown): value is StandardSchemaV1 =>
-      typeof value === 'object' && value !== null && '~standard' in value;
-
-    const response = isStandardSchema(schemaOrOptions)
-      ? originClientRequest(request, schemaOrOptions, withSignal(maybeOptions))
-      : originClientRequest(request, withSignal(schemaOrOptions));
-    return response.finally(() => {
-      // clear abort controller after request is completed
-      clearAbortControllerForMcpRequest(context, { requestId, messageId });
-    });
-  };
-  // `request` is overloaded (method-keyed, or with an explicit result schema); the wrapper forwards both forms unchanged.
-  mcpClient.request = requestWithAbortController as McpClient['request'];
+  wrapClientRequestWithAbort(mcpClient, context, requestId);
 
   const serverCapabilities = mcpClient.getServerCapabilities();
   const primitivePromises: Promise<unknown>[] = [];
