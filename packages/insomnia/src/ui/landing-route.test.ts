@@ -35,8 +35,15 @@ vi.mock('~/ui/hooks/data/use-project-sync', () => ({
 }));
 vi.mock('~/ui/organization-utils', () => ({
   findMigrationTargetSpaceId: vi.fn(() => 'org_target'),
+  getKonnectOrganizationEscapeRoute: vi.fn(),
   migrateProjectsUnderOrganization: vi.fn(),
   refreshKonnectAccess: vi.fn(),
+}));
+vi.mock('~/ui/utils/router', () => ({
+  getInitialRouteForOrganization: vi.fn(
+    async ({ organizationId, navigateToWorkspace }: { organizationId: string; navigateToWorkspace: boolean }) =>
+      `/organization/${organizationId}/project${navigateToWorkspace ? '?workspace' : ''}`,
+  ),
 }));
 
 import { models, services } from 'insomnia-data';
@@ -45,13 +52,25 @@ import { migrateKonnectProjectsIfUnambiguous } from '~/konnect/migrate-konnect-o
 import { logout } from '~/ui/account/session';
 import { serverQueryClient } from '~/ui/context/app/server-data-context';
 import { accountServerDataKey } from '~/ui/hooks/use-account-server-data';
-import { migrateProjectsUnderOrganization, refreshKonnectAccess } from '~/ui/organization-utils';
+import {
+  getKonnectOrganizationEscapeRoute,
+  migrateProjectsUnderOrganization,
+  refreshKonnectAccess,
+} from '~/ui/organization-utils';
+import { getInitialRouteForOrganization } from '~/ui/utils/router';
 
-import { enterOrganization, prepareAccount, syncProjectsIfOrganizationIsEmpty } from './landing-route';
+import {
+  enterOrganization,
+  prepareAccount,
+  resolveLandingRoute,
+  resolveOrganizationLandingRoute,
+  syncProjectsIfOrganizationIsEmpty,
+} from './landing-route';
 
 const ACCOUNT_ID = 'acct_1';
 const ORGANIZATION_ID = 'org_1';
 const OTHER_ORGANIZATION_ID = 'org_2';
+const KONNECT_ORGANIZATION_ID = models.organization.getKonnectOrganizationId(ACCOUNT_ID);
 const SPACES_KEY = `${ACCOUNT_ID}:spaces`;
 const ORGANIZATIONS = [{ id: ORGANIZATION_ID }, { id: OTHER_ORGANIZATION_ID }] as InsomniaApi.Organization[];
 const CACHED_ORGANIZATIONS = JSON.stringify(ORGANIZATIONS);
@@ -206,6 +225,122 @@ describe('enterOrganization', () => {
   });
 });
 
+
+describe('resolveLandingRoute', () => {
+  beforeEach(() => {
+    vi.mocked(getKonnectOrganizationEscapeRoute).mockResolvedValue(null);
+    vi.mocked(services.project.count).mockResolvedValue(1);
+    serverQueryClient.setQueryData(accountServerDataKey(ACCOUNT_ID), { organizations: ORGANIZATIONS });
+    stubLocalStorage({});
+  });
+
+  afterEach(() => {
+    serverQueryClient.clear();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  it('lands in the first organization of the loaded list, restoring its last workspace', async () => {
+    // Reads the query cache, not the persisted list (here: none, e.g. localStorage cleared mid-session).
+    expect(await resolveLandingRoute(ACCOUNT_ID)).toBe(`/organization/${ORGANIZATION_ID}/project?workspace`);
+  });
+
+  it('restores the last visited organization when it is known', async () => {
+    stubLocalStorage({ lastVisitedOrganizationId: OTHER_ORGANIZATION_ID });
+
+    expect(await resolveLandingRoute(ACCOUNT_ID)).toBe(`/organization/${OTHER_ORGANIZATION_ID}/project?workspace`);
+  });
+
+  it('ignores a last visited organization that is no longer in the list', async () => {
+    stubLocalStorage({ lastVisitedOrganizationId: 'org_gone' });
+
+    expect(await resolveLandingRoute(ACCOUNT_ID)).toBe(`/organization/${ORGANIZATION_ID}/project?workspace`);
+  });
+
+  it('escapes to a real organization when the last-visited Konnect organization is no longer visible', async () => {
+    stubLocalStorage({ lastVisitedOrganizationId: KONNECT_ORGANIZATION_ID });
+    vi.mocked(getKonnectOrganizationEscapeRoute).mockResolvedValue(`/organization/${ORGANIZATION_ID}`);
+
+    const route = await resolveLandingRoute(ACCOUNT_ID);
+
+    expect(getKonnectOrganizationEscapeRoute).toHaveBeenCalledWith(KONNECT_ORGANIZATION_ID);
+    expect(route).toBe(`/organization/${ORGANIZATION_ID}`);
+    // Must not have tried to resolve a route *inside* the now-invisible organization.
+    expect(getInitialRouteForOrganization).not.toHaveBeenCalled();
+  });
+
+  it('still restores the Konnect organization when it remains visible', async () => {
+    stubLocalStorage({ lastVisitedOrganizationId: KONNECT_ORGANIZATION_ID });
+
+    expect(await resolveLandingRoute(ACCOUNT_ID)).toBe(`/organization/${KONNECT_ORGANIZATION_ID}/project?workspace`);
+  });
+
+  it('prefers the organization requested before signing in, once', async () => {
+    stubLocalStorage({
+      lastVisitedOrganizationId: ORGANIZATION_ID,
+      specificOrgRedirectAfterAuthorize: OTHER_ORGANIZATION_ID,
+    });
+
+    expect(await resolveLandingRoute(ACCOUNT_ID)).toBe(`/organization/${OTHER_ORGANIZATION_ID}/project`);
+    expect(store.has('specificOrgRedirectAfterAuthorize')).toBe(false);
+  });
+
+  it('fails without a loaded organization list', async () => {
+    serverQueryClient.clear();
+
+    await expect(resolveLandingRoute(ACCOUNT_ID)).rejects.toThrow('Failed to fetch organizations');
+  });
+});
+
+describe('resolveOrganizationLandingRoute', () => {
+  beforeEach(() => {
+    vi.mocked(services.project.count).mockResolvedValue(1);
+  });
+
+  afterEach(() => {
+    serverQueryClient.clear();
+    vi.clearAllMocks();
+  });
+
+  it('lands on a project of the organization from local data', async () => {
+    vi.mocked(getKonnectOrganizationEscapeRoute).mockResolvedValue(null);
+
+    expect(await resolveOrganizationLandingRoute(ORGANIZATION_ID)).toBe(`/organization/${ORGANIZATION_ID}/project`);
+    expect(getInitialRouteForOrganization).toHaveBeenCalledWith({
+      organizationId: ORGANIZATION_ID,
+      navigateToWorkspace: false,
+    });
+  });
+
+  it('escapes an organization that just became invisible', async () => {
+    vi.mocked(getKonnectOrganizationEscapeRoute).mockResolvedValue(`/organization/${ORGANIZATION_ID}`);
+
+    expect(await resolveOrganizationLandingRoute(KONNECT_ORGANIZATION_ID)).toBe(`/organization/${ORGANIZATION_ID}`);
+    expect(getInitialRouteForOrganization).not.toHaveBeenCalled();
+  });
+
+  it('lands on the projects an empty organization synced in', async () => {
+    vi.mocked(getKonnectOrganizationEscapeRoute).mockResolvedValue(null);
+    vi.mocked(services.project.count).mockResolvedValue(0);
+    runProjectSync.mockResolvedValue({});
+
+    expect(await resolveOrganizationLandingRoute(ORGANIZATION_ID)).toBe(`/organization/${ORGANIZATION_ID}/project`);
+    expect(runProjectSync).toHaveBeenCalledWith(ORGANIZATION_ID);
+    expect(getInitialRouteForOrganization).toHaveBeenCalled();
+  });
+
+  it('opens the Drafts project the sync of an empty organization created', async () => {
+    vi.mocked(getKonnectOrganizationEscapeRoute).mockResolvedValue(null);
+    vi.mocked(services.project.count).mockResolvedValue(0);
+    runProjectSync.mockResolvedValue({ initialProjectId: 'proj_drafts' });
+    vi.mocked(services.project.getById).mockResolvedValue({ _id: 'proj_drafts', parentId: ORGANIZATION_ID } as any);
+
+    expect(await resolveOrganizationLandingRoute(ORGANIZATION_ID, { navigateToWorkspace: true })).toBe(
+      `/organization/${ORGANIZATION_ID}/project/proj_drafts?isExpanded=true`,
+    );
+    expect(getInitialRouteForOrganization).not.toHaveBeenCalled();
+  });
+});
 
 describe('syncProjectsIfOrganizationIsEmpty', () => {
   beforeEach(() => {

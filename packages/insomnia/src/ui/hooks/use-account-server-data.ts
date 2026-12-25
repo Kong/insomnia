@@ -56,8 +56,8 @@ const selectCurrentPlan = (data: OrganizationData) => data.currentPlan;
  * Freshness: the localStorage seed is marked stale (`initialDataUpdatedAt: 0`), so the first mount
  * refetches and the value is authoritative regardless of what localStorage held; after that,
  * `staleTime` stops every later observer mount from refetching. The queryFn writes the result through to
- * localStorage — a bridge that keeps the remaining non-React readers (`getInitialEntry`, various
- * loaders, event-stream handlers) working while their migration is done in a later phase.
+ * localStorage — a bridge that keeps the remaining non-React readers (various loaders,
+ * event-stream handlers) working while their migration is done in a later phase.
  *
  * Refresh is event-driven and owned by `useInvalidateAccountData` (SSE `OrganizationChanged`,
  * trial start, etc.).
