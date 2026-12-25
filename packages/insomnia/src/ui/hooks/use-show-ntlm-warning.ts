@@ -12,7 +12,7 @@ export const NTLM_WARNING_MESSAGE =
 export const NTLM_GLOBAL_WARNING_MESSAGE =
   'Some requests in your projects use NTLM authentication, which is no longer supported. Switch them to a different authentication type.';
 
-export const NTLM_WARNING_DISMISSED_KEY = 'ntlm-13.6-global-warning-dismissed';
+export const NTLM_WARNING_DISMISSED_KEY = 'ntlm-warning-dismissed-v14';
 export const NTLM_WARNING_SHOWN_TRACKED_KEY = 'ntlm-13.6-global-warning-shown';
 
 export const isNtlmAuthentication = (authentication?: unknown): boolean =>
