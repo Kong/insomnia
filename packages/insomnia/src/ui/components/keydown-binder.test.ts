@@ -33,6 +33,11 @@ describe('matchesKeyBindings', () => {
     expect(matchesKeyBindings(keydown({ key: 'ArrowLeft', code: 'ArrowLeft', shiftKey: true }), altLeft)).toBe(false);
   });
 
+  it('matches a function key above F12', () => {
+    const f13 = bindings({ keyCode: 124 });
+    expect(matchesKeyBindings(keydown({ key: 'F13', code: 'F13' }), f13)).toBe(true);
+  });
+
   it('accepts a React keyboard event', () => {
     const nativeEvent = keydown({ key: 'ArrowLeft', code: 'ArrowLeft', shiftKey: true });
     expect(matchesKeyBindings({ nativeEvent } as unknown as React.KeyboardEvent, shiftLeft)).toBe(true);
