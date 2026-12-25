@@ -5,7 +5,7 @@ import type { OpenAPIV2, OpenAPIV3 } from 'openapi-types';
 import YAML from 'yaml';
 
 import { pathWithParamsAsPathParameters, REQUEST_BASE_URL } from '../../../common/path-with-params';
-import type { Converter, ImportRequest } from '../entities';
+import type { Converter, ImportRequest, Parameter } from '../entities';
 import { resolveOpenApiDocument } from '../resolve-openapi-document';
 import { unthrowableParseJson } from '../utils';
 
@@ -62,6 +62,8 @@ const WEBHOOK_URL = '{{ _.webhook_url }}';
 const MIMETYPE_JSON = 'application/json';
 const MIMETYPE_LITERALLY_ANYTHING = '*/*';
 const SUPPORTED_MIME_TYPES = [MIMETYPE_JSON, MIMETYPE_LITERALLY_ANYTHING];
+const MIMETYPE_URLENCODED = 'application/x-www-form-urlencoded';
+const MIMETYPE_MULTIPART = 'multipart/form-data';
 const WORKSPACE_ID = '__WORKSPACE_ID__';
 const SECURITY_TYPE = {
   HTTP: 'http',
@@ -412,25 +414,50 @@ const convertQueryStringParameters = (parameters: QueryStringParameterObject[] =
       key => normalizeMediaType(key) === 'application/x-www-form-urlencoded',
     );
     const mediaType = mediaTypeKey ? content?.[mediaTypeKey] : undefined;
-    const schema = mediaType?.schema as OpenAPIV3.SchemaObject | undefined;
-    const { properties, required: requiredProperties } = collectObjectSchema(schema);
-    if (!schema || Object.keys(properties).length === 0) {
-      return [];
-    }
-    // Property values come from the media type example, otherwise from an example generated for the whole schema
-    // (so `example` / `default` on the enclosing object schema are honored before falling back to each property)
-    const mediaTypeExample = getExampleValue(mediaType);
-    const exampleSource = mediaTypeExample !== undefined ? mediaTypeExample : generateParameterExample(schema);
-    const exampleValues = isPlainObject(exampleSource) ? (exampleSource as Record<string, unknown>) : {};
-    return Object.entries(properties).flatMap(([propertyName, propertySchema]) => {
-      // own-property check so names such as `toString` don't resolve to `Object.prototype` members
-      const value = Object.hasOwn(exampleValues, propertyName)
-        ? exampleValues[propertyName]
-        : generateParameterExample(propertySchema as OpenAPIV3.SchemaObject);
-      const disabled = required !== true || !requiredProperties.includes(propertyName);
-      return flattenQueryStringProperty(propertyName, value, disabled, mediaType?.encoding?.[propertyName]);
+    return formPropertyExamples(mediaType).flatMap(property => {
+      const disabled = required !== true || !property.required;
+      return flattenQueryStringProperty(property.name, property.value, disabled, mediaType?.encoding?.[property.name]);
     });
   });
+};
+
+/**
+ * One entry per property of a form media type's object schema, with its example value.
+ * Values come from the media type example, otherwise from an example generated for the whole schema
+ * (so `example` / `default` on the enclosing object schema are honored before falling back to each property)
+ */
+const formPropertyExamples = (mediaType?: OpenAPIV3.MediaTypeObject) => {
+  const schema = mediaType?.schema as OpenAPIV3.SchemaObject | undefined;
+  if (!schema) {
+    return [];
+  }
+  const { properties, required } = collectObjectSchema(schema);
+  const mediaTypeExample = getExampleValue(mediaType);
+  const exampleSource = mediaTypeExample !== undefined ? mediaTypeExample : generateParameterExample(schema);
+  const exampleValues = isPlainObject(exampleSource) ? (exampleSource as Record<string, unknown>) : {};
+  return Object.entries(properties).map(([name, propertySchema]) => ({
+    name,
+    schema: propertySchema as OpenAPIV3.SchemaObject,
+    required: required.includes(name),
+    // own-property check so names such as `toString` don't resolve to `Object.prototype` members
+    value: Object.hasOwn(exampleValues, name)
+      ? exampleValues[name]
+      : generateParameterExample(propertySchema as OpenAPIV3.SchemaObject),
+  }));
+};
+
+/**
+ * `format: binary` (3.0) or `contentMediaType` / `contentEncoding` (3.1) mark a file, also as array items
+ */
+const isFileSchema = (schema?: OpenAPIV3.SchemaObject): boolean => {
+  if (schema?.type === 'array') {
+    return isFileSchema((schema as OpenAPIV3.ArraySchemaObject).items as OpenAPIV3.SchemaObject);
+  }
+  const { contentMediaType, contentEncoding } = (schema ?? {}) as {
+    contentMediaType?: string;
+    contentEncoding?: string;
+  };
+  return schema?.format === 'binary' || contentMediaType !== undefined || contentEncoding !== undefined;
 };
 
 /**
@@ -740,6 +767,26 @@ const prepareBody = (endpointSchema: OpenAPIV3.OperationObject): ImportRequest['
       mimeType: MIMETYPE_JSON,
       text,
     };
+  }
+
+  const formMimeTypeKey = mimeTypes.find(key =>
+    [MIMETYPE_URLENCODED, MIMETYPE_MULTIPART].includes(normalizeMediaType(key)),
+  );
+  if (formMimeTypeKey) {
+    const mimeType = normalizeMediaType(formMimeTypeKey);
+    const mediaType = content[formMimeTypeKey];
+    const params = formPropertyExamples(mediaType).flatMap((property): Parameter[] => {
+      if (mimeType === MIMETYPE_MULTIPART && isFileSchema(property.schema)) {
+        return [{ name: property.name, disabled: !property.required, type: 'file' }];
+      }
+      return flattenQueryStringProperty(
+        property.name,
+        property.value,
+        !property.required,
+        mediaType?.encoding?.[property.name],
+      );
+    });
+    return { mimeType, params };
   }
 
   if (mimeTypes && mimeTypes.length && mimeTypes[0] !== MIMETYPE_LITERALLY_ANYTHING) {
