@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
+import type { ClientCertificate } from 'insomnia-data';
 import { HttpVersions } from 'insomnia-data/common';
 
 import { curlRequest, type CurlRequestOptions, type CurlRequestOutput } from '~/main/network/libcurl-promise';
@@ -61,6 +62,16 @@ interface RequestLike {
   suppressUserAgent: boolean;
 }
 
+// TLS material is passed as files: production reads the same way (`CAINFO_BLOB`, `SSLCERT`, `SSLKEY`).
+// The certificate and key paths go through `isPathAllowed`, so they must live inside
+// `settings.dataFolders`; the CA path is read with `insecureReadFile` and is not checked. Only the fields
+// the curl setup actually reads are accepted; the persisted model carries much more.
+export interface TlsOverrides {
+  // `Partial` because a case supplies the files it actually uses (a PEM cert/key pair, without pfx).
+  certificates?: Partial<Pick<ClientCertificate, 'cert' | 'key' | 'pfx' | 'passphrase'>>[];
+  caCertficatePath?: string | null;
+}
+
 // `body` and `cookieJar` are replaced wholesale rather than merged: a case that supplies a file body
 // must not inherit the empty default shape field by field. `url` and `method` are excluded because
 // `request(url, { method })` already owns them; two ways to set the same field would silently disagree.
@@ -72,7 +83,8 @@ export type RequestOverrides = Partial<Omit<RequestLike, 'body' | 'cookieJar' | 
 // Defaults chosen so that nothing environmental can leak into a snapshot:
 // - `proxyEnabled: true` keeps the request on a manual (empty) proxy, i.e. direct. With it false the
 //   code calls `electron.session.resolveProxy`, which does not exist under ELECTRON_RUN_AS_NODE.
-// - no data folders, no certificates, no CA path: the suite talks plain HTTP to loopback only.
+// - no data folders, no certificates, no CA path: the default is plain HTTP to loopback. TLS material is
+//   opt-in per case through the `tls` option.
 // - `timeout` is generous but finite so a hung connection fails the test instead of the run.
 export const baseSettings = (overrides: Partial<SettingsLike> = {}): SettingsLike => ({
   preferredHttpVersion: HttpVersions.default,
@@ -93,7 +105,13 @@ let sequence = 0;
 
 export const request = (
   url: string,
-  overrides: { settings?: Partial<SettingsLike>; method?: string; req?: RequestOverrides } = {},
+  overrides: {
+    settings?: Partial<SettingsLike>;
+    method?: string;
+    req?: RequestOverrides;
+    tls?: TlsOverrides;
+    socketPath?: string;
+  } = {},
 ): CurlRequestOptions => {
   sequence += 1;
 
@@ -128,8 +146,12 @@ export const request = (
     req,
     finalUrl: url,
     settings: baseSettings(overrides.settings),
-    certificates: [],
-    caCertficatePath: null,
+    // `CurlRequestOptions.certificates` is the persisted model type, while the setup code only reads the
+    // file and passphrase fields; the L2 helper accepts exactly those.
+    certificates: (overrides.tls?.certificates ?? []) as unknown as ClientCertificate[],
+    caCertficatePath: overrides.tls?.caCertficatePath ?? null,
+    // Spread conditionally so the object shape stays identical for non-socket cases.
+    ...(overrides.socketPath ? { socketPath: overrides.socketPath } : {}),
   };
 };
 

@@ -1,0 +1,18 @@
+{
+  "case": "version/http-2-prior-knowledge-mismatch",
+  "facts": {
+    "client": {
+      "codes": [
+        0
+      ],
+      "error": "Error: Server returned nothing (no headers, no data)",
+      "versions": [
+        ""
+      ]
+    },
+    "httpVersionLog": "Using HTTP/2 PriorKnowledge",
+    "server": {
+      "httpHits": 0
+    }
+  }
+}
