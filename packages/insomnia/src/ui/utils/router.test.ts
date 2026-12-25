@@ -8,7 +8,7 @@ vi.mock('insomnia-data', async importOriginal => {
     services: {
       ...actual.services,
       userSession: { ...actual.services.userSession, get: vi.fn() },
-      project: { ...actual.services.project, list: vi.fn(), get: vi.fn() },
+      project: { ...actual.services.project, list: vi.fn(), get: vi.fn(), getById: vi.fn() },
     },
   };
 });
@@ -22,7 +22,7 @@ import { models, services } from 'insomnia-data';
 import { HAS_SEEN_ONBOARDING_KEY } from '~/common/constants';
 import { getKonnectOrganizationEscapeRoute } from '~/ui/organization-utils';
 
-import { getInitialEntry } from './router';
+import { getInitialEntry, getInitialRouteForOrganization } from './router';
 
 const ACCOUNT_ID = 'acct_1';
 const SESSION_ID = 'sess_1';
@@ -91,5 +91,39 @@ describe('getInitialEntry', () => {
 
     expect(getKonnectOrganizationEscapeRoute).not.toHaveBeenCalled();
     expect(entry).toMatchObject({ pathname: `/organization/${REAL_ORGANIZATION_ID}/project` });
+  });
+});
+
+describe('getInitialRouteForOrganization', () => {
+  const OTHER_ORGANIZATION_ID = 'org_other_1';
+  const PROJECT_ID = 'proj_1';
+
+  beforeEach(() => {
+    vi.mocked(services.project.get).mockResolvedValue(undefined as any);
+    stubLocalStorage({
+      [`locationHistoryEntry:${REAL_ORGANIZATION_ID}`]: `/organization/${REAL_ORGANIZATION_ID}/project/${PROJECT_ID}`,
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('restores the last visited project of the organization', async () => {
+    vi.mocked(services.project.getById).mockResolvedValue({ _id: PROJECT_ID, parentId: REAL_ORGANIZATION_ID } as any);
+
+    const route = await getInitialRouteForOrganization({ organizationId: REAL_ORGANIZATION_ID });
+
+    expect(route).toBe(`/organization/${REAL_ORGANIZATION_ID}/project/${PROJECT_ID}`);
+  });
+
+  it('does not restore a last visited project that now belongs to another organization', async () => {
+    vi.mocked(services.project.getById).mockResolvedValue({ _id: PROJECT_ID, parentId: OTHER_ORGANIZATION_ID } as any);
+
+    const route = await getInitialRouteForOrganization({ organizationId: REAL_ORGANIZATION_ID });
+
+    // Restoring it would loop: the project route falls back to the organization index route, which
+    // resolves its landing route here again.
+    expect(route).toBe(`/organization/${REAL_ORGANIZATION_ID}/project`);
   });
 });
