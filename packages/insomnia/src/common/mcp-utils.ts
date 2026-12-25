@@ -12,6 +12,8 @@ import {
   CallToolResultSchema,
   CancelledNotificationSchema,
   CreateMessageRequestSchema,
+  DiscoverRequestSchema,
+  DiscoverResultSchema,
   ElicitationCompleteNotificationSchema,
   ElicitRequestSchema,
   GetPromptRequestSchema,
@@ -52,6 +54,8 @@ import type { McpEvent, McpMessageEvent } from '~/main/mcp/types';
 
 // methods for server features
 export const METHOD_INITIALIZE = InitializeRequestSchema.shape.method.value;
+// The modern (2026-07-28) era's replacement for initialize
+export const METHOD_SERVER_DISCOVER = DiscoverRequestSchema.shape.method.value;
 export const METHOD_LIST_TOOLS = ListToolsRequestSchema.shape.method.value;
 export const METHOD_LIST_RESOURCES = ListResourcesRequestSchema.shape.method.value;
 export const METHOD_LIST_RESOURCE_TEMPLATES = ListResourceTemplatesRequestSchema.shape.method.value;
@@ -101,6 +105,7 @@ export const CLIENT_METHODS = [
 ] as const;
 export const SERVER_METHODS = [
   METHOD_INITIALIZE,
+  METHOD_SERVER_DISCOVER,
   METHOD_LIST_TOOLS,
   METHOD_LIST_RESOURCES,
   METHOD_LIST_RESOURCE_TEMPLATES,
@@ -146,6 +151,8 @@ export const getMcpMethodFromMessage = (message: JSONRPCMessage): McpMessageEven
     const messageResult = message.result;
     if (InitializeResultSchema.safeParse(messageResult).success) {
       method = METHOD_INITIALIZE;
+    } else if (DiscoverResultSchema.safeParse(messageResult).success) {
+      method = METHOD_SERVER_DISCOVER;
     } else if (ListToolsResultSchema.safeParse(messageResult).success) {
       method = METHOD_LIST_TOOLS;
     } else if (ListResourcesResultSchema.safeParse(messageResult).success) {
