@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { queryXPath } from './query';
-/**
- * @vitest-environment jsdom
- */
 describe('queryXPath()', () => {
   it('handles missing query', () => {
     expect(() => {
