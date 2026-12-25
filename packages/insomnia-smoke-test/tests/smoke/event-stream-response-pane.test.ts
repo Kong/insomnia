@@ -1,3 +1,4 @@
+/* eslint-disable playwright/require-soft-assertions -- assertion order matters; fail fast on the first unmet prerequisite */
 import type { Page } from '@playwright/test';
 import { expect } from '@playwright/test';
 
