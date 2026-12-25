@@ -2,7 +2,7 @@ import {
   CallToolResultSchema,
   CreateMessageRequestSchema,
   ElicitRequestSchema,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/core';
 import { type RJSFSchema } from '@rjsf/utils';
 import { models, services } from 'insomnia-data';
 import {

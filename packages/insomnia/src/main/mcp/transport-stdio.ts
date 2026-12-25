@@ -1,5 +1,6 @@
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { InitializeRequestSchema, type JSONRPCRequest } from '@modelcontextprotocol/sdk/types.js';
+import type { JSONRPCRequest } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { InitializeRequestSchema } from '@modelcontextprotocol/core';
 import type { McpResponse } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 import { shellPath } from 'shell-path';

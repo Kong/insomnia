@@ -165,7 +165,8 @@
     "zod": "^3.25.75"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.17.5",
+    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/core": "2.5.0",
     "@react-router/dev": "7.18.8",
     "@tailwindcss/vite": "^4.1.17",
     "@testing-library/dom": "^10.4.1",
