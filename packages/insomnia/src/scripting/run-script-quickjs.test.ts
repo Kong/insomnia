@@ -58,6 +58,29 @@ class FakeWorker {
   }
 }
 
+describe('isQuickJsSandboxEnabled', () => {
+  afterEach(() => {
+    vi.doUnmock('../common/constants');
+    vi.resetModules();
+  });
+
+  const load = async (constants: { INSOMNIA_E2E_ENABLE_QUICKJS_SANDBOX?: string }) => {
+    vi.resetModules();
+    vi.doMock('../common/constants', () => ({ INSOMNIA_E2E_ENABLE_QUICKJS_SANDBOX: undefined, ...constants }));
+    return (await import('./run-script-quickjs')).isQuickJsSandboxEnabled;
+  };
+
+  it('follows the kill switch for users', async () => {
+    expect((await load({}))()).toBe(false);
+  });
+
+  it('is lifted only by INSOMNIA_E2E_ENABLE_QUICKJS_SANDBOX=true', async () => {
+    expect((await load({ INSOMNIA_E2E_ENABLE_QUICKJS_SANDBOX: 'true' }))()).toBe(true);
+    expect((await load({ INSOMNIA_E2E_ENABLE_QUICKJS_SANDBOX: '1' }))()).toBe(false);
+    expect((await load({ INSOMNIA_E2E_ENABLE_QUICKJS_SANDBOX: '' }))()).toBe(false);
+  });
+});
+
 describe('runScriptInQuickJs (worker client)', () => {
   let fakeWorker: FakeWorker;
 

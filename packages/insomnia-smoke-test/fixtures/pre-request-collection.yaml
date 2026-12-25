@@ -1402,6 +1402,36 @@ collection:
         send: true
         store: true
       rebuildPath: true
+  - url: http://127.0.0.1:4010/echo
+    name: engine canary
+    meta:
+      id: req_5e0b1c2a9d7f4e3b8a6c1d2e3f4a5b6c
+      created: 1765670400000
+      modified: 1765670400000
+      isPrivate: false
+      sortKey: -1738847375385
+    method: POST
+    body:
+      mimeType: application/json
+      text: |-
+        {
+          "scriptEngine": "{{ _.scriptEngine }}"
+        }
+    headers:
+      - name: Content-Type
+        value: application/json
+    scripts:
+      preRequest: |-
+        // The sandboxEngine smoke axis's canary: see expectScriptEngine in playwright/script-engine.ts.
+        insomnia.environment.set('scriptEngine', typeof require === 'function' ? 'hidden-window' : 'quickjs');
+    settings:
+      renderRequestBody: true
+      encodeUrl: true
+      followRedirects: global
+      cookies:
+        send: true
+        store: true
+      rebuildPath: true
   - url: http://127.0.0.1:4010/echo?key=fromUrl&key={{fromUrlValue}}
     name: testQueryParams
     meta:
