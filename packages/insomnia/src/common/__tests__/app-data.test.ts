@@ -187,6 +187,58 @@ describe('updateAppDataOnDbChanges', () => {
     expect(queryClient.getQueryState(workspaceChildrenKeys.byWorkspaceId(workspaceId))?.isInvalidated).toBe(false);
   });
 
+  it('invalidates the workspace cache when a request becomes able to host examples', () => {
+    const workspaceId = 'wrk_1';
+    const request = {
+      ...fakeDoc('Request', { _id: 'req_1', parentId: workspaceId }),
+      body: { mimeType: 'application/graphql' },
+    } as unknown as Request;
+    queryClient.setQueryData<CollectionWorkspaceChildren>(workspaceChildrenKeys.byWorkspaceId(workspaceId), {
+      data: {
+        requestsAndGroups: [request as CollectionWorkspaceChildren['data']['requestsAndGroups'][0]],
+        examples: [],
+      },
+      dataMetas: { allRequestMetas: [], requestGroupMetas: [] },
+    });
+
+    const hostable = { ...request, body: { mimeType: 'application/json' } } as Request;
+    updateAppDataOnDbChanges(queryClient, [change('update', hostable)]);
+
+    const cached = queryClient.getQueryData<CollectionWorkspaceChildren>(
+      workspaceChildrenKeys.byWorkspaceId(workspaceId),
+    );
+    expect(cached?.data.requestsAndGroups.find(r => r._id === 'req_1')).toMatchObject({
+      body: { mimeType: 'application/json' },
+    });
+    expect(queryClient.getQueryState(workspaceChildrenKeys.byWorkspaceId(workspaceId))?.isInvalidated).toBe(true);
+  });
+
+  it('invalidates the workspace cache when a request can no longer host examples', () => {
+    const workspaceId = 'wrk_1';
+    const request = {
+      ...fakeDoc('Request', { _id: 'req_1', parentId: workspaceId }),
+      body: { mimeType: 'application/json' },
+    } as unknown as Request;
+    queryClient.setQueryData<CollectionWorkspaceChildren>(workspaceChildrenKeys.byWorkspaceId(workspaceId), {
+      data: {
+        requestsAndGroups: [request as CollectionWorkspaceChildren['data']['requestsAndGroups'][0]],
+        examples: [],
+      },
+      dataMetas: { allRequestMetas: [], requestGroupMetas: [] },
+    });
+
+    const graphql = { ...request, body: { mimeType: 'application/graphql' } } as Request;
+    updateAppDataOnDbChanges(queryClient, [change('update', graphql)]);
+
+    const cached = queryClient.getQueryData<CollectionWorkspaceChildren>(
+      workspaceChildrenKeys.byWorkspaceId(workspaceId),
+    );
+    expect(cached?.data.requestsAndGroups.find(r => r._id === 'req_1')).toMatchObject({
+      body: { mimeType: 'application/graphql' },
+    });
+    expect(queryClient.getQueryState(workspaceChildrenKeys.byWorkspaceId(workspaceId))?.isInvalidated).toBe(true);
+  });
+
   it('invalidates both the origin and destination workspace when a request moves parents', () => {
     const workspaceAId = 'wrk_a';
     const workspaceBId = 'wrk_b';
