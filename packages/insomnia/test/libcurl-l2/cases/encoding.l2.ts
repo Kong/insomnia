@@ -82,4 +82,40 @@ describe.skipIf(skip)('l2 encoding cases', () => {
       await server.close();
     }
   });
+
+  it.skipIf(skip)('encoding/br-truncated', async () => {
+    const compressed = Buffer.from('G28C+B0JdgyxBnr4BE4psraXb3B6rROW1wc24IA14DDRifgWwIFG', 'base64');
+
+    const server = await startLoopback((_req, res) => {
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        'content-encoding': 'br',
+        'content-length': String(compressed.byteLength),
+        'connection': 'close',
+      });
+      res.end(compressed);
+    });
+
+    try {
+      expect(buildMeta().features).toContain('brotli');
+
+      const output = await send(server.url('/encoding/br-truncated'));
+      const body = await readBody(output);
+
+      const facts = {
+        case: assertRegistered('encoding/br-truncated'),
+        facts: {
+          bytesContent: output.patch.bytesContent,
+          bytesRead: output.patch.bytesRead,
+          error: output.patch.error ?? null,
+          statusMessage: output.patch.statusMessage ?? null,
+          bodySha256: sha256(body),
+        },
+      };
+
+      await expectSnapshot(stableStringify(facts), snapshotPath('encoding/br-truncated'));
+    } finally {
+      await server.close();
+    }
+  });
 });

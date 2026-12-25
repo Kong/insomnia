@@ -19,6 +19,7 @@ export const CASES: readonly string[] = [
   'encoding/deflate',
   'encoding/br',
   'encoding/chain',
+  'encoding/br-truncated',
   'error/max-redirects',
   'error/oversized-response-header',
 ];
