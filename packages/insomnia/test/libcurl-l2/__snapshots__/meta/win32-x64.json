@@ -1,0 +1,24 @@
+{
+  "abi": "electron",
+  "addon": "@getinsomnia/node-libcurl@3.3.2",
+  "arch": "x64",
+  "curl": "libcurl/7.86.0-DEV",
+  "features": [
+    "AsynchDNS",
+    "HTTP2",
+    "HTTPS-proxy",
+    "IDN",
+    "IPv6",
+    "Kerberos",
+    "Largefile",
+    "NTLM",
+    "SPNEGO",
+    "SSL",
+    "SSPI",
+    "UnixSockets",
+    "alt-svc",
+    "brotli",
+    "libz"
+  ],
+  "platform": "win32-x64"
+}

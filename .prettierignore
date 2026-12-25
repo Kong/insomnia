@@ -9,3 +9,7 @@ packages/insomnia/src/**.js.map
 # Ignore fixture files for tests since we need to keep them in a specific format
 __fixtures__
 fixtures
+
+# l2 libcurl snapshots are compared byte for byte: they are written by the recorder and any
+# reformatting (array folding) turns a no-op run into a failing diff.
+packages/insomnia/test/libcurl-l2/__snapshots__
