@@ -24,6 +24,7 @@ import { useDocBodyKeyboardShortcuts } from '~/ui/components/keydown-binder';
 import { showModal } from '~/ui/components/modals';
 import { KonnectOrgMigrationModal } from '~/ui/components/modals/konnect-org-migration-modal';
 import { SettingsModal, showSettingsModal } from '~/ui/components/modals/settings-modal';
+import { NtlmGlobalWarning } from '~/ui/components/ntlm-warning-banner';
 import { PresentUsers } from '~/ui/components/present-users';
 import { KonnectMovedOnboarding } from '~/ui/components/project/konnect-moved-onboarding';
 import { OrganizationSelect } from '~/ui/components/project/organization-select';
@@ -242,6 +243,9 @@ const Component = () => {
   const { untrackedProjects, untrackedWorkspaces } = useUntrackedProjects(organizations, userSession.accountId);
   const hasUntrackedData = untrackedProjects.length > 0 || untrackedWorkspaces.length > 0;
   const isScratchPad = organizationId === models.organization.SCRATCHPAD_ORGANIZATION_ID;
+  const ntlmOrganizations = isScratchPad
+    ? [{ id: models.organization.SCRATCHPAD_ORGANIZATION_ID, name: 'Scratch Pad' }]
+    : organizations;
   const isLocalOrganization = models.organization.isLocalOrganizationId(organizationId);
   const isKonnectOrganization = models.organization.isKonnectOrganizationId(organizationId);
   const hasKonnectOAuth = useKonnectOAuthConnected();
@@ -333,10 +337,13 @@ const Component = () => {
                   )}
                 </div>
               </header>
-              <div className="overflow-hidden border-b border-(--hl-md) [grid-area:Content]">
-                <RunnerProvider>
-                  <Outlet />
-                </RunnerProvider>
+              <div className="flex min-h-0 flex-col overflow-hidden border-b border-(--hl-md) [grid-area:Content]">
+                <NtlmGlobalWarning organizations={ntlmOrganizations} />
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  <RunnerProvider>
+                    <Outlet />
+                  </RunnerProvider>
+                </div>
               </div>
               <div className="relative flex items-center overflow-hidden [grid-area:Statusbar]" data-testid="statusbar">
                 <div className="flex w-full items-center gap-2">
@@ -468,7 +475,7 @@ const Component = () => {
         </SidebarContext.Provider>
       </InsomniaTabProvider>
     </InsomniaEventStreamProvider>
-  );
-};
+    );
+  };
 
 export default Component;
