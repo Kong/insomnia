@@ -26,6 +26,8 @@ export interface TestPki {
   serverKeyPath: string;
   serverCert: string;
   serverKey: string;
+  cnOnlyServerCert: string;
+  cnOnlyServerKey: string;
   clientCertPath: string;
   clientKeyPath: string;
 }
@@ -139,6 +141,18 @@ const createPki = (): TestPki => {
     ],
   });
 
+  const cnOnlyServerKeys = generateKeyPair();
+  const cnOnlyServerCert = issueCertificate({
+    subjectCommonName: '127.0.0.1',
+    issuerCert: caCert,
+    publicKeyPem: cnOnlyServerKeys.publicKeyPem,
+    signingPrivateKeyPem: caKeys.privateKeyPem,
+    extensions: [
+      { name: 'basicConstraints', cA: false },
+      { name: 'extKeyUsage', serverAuth: true },
+    ],
+  });
+
   const clientKeys = generateKeyPair();
   const clientCert = issueCertificate({
     subjectCommonName: CLIENT_COMMON_NAME,
@@ -171,6 +185,8 @@ const createPki = (): TestPki => {
     serverKeyPath,
     serverCert,
     serverKey: serverKeys.privateKeyPem,
+    cnOnlyServerCert,
+    cnOnlyServerKey: cnOnlyServerKeys.privateKeyPem,
     clientCertPath,
     clientKeyPath,
   };

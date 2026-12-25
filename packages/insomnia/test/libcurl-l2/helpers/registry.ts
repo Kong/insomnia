@@ -25,6 +25,7 @@ export const CASES: readonly string[] = [
   'tls/untrusted-rejected',
   'tls/validation-disabled',
   'tls/custom-ca',
+  'tls/cn-only-server-cert',
   'tls/client-cert-pem',
   'tls/client-cert-missing',
   'version/http-1-0',

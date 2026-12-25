@@ -124,6 +124,24 @@ describe('l2 tls cases', () => {
     }
   });
 
+  it.skipIf(skip)('tls/cn-only-server-cert', async () => {
+    const server = await startTls({ key: pki.cnOnlyServerKey, cert: pki.cnOnlyServerCert });
+
+    try {
+      // The CA is trusted, but the server certificate has only CN=127.0.0.1 and no SAN.
+      const output = await send(server.url('/secure'), { tls: { caCertficatePath: pki.caCertPath } });
+
+      const facts = {
+        case: assertRegistered('tls/cn-only-server-cert'),
+        facts: { client: clientFacts(output), server: serverFacts(server) },
+      };
+
+      await expectSnapshot(stableStringify(facts), snapshotPath('tls/cn-only-server-cert'));
+    } finally {
+      await server.close();
+    }
+  });
+
   it.skipIf(skip)('tls/client-cert-pem', async () => {
     const server = await startTls({ key: pki.serverKey, cert: pki.serverCert, requestCert: true, ca: pki.caPem });
 
