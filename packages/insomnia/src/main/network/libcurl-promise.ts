@@ -417,6 +417,16 @@ export const createConfiguredCurlInstance = async ({
   noDecompress?: boolean;
 }) => {
   const debugTimeline: ResponseTimelineEntry[] = [];
+  const { authentication } = req;
+  if (
+    authentication &&
+    'type' in authentication &&
+    authentication.type === 'ntlm' &&
+    !hasAuthHeader(req.headers) &&
+    !authentication.disabled
+  ) {
+    throw new Error('NTLM authentication is no longer supported. Use a different authentication type.');
+  }
   const curl = new Curl();
   const finalUrl = req.url;
   curl.setOpt(Curl.option.URL, finalUrl);
@@ -557,7 +567,7 @@ export const createConfiguredCurlInstance = async ({
       }
     }
   }
-  const { headers, authentication } = req;
+  const { headers } = req;
 
   const userAgent: RequestHeader | null = headers.find((h: any) => h.name.toLowerCase() === 'user-agent') || null;
   const userAgentOrFallback = typeof userAgent?.value === 'string' ? userAgent?.value : 'insomnia/' + version;
@@ -568,9 +578,6 @@ export const createConfiguredCurlInstance = async ({
   if (authentication && 'type' in authentication) {
     const { username, password, disabled } = authentication;
     const isDigest = authentication.type === 'digest';
-    if (authentication.type === 'ntlm' && !hasAuthHeader(headers) && !disabled) {
-      throw new Error('NTLM authentication is no longer supported. Use a different authentication type.');
-    }
     if (!hasAuthHeader(headers) && !disabled && isDigest) {
       curl.setOpt(Curl.option.HTTPAUTH, CurlAuth.Digest);
       curl.setOpt(Curl.option.USERNAME, username || '');
