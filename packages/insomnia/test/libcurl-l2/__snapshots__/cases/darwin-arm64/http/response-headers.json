@@ -1,0 +1,26 @@
+{
+  "case": "http/response-headers",
+  "facts": {
+    "chunkedBytesContent": 19,
+    "chunkedBytesRead": 19,
+    "chunkedCode": 200,
+    "chunkedHeaderNames": [
+      "transfer-encoding"
+    ],
+    "dupCode": 200,
+    "dupHeaderNames": [
+      "content-length",
+      "x-dup"
+    ],
+    "dupPairs": [
+      [
+        "x-dup",
+        "one"
+      ],
+      [
+        "x-dup",
+        "two"
+      ]
+    ]
+  }
+}

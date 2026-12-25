@@ -1,0 +1,10 @@
+{
+  "case": "encoding/br",
+  "facts": {
+    "bodySha256": "c3e48b080337064cb236a10bb605b274483a98a7cbd85fa96f947c6b6742ee1c",
+    "bytesContent": 624,
+    "bytesRead": 49,
+    "bytesReadLessThanContent": true,
+    "serverAcceptEncoding": null
+  }
+}

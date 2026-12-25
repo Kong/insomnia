@@ -39,8 +39,12 @@ Never hand-edit a snapshot. Baselines are produced by a run, reviewed as a diff,
 
 ```
 test/libcurl-l2/
-  cases/core.l2.ts             the cases (facts + assertions)
+  cases/core.l2.ts             basic request/response round-trips and decompression
+  cases/http.l2.ts             methods, bodies, uploads, redirects, path handling, headers, cookies
+  cases/encoding.l2.ts         deflate / brotli / chained content-encoding decoding
+  cases/errors.l2.ts           redirect limit and oversized-response-header failures
   cases/meta.l2.ts             platform/version metadata (one file per platform)
+  fixtures/upload.txt          the 15-byte file used by the multipart and upload cases
   manifest.l2.ts               registry <-> snapshot tree consistency
   helpers/                     loopback server, request builder, normalisation, mode gate
   __snapshots__/meta/<platform>.json          "this platform is recorded" flag + versions
@@ -70,8 +74,8 @@ Platforms are recorded from CI, because the baseline must describe the binary CI
    Until the workflow is merged into the default branch, the Actions UI's *Run workflow* button does
    not list it; `--ref` through the CLI (or the API) is the way to trigger it from a feature branch.
 2. Each job runs `npm run test:l2:author -w insomnia` and uploads
-   `l2-snapshots-<platform>` (one `meta/<platform>.json` plus the three case files). A job fails if
-   anything other than a new file appears — authoring cannot rewrite.
+   `l2-snapshots-<platform>` (one `meta/<platform>.json` plus one snapshot per registered case). A job
+   fails if anything other than a new file appears — authoring cannot rewrite.
 3. Download the artifacts, unzip each one into `/tmp/l2/<artifact-name>`, and merge with `rsync -a`.
    An artifact's root is the deepest directory its uploaded paths share, which here is
    `packages/insomnia/test/libcurl-l2/__snapshots__/` — so the artifact contains `meta/<platform>.json`
@@ -81,7 +85,8 @@ Platforms are recorded from CI, because the baseline must describe the binary CI
             packages/insomnia/test/libcurl-l2/__snapshots__/
    ```
    (`rsync`, not `cp -R`: the latter nests the directory on macOS.)
-4. Sanity-check: exactly 4 files per platform, `jq -r .platform`/`.abi`/`.curl` as expected, no CRLF
+4. Sanity-check: one meta file plus one snapshot per registered case (19 today),
+   `jq -r .platform` / `.abi` / `.curl` as expected, no CRLF
    (`grep -c $'\r'` must be 0), and `git status` showing additions only.
 5. Commit. The gate workflow then re-runs on that commit, this time comparing.
 
@@ -129,7 +134,7 @@ baselines by itself. Re-record only if the curl or addon version changes.
 - **One platform per baseline.** A platform without `__snapshots__/meta/<platform>.json` is skipped
   with a warning; CI sets `L2_REQUIRE_BASELINE=1`, which turns that skip into a failure so the gap
   cannot last.
-- **No TLS, proxy, multipart, or cookie coverage** yet (B3/B4). `helpers/normalize.ts` grows a rule
+- **No TLS or proxy coverage** yet; those need their own layer. `helpers/normalize.ts` grows a rule
   only together with a selftest.
 - **Loopback only.** Anything that needs a real remote endpoint belongs in the `@libcurl` e2e jobs.
 - **Normalisation is lossy by design**: ports, volatile headers, absolute paths and negotiated curl

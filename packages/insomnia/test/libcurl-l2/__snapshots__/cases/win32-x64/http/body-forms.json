@@ -1,0 +1,21 @@
+{
+  "case": "http/body-forms",
+  "facts": {
+    "requests": [
+      {
+        "bodyBytes": 8,
+        "bodySha256": "10faf7dc46efadbdafe80763a0508913435987609b2591e606095b9c4547f49c",
+        "contentLength": "8",
+        "contentType": "text/plain",
+        "serverMethod": "POST"
+      },
+      {
+        "bodyBytes": 11,
+        "bodySha256": "08c845dcc09e0f0a1f7cedc021cc41cdda6e01cf92b3df69e249b46dd9b1a383",
+        "contentLength": "11",
+        "contentType": "application/x-www-form-urlencoded",
+        "serverMethod": "POST"
+      }
+    ]
+  }
+}
