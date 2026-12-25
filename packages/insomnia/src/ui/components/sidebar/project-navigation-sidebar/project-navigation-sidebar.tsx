@@ -175,10 +175,6 @@ const ProjectNavigationSidebarInner = (
   reactUse.useDebounce(() => setProjectNavigationSidebarFilter(filterInputValue), 300, [filterInputValue]);
   const activeFilter = (projectNavigationSidebarFilter || '').trim();
 
-  // The active project can't answer this while no project is selected, so gate the create-project
-  // affordance on the organization instead — the Scratch Pad organization never accepts new ones.
-  const isScratchPadOrganization = models.organization.isScratchpadOrganizationId(organizationId);
-
   // Unsynced remote files grouped by projectId, sourced from a shared server-data query
   // (deduped with the project view). Refresh is handled inside the hook via CLOUD_SYNC_FILE_CHANGE.
   const unsyncedFilesByProjectId = useRemoteFilesByProjectId(organizationId, organizationProjects);
@@ -1210,7 +1206,7 @@ const ProjectNavigationSidebarInner = (
               {isKonnectOrganization ? (
                 <KonnectSyncActionsRow {...konnectSyncBar} settingsButtonRef={setKonnectSettingsNode} />
               ) : (
-                !isScratchPadOrganization && <NewProjectButton onPress={onCreateProject} />
+                <NewProjectButton onPress={onCreateProject} />
               )}
             </div>
           )}
