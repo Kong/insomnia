@@ -101,18 +101,15 @@ test.describe('paste cURL import', () => {
     },
   });
 
-  scratchpadTest('pasting inside the Scratchpad does not trigger the import flow', async ({ app, insomnia }) => {
+  scratchpadTest('pasting inside the Scratchpad preselects the Scratch Pad collection', async ({ app, insomnia }) => {
     await insomnia.page.getByRole('button', { name: 'Use local Scratch Pad' }).click();
-    await insomnia.page.waitForURL(/proj_scratchpad/);
+    await insomnia.page.waitForURL(/proj_scratchpad\/workspace\/[^/]+\/debug/);
 
     await pasteCurl(app, insomnia.page);
 
-    // The Scratchpad holds a single collection: the import flow must stay out
-    // of it. Negative integration assertion: nothing is emitted when the flow
-    // is disabled, so there is no event to await — poll a bounded window for
-    // the modal's absence instead of sleeping.
-    await expect
-      .poll(() => insomnia.page.getByRole('dialog').count(), { timeout: 2000, intervals: [250, 250, 250, 250] })
-      .toBe(0);
+    await expect.soft(insomnia.page.getByText('cURL resources to be imported:')).toBeVisible();
+    const workspaceId = insomnia.page.url().match(/workspace\/([^/]+)/)?.[1] ?? '';
+    expect.soft(workspaceId).toBeTruthy();
+    await expect.soft(insomnia.page.getByLabel('Select API Collection')).toHaveValue(workspaceId);
   });
 });

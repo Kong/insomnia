@@ -342,20 +342,7 @@ export const ImportModal: FC<ImportModalProps> = ({
       : projectName
         ? `Import to "${projectName}" Project`
         : 'Import';
-  const isScratchPad =
-    defaultProjectId &&
-    models.project.isScratchpadProject({
-      _id: defaultProjectId,
-    });
-
-  const cannotImportToWorkspace = totalWorkspacesCount > 1 && isScratchPad;
-
-  const importErrors = [
-    ...(importFetcher.data?.errors || []),
-    ...(cannotImportToWorkspace
-      ? ['Cannot import multiple files to ScratchPad. Please try to import your files one by one.']
-      : []),
-  ];
+  const importErrors = importFetcher.data?.errors || [];
 
   const hasAnyDataToImport = useMemo(() => {
     return scanResourcesFetcherData && scanResourcesFetcherData.some(({ errors }) => errors.length === 0);
