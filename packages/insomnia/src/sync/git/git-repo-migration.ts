@@ -31,9 +31,9 @@ export type MigrationLogger = (level: 'info' | 'warn' | 'error', message: string
 import type { GitRepository, WorkspaceMeta } from 'insomnia-data';
 import { database as db, models, services } from 'insomnia-data';
 
-import { getInsomniaV5DataExport } from '../../common/insomnia-v5';
 import { assertPathWithinDir, writeFileWithinDir } from '../../main/safe-fs-write';
 import { CURRENT_MIGRATION_VERSION } from './git-migration-version';
+import { exportWorkspaceForGitSync } from './git-sync-file';
 
 export { CURRENT_MIGRATION_VERSION };
 
@@ -330,10 +330,7 @@ async function flushWorkspacesToDisk(baseDir: string, projectId: string, logger?
 
       if (!fileAlreadyExists) {
         try {
-          const yamlContent = await getInsomniaV5DataExport({
-            workspaceId: workspace._id,
-            includePrivateEnvironments: false,
-          });
+          const yamlContent = await exportWorkspaceForGitSync({ workspaceId: workspace._id });
 
           if (!yamlContent?.trim()) {
             console.warn('[git-migration] Empty export for workspace', workspace._id, '— skipping');

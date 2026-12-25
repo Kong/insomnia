@@ -110,6 +110,10 @@ describe('migrateRepoStructureIfNeeded', () => {
     expect(await fileExists(yamlPath)).toBe(true);
     const content = await fs.promises.readFile(yamlPath, 'utf8');
     expect(content).toBe('name: My Workspace\n');
+    // Git Sync files never carry the cookie jar (INS-4698)
+    expect(getInsomniaV5DataExport).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceId: 'wrk_e', includeCookies: false, includePrivateEnvironments: false }),
+    );
   });
 
   // Regression: gitFilePath is derived from an imported workspace/collection

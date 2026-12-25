@@ -46,9 +46,10 @@ import { models, services } from 'insomnia-data';
 
 import { database as db } from '../../common/database';
 import { InsomniaFileTypeValues } from '../../common/import-v5-parser';
-import { getInsomniaV5DataExport, tryImportV5Data } from '../../common/insomnia-v5';
+import type { tryImportV5Data } from '../../common/insomnia-v5';
 import { validateSpectralRuleset } from '../../common/spectral-ruleset-validator';
 import { writeFileWithinDir } from '../../main/safe-fs-write';
+import { exportWorkspaceForGitSync, importGitSyncFile } from './git-sync-file';
 import { isSafeRepoFolderPath } from './repo-folder-path';
 import { SyncQueue } from './sync-queue';
 
@@ -346,10 +347,7 @@ class RepoFileWatcher {
           if (maxDbModified <= fileMtime) return; // disk is up-to-date
 
           // DB is newer \u2014 write fresh YAML so importAllFiles doesn\u2019t overwrite it
-          const yamlContent = await getInsomniaV5DataExport({
-            workspaceId: workspace._id,
-            includePrivateEnvironments: false,
-          });
+          const yamlContent = await exportWorkspaceForGitSync({ workspaceId: workspace._id });
           if (!yamlContent?.trim()) return;
 
           await fs.promises.mkdir(path.dirname(absPath), { recursive: true });
@@ -578,10 +576,7 @@ class RepoFileWatcher {
       const isRename = previousAbsPath && previousAbsPath !== absPath;
 
       try {
-        const yamlContent = await getInsomniaV5DataExport({
-          workspaceId: workspace._id,
-          includePrivateEnvironments: false,
-        });
+        const yamlContent = await exportWorkspaceForGitSync({ workspaceId: workspace._id });
 
         if (!yamlContent?.trim()) {
           return;
@@ -961,7 +956,7 @@ class RepoFileWatcher {
       return null;
     }
 
-    const { data: docs, error } = tryImportV5Data(content);
+    const { data: docs, error } = importGitSyncFile(content);
     if (error || !docs) {
       this.addProblem(normalised, {
         filePath: absPath,
@@ -1259,10 +1254,7 @@ class RepoFileWatcher {
     }
 
     try {
-      const yamlContent = await getInsomniaV5DataExport({
-        workspaceId: workspace._id,
-        includePrivateEnvironments: false,
-      });
+      const yamlContent = await exportWorkspaceForGitSync({ workspaceId: workspace._id });
       if (!yamlContent?.trim()) {
         return;
       }
