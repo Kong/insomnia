@@ -144,15 +144,17 @@ baselines by itself. Re-record only if the curl or addon version changes.
   (`helpers/certs.ts`, RSA-2048, 100-year validity), never the public store, and never talks to a real
   host. Certificate _chain_ validation against real roots is therefore a blind spot, and the key material
   is throwaway by construction: regenerating it changes bytes, never the recorded facts.
-- **TLS facts are reduced on purpose**: error text differs per backend (OpenSSL vs Schannel), so only an
-  error class is recorded, and `tlsProtocol` is whatever that backend negotiated. Recorded fact: all
-  three platforms (darwin-arm64, linux-x64, win32-x64) negotiate `TLSv1.3`, and `tls/client-cert-pem`
-  succeeds on `win32-x64` too (200, `peerCertCN: l2-client`). The backend notes here only matter for a
-  _new_ platform or a different addon build; `tls/client-cert-pem` asserts a decision rather than
-  success so such a build fails visibly in its snapshot instead of erroring out.
+- **TLS errors are recorded exactly**: `curl_easy_strerror` text is a libcurl constant shared by every
+  TLS backend, so recording it after `normalizeError` makes a CURLcode change visible. A backend can
+  still map the same handshake failure to a different CURLcode (OpenSSL vs Schannel), which shows up as
+  a snapshot diff rather than being hidden by a class. `tlsProtocol` is whatever that backend negotiated.
+  Recorded fact: all three platforms (darwin-arm64, linux-x64, win32-x64) negotiate `TLSv1.3`, and
+  `tls/client-cert-pem` succeeds on `win32-x64` too (200, `peerCertCN: l2-client`). The backend notes
+  here only matter for a _new_ platform or a different addon build; `tls/client-cert-pem` asserts a
+  decision rather than success so such a build fails visibly in its snapshot instead of erroring out.
 - **Hostname mismatch is not a separate case**: the generated server certificate carries `IP:127.0.0.1`
   and `DNS:localhost`; a certificate without an IP SAN produces exactly the same client facts as an
-  untrusted CA (`errorClass: 'verification'`), so it would add a certificate pair without adding a
+  untrusted CA (`Error: SSL peer certificate or SSH remote key was not OK`), so it would add a certificate pair without adding a
   signal.
 - **`V2_0` negotiates, it does not force**: a server without h2 ALPN falls back to HTTP/1.1 (see
   `version/http-2-fallback`), so there is deliberately no "forcing h2 fails" case.

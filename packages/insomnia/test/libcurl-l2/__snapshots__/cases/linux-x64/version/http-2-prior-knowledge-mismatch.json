@@ -5,7 +5,7 @@
       "codes": [
         0
       ],
-      "errorPresent": true,
+      "error": "Error: Server returned nothing (no headers, no data)",
       "versions": [
         ""
       ]

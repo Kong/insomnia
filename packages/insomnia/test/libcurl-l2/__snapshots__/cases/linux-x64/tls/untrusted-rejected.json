@@ -5,7 +5,7 @@
       "codes": [
         0
       ],
-      "errorClass": "verification",
+      "error": "Error: SSL peer certificate or SSH remote key was not OK",
       "statusMessage": "Error",
       "versions": [
         ""

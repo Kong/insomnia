@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { CurlRequestOutput } from '~/main/network/libcurl-promise';
 
 import { testPki } from '../helpers/certs';
+import { normalizeError } from '../helpers/normalize';
 import { assertRegistered } from '../helpers/registry';
 import { send } from '../helpers/request';
 import { expectSnapshot, shouldSkip, snapshotPath, stableStringify } from '../helpers/snapshot';
@@ -11,41 +12,21 @@ import { startTls, type TlsFixture } from '../helpers/tls-server';
 // TLS behaviour, all over loopback with self-signed test certificates. The client side is libcurl; the
 // server-side facts come from Node's TLSSocket, which is what makes them comparable across platforms.
 //
-// Deliberately not recorded: TLS error text (the wording differs per backend: OpenSSL, LibreSSL,
-// Schannel) and the debug timeline (cipher names, `ALPN: offers h2`, OS CA bundle paths). The error is
-// reduced to a class, which is enough to tell "verification failed" from "the handshake itself broke".
+// Deliberately not recorded: the debug timeline (cipher names, `ALPN: offers h2`, OS CA bundle
+// paths). Error text is in `curl_easy_strerror`, a libcurl constant shared by every TLS backend, so
+// recording it after normalizeError makes a CURLcode change visible as a snapshot diff.
 const skip = shouldSkip();
 
 // Generated per run (see helpers/certs.ts): a fresh CA/server/client chain, same parameters as the
 // recorded baselines, so the facts below never depend on certificate bytes.
 const pki = testPki();
 
-// The only part of the error text we trust across backends.
-const tlsErrorClass = (message: string | undefined) => {
-  if (!message) {
-    return null;
-  }
-
-  if (/certificate|untrusted|self.signed/i.test(message)) {
-    return 'verification';
-  }
-
-  // `receiving data` is how the client reports a peer that tore the handshake down after we connected
-  // (the mTLS-without-certificate case); it is a handshake rejection even though the text says nothing
-  // about TLS.
-  if (/ssl|tls|handshake|schannel|sec_e|receiving data/i.test(message)) {
-    return 'handshake';
-  }
-
-  return 'other';
-};
-
 interface ClientSide {
   codes: number[];
   versions: string[];
   bytesContent?: number;
   statusMessage?: string;
-  errorClass: string | null;
+  error: string | null;
 }
 
 const clientFacts = (output: CurlRequestOutput): ClientSide => ({
@@ -53,7 +34,7 @@ const clientFacts = (output: CurlRequestOutput): ClientSide => ({
   versions: output.headerResults.map(header => header.version),
   bytesContent: output.patch.bytesContent,
   statusMessage: output.patch.statusMessage,
-  errorClass: tlsErrorClass(output.patch.error),
+  error: output.patch.error ? normalizeError(output.patch.error) : null,
 });
 
 // `tlsClientError` is read only by `tls/client-cert-missing`. `tls/untrusted-rejected` also fails in the
@@ -156,6 +137,7 @@ describe('l2 tls cases', () => {
 
       // The server reached exactly one decision for the single request: it accepted the connection
       // (`httpHits`) or refused the handshake (`handshakeErrors`), never both, never neither.
+      await waitForServerAttempt(server);
       expect(server.facts.httpHits + server.facts.handshakeErrors).toBe(1);
 
       const facts = {
@@ -177,10 +159,8 @@ describe('l2 tls cases', () => {
       const output = await send(server.url('/mtls'), { tls: { caCertficatePath: pki.caCertPath } });
 
       expect(output.patch.error).toBeTruthy();
-      // `<= 1` rather than `=== 1`: this only guards against counting the same failure twice; a backend
-      // that rejects before Node's TLS layer runs can legitimately report 0.
-      expect(server.facts.handshakeErrors).toBeLessThanOrEqual(1);
       await waitForServerAttempt(server);
+      expect(server.facts.handshakeErrors).toBe(1);
 
       const facts = {
         case: assertRegistered('tls/client-cert-missing'),

@@ -6,7 +6,7 @@
       "codes": [
         200
       ],
-      "errorClass": null,
+      "error": null,
       "versions": [
         "HTTP/1.1"
       ]

@@ -4,6 +4,7 @@ import type { CurlRequestOutput } from '~/main/network/libcurl-promise';
 
 import { testPki } from '../helpers/certs';
 import { startLoopback } from '../helpers/loopback';
+import { normalizeError } from '../helpers/normalize';
 import { assertRegistered } from '../helpers/registry';
 import { send } from '../helpers/request';
 import { expectSnapshot, shouldSkip, snapshotPath, stableStringify } from '../helpers/snapshot';
@@ -24,9 +25,7 @@ const pki = testPki();
 const httpVersionLog = (output: CurlRequestOutput) =>
   output.debugTimeline.map(entry => entry.value).find(value => /^Using (default )?HTTP/.test(value)) ?? null;
 
-// Shared by the cases that expect a successful transfer, so `error` is always null. A wrong HTTP/2
-// preface is covered by `http-2-prior-knowledge-mismatch`, which records `errorPresent` instead of the
-// text (the exact CURLE_* value depends on how the server drops the connection).
+// Shared by the cases that expect a successful transfer, so `error` is always null.
 const clientFacts = (output: CurlRequestOutput) => ({
   codes: output.headerResults.map(header => header.code),
   versions: output.headerResults.map(header => header.version),
@@ -150,9 +149,8 @@ describe('l2 version cases', () => {
   });
 
   it.skipIf(skip)('version/http-2-prior-knowledge-mismatch', async () => {
-    // A plain HTTP/1.1 server receives the h2 preface it never asked for. Only "the request failed" is
-    // recorded: the exact error depends on whether the server resets or closes the connection, so the
-    // text (CURLE_RECV_ERROR vs CURLE_GOT_NOTHING) is not stable across platforms.
+    // A plain HTTP/1.1 server receives the h2 preface it never asked for. The error text comes from
+    // curl_easy_strerror, so recording it after normalizeError makes a CURLcode change visible.
     const server = await startLoopback((_req, res) => {
       res.writeHead(200, { 'content-length': '2' });
       res.end('ok');
@@ -170,7 +168,7 @@ describe('l2 version cases', () => {
           client: {
             codes: output.headerResults.map(header => header.code),
             versions: output.headerResults.map(header => header.version),
-            errorPresent: Boolean(output.patch.error),
+            error: normalizeError(output.patch.error ?? ''),
           },
           server: { httpHits: server.hits },
         },

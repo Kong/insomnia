@@ -5,7 +5,7 @@
       "codes": [
         0
       ],
-      "errorClass": "handshake",
+      "error": "Error: Failure when receiving data from the peer",
       "statusMessage": "Error",
       "versions": [
         ""
