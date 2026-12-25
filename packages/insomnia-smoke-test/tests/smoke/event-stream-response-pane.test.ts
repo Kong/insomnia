@@ -1,4 +1,3 @@
-/* eslint-disable playwright/require-soft-assertions -- assertion order matters; fail fast on the first unmet prerequisite */
 import type { Page } from '@playwright/test';
 import { expect } from '@playwright/test';
 
@@ -75,6 +74,7 @@ test('Event Stream: connecting shows the received events in the events view', as
   await expect.soft(responsePane.getByText('hello-from-sse-2')).toBeVisible();
 });
 
+/* eslint-disable playwright/require-soft-assertions -- assertion order matters; fail fast on the first unmet prerequisite */
 // The routes above write both events back to back, so they cannot show that an event is rendered while
 // the connection is still open. `/sse-gated` holds the stream open and only writes the second event when
 // the test releases it, which makes "event two has not arrived" a statement about server state rather
@@ -136,3 +136,4 @@ test('Event Stream: gated events render incrementally and end with a terminal st
     });
   }
 });
+/* eslint-enable playwright/require-soft-assertions */
