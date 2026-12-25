@@ -6,6 +6,7 @@ import { CurlFeature } from '@getinsomnia/node-libcurl/dist/enum/CurlFeature';
 import { CurlHttpVersion } from '@getinsomnia/node-libcurl/dist/enum/CurlHttpVersion';
 import { CurlInfoDebug } from '@getinsomnia/node-libcurl/dist/enum/CurlInfoDebug';
 import { CurlNetrc } from '@getinsomnia/node-libcurl/dist/enum/CurlNetrc';
+import { CurlProxy } from '@getinsomnia/node-libcurl/dist/enum/CurlProxy';
 import { CurlSslOpt } from '@getinsomnia/node-libcurl/dist/enum/CurlSslOpt';
 import { EventEmitter } from 'events';
 import fs from 'fs';
@@ -18,6 +19,7 @@ class Curl extends EventEmitter {
   static info = {
     COOKIELIST: 'COOKIELIST',
     EFFECTIVE_URL: 'EFFECTIVE_URL',
+    HTTP_CONNECTCODE: 'HTTP_CONNECTCODE',
     SIZE_DOWNLOAD: 'SIZE_DOWNLOAD',
     TOTAL_TIME: 'TOTAL_TIME',
   };
@@ -28,6 +30,7 @@ class Curl extends EventEmitter {
     CAINFO_BLOB: 'CAINFO_BLOB',
     COOKIEFILE: 'COOKIEFILE',
     COOKIELIST: 'COOKIELIST',
+    COOKIE: 'COOKIE',
     CUSTOMREQUEST: 'CUSTOMREQUEST',
     DEBUGFUNCTION: 'DEBUGFUNCTION',
     FOLLOWLOCATION: 'FOLLOWLOCATION',
@@ -44,10 +47,13 @@ class Curl extends EventEmitter {
     NOPROGRESS: 'NOPROGRESS',
     NOPROXY: 'NOPROXY',
     PASSWORD: 'PASSWORD',
+    // Set when URL path rebuild is disabled.
+    PATH_AS_IS: 'PATH_AS_IS',
     POST: 'POST',
     POSTFIELDS: 'POSTFIELDS',
     PROXY: 'PROXY',
     PROXYAUTH: 'PROXYAUTH',
+    PROXYTYPE: 'PROXYTYPE',
     READDATA: 'READDATA',
     READFUNCTION: 'READFUNCTION',
     SSLCERT: 'SSLCERT',
@@ -132,6 +138,11 @@ class Curl extends EventEmitter {
       case Curl.info.SIZE_DOWNLOAD:
         return 800;
 
+      // `closeCurlConnection` reports this as the close event's status code. It is the proxy's CONNECT
+      // response code, so 0 is the right answer for a stream that never went through a proxy.
+      case Curl.info.HTTP_CONNECTCODE:
+        return 0;
+
       default:
         throw new Error(`Invalid info ${name}`);
     }
@@ -195,6 +206,7 @@ export const nodeLibcurlMock = {
   CurlInfoDebug: getTsEnumOnlyWithNamedMembers(CurlInfoDebug),
   CurlFeature: getTsEnumOnlyWithNamedMembers(CurlFeature),
   CurlNetrc: getTsEnumOnlyWithNamedMembers(CurlNetrc),
+  CurlProxy: getTsEnumOnlyWithNamedMembers(CurlProxy),
   CurlHttpVersion: getTsEnumOnlyWithNamedMembers(CurlHttpVersion),
   CurlSslOpt: getTsEnumOnlyWithNamedMembers(CurlSslOpt),
 };
