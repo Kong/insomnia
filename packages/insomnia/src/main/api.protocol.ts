@@ -1,14 +1,19 @@
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { parse as urlParse } from 'node:url';
 
-import { Curl, CurlAuth, CurlFeature, CurlSslOpt, type HeaderInfo } from '@getinsomnia/node-libcurl';
+import { Curl, CurlFeature, type HeaderInfo } from '@getinsomnia/node-libcurl';
 import { app, net, protocol, session } from 'electron';
 import { services } from 'insomnia-data';
-import { ProxyScopes, setDefaultProtocol } from 'insomnia-data/common';
+import { ProxyScopes } from 'insomnia-data/common';
 
 import { getApiBaseURL, getApiSwimlaneHeaders } from '../common/constants';
-import { parseResolvedProxy, shouldBypassProxyForHost } from './network/libcurl-promise';
+import {
+  applyBaseTransportOptions,
+  applyManualProxy,
+  applyResolvedProxy,
+  parseResolvedProxy,
+  resolveManualProxy,
+} from './network/libcurl-promise';
 import { resolveDbByKey } from './templating-worker-database';
 
 export interface RegisterProtocolOptions {
@@ -57,6 +62,10 @@ export async function registerInsomniaProtocols() {
       // systemProxy follows the PAC return value format.
       // https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Proxy_servers_and_tunneling/Proxy_Auto-Configuration_PAC_file#return_value_format
       let systemProxyStr: string | undefined;
+      // NOTE: resolved unconditionally and before the curl instance exists, while the HTTP path only
+      // asks for the system proxy inside its `proxyEnabled === false` branch. Kept as is on purpose:
+      // moving it into that branch would also skip PAC resolution when a manual proxy is configured,
+      // i.e. change when (and whether) Electron resolves the PAC file for SSE requests.
       try {
         systemProxyStr = await session.defaultSession.resolveProxy(urlStr);
       } catch {
@@ -70,36 +79,21 @@ export async function registerInsomniaProtocols() {
           const { id: sessionId } = await services.userSession.get();
           const curl = new Curl();
           curl.setOpt(Curl.option.URL, urlStr);
-          curl.setOpt(Curl.option.ACCEPT_ENCODING, '');
-          curl.setOpt(Curl.option.SSL_OPTIONS, CurlSslOpt.NativeCa);
+          applyBaseTransportOptions(curl, { caCert: null });
 
           if (!settings.proxyEnabled) {
             // follow system proxy
-            const resolved = parseResolvedProxy(systemProxyStr);
-            if (resolved) {
-              curl.setOpt(Curl.option.PROXYTYPE, resolved.proxyType);
-              curl.setOpt(Curl.option.PROXY, resolved.proxyUrl);
-            } else {
-              curl.setOpt(Curl.option.PROXY, '');
-            }
+            applyResolvedProxy(curl, parseResolvedProxy(systemProxyStr));
           } else if (settings.proxyScope !== ProxyScopes.all) {
-            curl.setOpt(Curl.option.PROXY, '');
+            // NOTE: SSE-only guard — the HTTP path has no proxyScope concept and always honours the
+            // manual proxy. Clearing the proxy is the same setOpt in both cases.
+            applyResolvedProxy(curl, null);
           } else {
-            const { protocol, hostname } = urlParse(urlStr);
-            const { httpProxy, httpsProxy, noProxy } = settings;
-            const proxyHost = protocol === 'https:' ? httpsProxy : httpProxy;
-            const proxy =
-              !shouldBypassProxyForHost(hostname, noProxy) && proxyHost ? setDefaultProtocol(proxyHost) : '';
-            curl.setOpt(Curl.option.PROXY, proxy);
-            if (proxy) {
-              curl.setOpt(Curl.option.PROXYAUTH, CurlAuth.Any);
-            }
-            // also pass the raw list to curl, which still correctly handles IP/CIDR entries (e.g. "192.168.0.0/16")
-            if (noProxy) {
-              curl.setOpt(Curl.option.NOPROXY, noProxy);
-            }
+            applyManualProxy(curl, resolveManualProxy(urlStr, settings));
           }
 
+          // NOTE: SSE pins timeout to 0 and always follows redirects, while the HTTP path derives both
+          // from settings; socketPath/UNIX_SOCKET_PATH and client certificates do not exist here.
           curl.setOpt(Curl.option.TIMEOUT_MS, 0);
           curl.setOpt(Curl.option.FOLLOWLOCATION, true);
           curl.enable(CurlFeature.StreamResponse);
