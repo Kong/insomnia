@@ -113,22 +113,20 @@ export const ProjectNode = ({
         )}
       </div>
       {projectPresence.length > 0 && <AvatarGroup size="small" maxAvatars={3} items={projectPresence} />}
-      {projectId !== models.project.SCRATCHPAD_PROJECT_ID && (
-        <ProjectDropdown
-          organizationId={organizationId}
-          project={{
-            ...doc,
-            hasUncommittedOrUnpushedChanges,
-          }}
-          storageRules={storageRules}
-          sortOrder={sortOrder}
-          onSortOrderChange={onSortOrderChange}
-          isOpen={isContextMenuOpen}
-          onOpenChange={setIsContextMenuOpen}
-          onCollapseAll={onCollapseAll}
-          onDelete={onDelete}
-        />
-      )}
+      <ProjectDropdown
+        organizationId={organizationId}
+        project={{
+          ...doc,
+          hasUncommittedOrUnpushedChanges,
+        }}
+        storageRules={storageRules}
+        sortOrder={sortOrder}
+        onSortOrderChange={onSortOrderChange}
+        isOpen={isContextMenuOpen}
+        onOpenChange={setIsContextMenuOpen}
+        onCollapseAll={onCollapseAll}
+        onDelete={onDelete}
+      />
     </div>
   );
 };

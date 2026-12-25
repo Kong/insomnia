@@ -73,7 +73,7 @@ export const ScratchPadTutorialPanel = () => {
         <div className="m-2 rounded-lg border! border-solid border-(--hl-sm) bg-(--color-bg) p-4">
           <div className="flex flex-col items-start justify-between">
             <div className="flex w-full justify-between">
-              <h3 className="mb-2 text-lg font-semibold text-(--color-font)">Unlock full features</h3>
+              <h3 className="mb-2 text-lg font-semibold text-(--color-font)">Sync and collaborate</h3>
               <Button
                 onPress={handleDismiss}
                 className="ml-4 flex h-6 w-6 items-center justify-center rounded-xs text-(--color-font-secondary) transition-colors hover:bg-(--hl-xs) hover:text-(--color-font) focus:outline-hidden"
@@ -83,7 +83,7 @@ export const ScratchPadTutorialPanel = () => {
               </Button>
             </div>
             <p className="mb-4 text-sm text-(--color-font-secondary)">
-              Create multiple API collections, MCP clients, manage projects, and collaborate with your team.
+              Sign up to sync your projects to the cloud or Git, collaborate with your team, and use AI features.
             </p>
             <div className="flex items-center gap-2">
               <Button

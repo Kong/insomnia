@@ -15,15 +15,17 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   const userSession = await services.userSession.get();
   const { id: sessionId, accountId } = userSession;
 
-  if (!models.project.isScratchpadProject({ _id: projectId }) && !sessionId) {
+  if (!models.organization.isScratchpadOrganizationId(organizationId) && !sessionId) {
     await logout();
     throw redirect(href('/auth/login'));
   }
 
   const project = await services.project.getById(projectId);
+  // Without an account, only projects of the Scratch Pad can be opened, not other accounts' local copies
+  const isAccessible = project && (sessionId || project.parentId === organizationId);
 
-  if (!project) {
-    // The project was deleted; stay inside the current organization rather than bouncing the user out.
+  if (!project || !isAccessible) {
+    // The project was deleted or can't be opened; stay inside the current organization rather than bouncing the user out.
     const allProjects = await services.project.listByOrganizationIds(organizationId);
     const [fallbackProject] = models.project.sortProjects(allProjects);
     if (fallbackProject) {

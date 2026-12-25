@@ -111,7 +111,11 @@ export const reportDiscoverableGitProject = async (
 const createProjectImpl = async (organizationId: string, newProjectData: CreateProjectData) => {
   const user = await services.userSession.get();
   const sessionId = user.id;
-  invariant(sessionId, 'User must be logged in to create a project');
+  // Only the Scratch Pad can be used without an account, and it only allows local projects
+  invariant(
+    sessionId || models.organization.isScratchpadOrganizationId(organizationId),
+    'User must be logged in to create a project',
+  );
   invariant(
     newProjectData.storageType === 'local' || !models.organization.isLocalOrganizationId(organizationId),
     'Only local projects can be created in this organization',
@@ -125,6 +129,8 @@ const createProjectImpl = async (organizationId: string, newProjectData: CreateP
 
     return project._id;
   }
+
+  invariant(sessionId,'User must be logged in to create a project');
 
   if (newProjectData.storageType === 'git') {
     if (newProjectData.connectRepositoryLater) {

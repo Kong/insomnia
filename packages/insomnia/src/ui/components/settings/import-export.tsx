@@ -244,12 +244,7 @@ export const ImportExport: FC<Props> = ({ hideSettingsModal, onModalChange }) =>
 
   useEffect(() => {
     const isIdleAndUninitialized = workspacesFetcher.state === 'idle' && !workspacesFetcher.data;
-    if (
-      isIdleAndUninitialized &&
-      organizationId &&
-      projectId &&
-      !models.organization.isScratchpadOrganizationId(organizationId)
-    ) {
+    if (isIdleAndUninitialized && organizationId && projectId) {
       workspacesFetcher.load({
         organizationId,
         projectId,
@@ -279,8 +274,7 @@ export const ImportExport: FC<Props> = ({ hideSettingsModal, onModalChange }) =>
   const isScratchPadWorkspace = models.workspace.isScratchpad(workspaceData?.activeWorkspace);
   const hasUntrackedWorkspaces = untrackedWorkspaces.length > 0;
   const hasUntrackedProjects = untrackedProjects.length > 0;
-  const showImportButtons =
-    !isScratchPadWorkspace && (activeProject || features.bulkImport?.enabled || isEnterprisePlan);
+  const showImportButtons = activeProject || features.bulkImport?.enabled || isEnterprisePlan;
   if (!isScratchPadWorkspace && !isLoggedIn) {
     return (
       <Button
@@ -413,9 +407,6 @@ export const ImportExport: FC<Props> = ({ hideSettingsModal, onModalChange }) =>
               {activeProject && (
                 <Button
                   className="flex items-center justify-center gap-2 rounded-xs border border-solid border-(--hl-md) px-4 py-1 text-sm font-semibold text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
-                  isDisabled={
-                    workspaceData?.activeWorkspace && models.workspace.isScratchpad(workspaceData?.activeWorkspace)
-                  }
                   onPress={() => setIsImportModalOpen(true)}
                 >
                   <Icon icon="file-import" />

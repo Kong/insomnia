@@ -69,7 +69,7 @@ const TutorialContent = ({ panel }: { panel?: string }) => {
             onPress={handleSignUp}
             className="rounded-md bg-(--color-surprise) px-6 py-2 text-white transition-colors"
           >
-            Sign Up to create {selectedTutorial.name}
+            Sign up to sync and share {selectedTutorial.name}
           </Button>
         </div>
       </div>

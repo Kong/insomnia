@@ -18,10 +18,12 @@ interface Props {
 }
 export const ProjectTypeWarning = ({ isGitSyncEnabled, storageType, storageRules }: Props) => {
   const isLightTheme = useIsLightTheme();
-  const showStorageRestrictionMessage =
-    !storageRules.enableCloudSync || !storageRules.enableLocalVault || !storageRules.enableGitSync;
   const organizations = useOrganizations();
   const { organizationId } = useParams() as { organizationId: string };
+  // The Scratch Pad only allows local projects because it has no account, not because of an owner's rule
+  const showStorageRestrictionMessage =
+    !models.organization.isScratchpadOrganizationId(organizationId) &&
+    (!storageRules.enableCloudSync || !storageRules.enableLocalVault || !storageRules.enableGitSync);
   const organization = organizations.find(o => o.id === organizationId);
   // TODO: extract to a hook later
   const isUserOwner = Boolean(organization?.is_owner);

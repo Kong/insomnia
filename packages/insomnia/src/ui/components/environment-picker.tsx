@@ -105,7 +105,6 @@ export const EnvironmentPicker = ({
     models.project.isRemoteProject(activeProject) && !activeWorkspaceMeta?.gitRepositoryId,
   );
   const isUsingGitSync = Boolean(features.gitSync.enabled && activeWorkspaceMeta?.gitRepositoryId);
-  const isScratchpadProject = models.project.isScratchpadProject(activeProject);
 
   const setActiveEnvironmentFetcher = useSetActiveEnvironmentFetcher();
   const setActiveGlobalEnvironmentFetcher = useEnvironmentSetActiveGlobalActionFetcher();
@@ -184,136 +183,134 @@ export const EnvironmentPicker = ({
 
   return (
     <div className="flex items-center gap-1">
-      {!isScratchpadProject && (
-        <DialogTrigger isOpen={isProjectPickerOpen} onOpenChange={onProjectPickerOpenChange}>
-          <Button aria-label="Select a Project Environment" className={triggerButtonClassName}>
-            <Icon
-              icon={
-                activeGlobalEnvironment
-                  ? activeGlobalEnvironment.isPrivate
-                    ? 'lock'
-                    : getEnvironmentIcon(false)
-                  : 'cancel'
-              }
-              style={{ color: activeGlobalEnvironment?.color || '' }}
-              className="w-4 shrink-0"
-            />
-            <EnvironmentLabel
-              name={projectEnvironmentName}
-              description="Project environment — shared by every collection in this project."
-            />
-            <Icon icon="caret-down" className="w-2.5 shrink-0 text-(--hl)" />
-          </Button>
-          <Popover className={popoverClassName} placement="bottom start" offset={8}>
-            <Dialog className="flex h-full max-h-200 w-full flex-col overflow-hidden rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) text-sm shadow-lg select-none focus:outline-hidden">
-              <Heading className={headingClassName}>
-                <Tooltip
-                  position="top"
-                  message="Shared by every collection in this project. Hover a row to edit its file."
-                >
-                  <span>Project Environments</span>
-                </Tooltip>
-                <div className="flex shrink-0 items-center gap-2">
-                  <Tooltip position="top" message="Create a new project environment">
-                    <Button
-                      aria-label="Add Project Environment"
-                      onPress={() => setIsNewProjectEnvironmentModalOpen(true)}
-                      className="flex aspect-square h-6 shrink-0 items-center justify-center rounded-xs text-sm text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
-                    >
-                      <Icon icon="plus" />
-                    </Button>
-                  </Tooltip>
-                  <InheritanceTooltip />
-                </div>
-              </Heading>
-              <div className="shrink-0 px-2 pt-1">
-                <SearchField
-                  aria-label="Filter project environments"
-                  className="group relative"
-                  value={projectEnvironmentFilter}
-                  onChange={setProjectEnvironmentFilter}
-                >
-                  <Input
-                    placeholder="Filter"
-                    autoComplete="off"
-                    className="w-full rounded-xs border border-solid border-(--hl-sm) bg-(--color-bg) py-1 pr-7 pl-2 text-(--color-font) transition-colors placeholder:italic focus:ring-1 focus:ring-(--hl-md) focus:outline-hidden"
-                  />
-                  <div className="absolute top-0 right-0 flex h-full items-center px-2">
-                    <Button
-                      aria-label="Clear filter"
-                      className="flex aspect-square w-5 items-center justify-center rounded-xs text-sm text-(--color-font) ring-1 ring-transparent transition-all group-data-empty:hidden hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
-                    >
-                      <Icon icon="close" />
-                    </Button>
-                  </div>
-                </SearchField>
-              </div>
-              <ListBox
-                aria-label="Select a Project Environment"
-                selectionMode="single"
-                disallowEmptySelection
-                items={filteredProjectEnvironmentItems}
-                renderEmptyState={() => (
-                  <div className="px-(--padding-sm) py-1 text-(--hl-md) italic">No matching environments</div>
-                )}
-                selectedKeys={[activeGlobalEnvironment?._id || activeGlobalBaseEnvironment?._id || '']}
-                onSelectionChange={keys => {
-                  if (keys === 'all' || !keys) {
-                    return;
-                  }
-                  const [environmentId] = keys.values();
-
-                  setActiveGlobalEnvironmentFetcher.submit({
-                    organizationId,
-                    projectId,
-                    workspaceId,
-                    environmentId: environmentId.toString(),
-                  });
-                }}
-                className={listBoxClassName}
+      <DialogTrigger isOpen={isProjectPickerOpen} onOpenChange={onProjectPickerOpenChange}>
+        <Button aria-label="Select a Project Environment" className={triggerButtonClassName}>
+          <Icon
+            icon={
+              activeGlobalEnvironment
+                ? activeGlobalEnvironment.isPrivate
+                  ? 'lock'
+                  : getEnvironmentIcon(false)
+                : 'cancel'
+            }
+            style={{ color: activeGlobalEnvironment?.color || '' }}
+            className="w-4 shrink-0"
+          />
+          <EnvironmentLabel
+            name={projectEnvironmentName}
+            description="Project environment — shared by every collection in this project."
+          />
+          <Icon icon="caret-down" className="w-2.5 shrink-0 text-(--hl)" />
+        </Button>
+        <Popover className={popoverClassName} placement="bottom start" offset={8}>
+          <Dialog className="flex h-full max-h-200 w-full flex-col overflow-hidden rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) text-sm shadow-lg select-none focus:outline-hidden">
+            <Heading className={headingClassName}>
+              <Tooltip
+                position="top"
+                message="Shared by every collection in this project. Hover a row to edit its file."
               >
-                {item => (
-                  <ListBoxItem
-                    textValue={item.name}
-                    className={`${listBoxItemClassName} ${itemIndentClassName(item.isBase)}`}
+                <span>Project Environments</span>
+              </Tooltip>
+              <div className="flex shrink-0 items-center gap-2">
+                <Tooltip position="top" message="Create a new project environment">
+                  <Button
+                    aria-label="Add Project Environment"
+                    onPress={() => setIsNewProjectEnvironmentModalOpen(true)}
+                    className="flex aspect-square h-6 shrink-0 items-center justify-center rounded-xs text-sm text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
                   >
-                    {({ isSelected }) => (
-                      <Fragment>
-                        <Icon
-                          icon={item.icon}
-                          className="w-5 shrink-0 text-xs"
-                          style={{
-                            color: item.color ?? 'var(--color-font)',
-                          }}
-                        />
-                        <Text slot="label" className="min-w-0 flex-1 truncate">
-                          {item.name}
-                        </Text>
-                        {isSelected && (
-                          <Icon icon="check" className="shrink-0 justify-self-end px-2 text-(--color-success)" />
-                        )}
-                        {item.workspaceId && (
-                          <Button
-                            aria-label={`Edit ${item.name}`}
-                            onPress={() =>
-                              navigate(
-                                `/organization/${organizationId}/project/${projectId}/workspace/${item.workspaceId}/environment`,
-                              )
-                            }
-                            className="hide aspect-square h-5 shrink-0 items-center justify-center rounded-xs text-xs text-(--color-font) opacity-0 ring-1 ring-transparent transition-all group-hover:flex group-hover:opacity-100 group-focus:flex group-focus:opacity-100 hover:bg-(--hl-xs) focus:opacity-100 focus:ring-(--hl-md) focus:ring-inset"
-                          >
-                            <Icon icon="edit" />
-                          </Button>
-                        )}
-                      </Fragment>
-                    )}
-                  </ListBoxItem>
-                )}
-              </ListBox>
-            </Dialog>
-          </Popover>
-        </DialogTrigger>
-      )}
+                    <Icon icon="plus" />
+                  </Button>
+                </Tooltip>
+                <InheritanceTooltip />
+              </div>
+            </Heading>
+            <div className="shrink-0 px-2 pt-1">
+              <SearchField
+                aria-label="Filter project environments"
+                className="group relative"
+                value={projectEnvironmentFilter}
+                onChange={setProjectEnvironmentFilter}
+              >
+                <Input
+                  placeholder="Filter"
+                  autoComplete="off"
+                  className="w-full rounded-xs border border-solid border-(--hl-sm) bg-(--color-bg) py-1 pr-7 pl-2 text-(--color-font) transition-colors placeholder:italic focus:ring-1 focus:ring-(--hl-md) focus:outline-hidden"
+                />
+                <div className="absolute top-0 right-0 flex h-full items-center px-2">
+                  <Button
+                    aria-label="Clear filter"
+                    className="flex aspect-square w-5 items-center justify-center rounded-xs text-sm text-(--color-font) ring-1 ring-transparent transition-all group-data-empty:hidden hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
+                  >
+                    <Icon icon="close" />
+                  </Button>
+                </div>
+              </SearchField>
+            </div>
+            <ListBox
+              aria-label="Select a Project Environment"
+              selectionMode="single"
+              disallowEmptySelection
+              items={filteredProjectEnvironmentItems}
+              renderEmptyState={() => (
+                <div className="px-(--padding-sm) py-1 text-(--hl-md) italic">No matching environments</div>
+              )}
+              selectedKeys={[activeGlobalEnvironment?._id || activeGlobalBaseEnvironment?._id || '']}
+              onSelectionChange={keys => {
+                if (keys === 'all' || !keys) {
+                  return;
+                }
+                const [environmentId] = keys.values();
+
+                setActiveGlobalEnvironmentFetcher.submit({
+                  organizationId,
+                  projectId,
+                  workspaceId,
+                  environmentId: environmentId.toString(),
+                });
+              }}
+              className={listBoxClassName}
+            >
+              {item => (
+                <ListBoxItem
+                  textValue={item.name}
+                  className={`${listBoxItemClassName} ${itemIndentClassName(item.isBase)}`}
+                >
+                  {({ isSelected }) => (
+                    <Fragment>
+                      <Icon
+                        icon={item.icon}
+                        className="w-5 shrink-0 text-xs"
+                        style={{
+                          color: item.color ?? 'var(--color-font)',
+                        }}
+                      />
+                      <Text slot="label" className="min-w-0 flex-1 truncate">
+                        {item.name}
+                      </Text>
+                      {isSelected && (
+                        <Icon icon="check" className="shrink-0 justify-self-end px-2 text-(--color-success)" />
+                      )}
+                      {item.workspaceId && (
+                        <Button
+                          aria-label={`Edit ${item.name}`}
+                          onPress={() =>
+                            navigate(
+                              `/organization/${organizationId}/project/${projectId}/workspace/${item.workspaceId}/environment`,
+                            )
+                          }
+                          className="hide aspect-square h-5 shrink-0 items-center justify-center rounded-xs text-xs text-(--color-font) opacity-0 ring-1 ring-transparent transition-all group-hover:flex group-hover:opacity-100 group-focus:flex group-focus:opacity-100 hover:bg-(--hl-xs) focus:opacity-100 focus:ring-(--hl-md) focus:ring-inset"
+                        >
+                          <Icon icon="edit" />
+                        </Button>
+                      )}
+                    </Fragment>
+                  )}
+                </ListBoxItem>
+              )}
+            </ListBox>
+          </Dialog>
+        </Popover>
+      </DialogTrigger>
       <DialogTrigger isOpen={isOpen} onOpenChange={onOpenChange}>
         <Button aria-label="Select an API Collection Environment" className={triggerButtonClassName}>
           <Icon
@@ -404,7 +401,7 @@ export const EnvironmentPicker = ({
           </Dialog>
         </Popover>
       </DialogTrigger>
-      {!isScratchpadProject && isNewProjectEnvironmentModalOpen && (
+      {isNewProjectEnvironmentModalOpen && (
         <NewWorkspaceModal
           isOpen
           project={activeProject}
