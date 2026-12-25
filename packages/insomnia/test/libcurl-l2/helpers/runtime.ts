@@ -159,8 +159,6 @@ export const buildMeta = (): Record<string, unknown> => {
     abi: runtimeKind() === 'electron-abi' ? 'electron' : runtimeKind(),
     curl: `libcurl/${info.version}`,
     addon: `@getinsomnia/node-libcurl@${addonPackage.version}`,
-    electron: process.versions.electron,
-    node: process.versions.node,
     // Capability list, not the version string: it is what actually changes between builds (HTTP2,
     // zstd, brotli, alt-svc), and it is sorted so a different enumeration order is not a diff.
     features: [...new Set(info.features)].sort(),
