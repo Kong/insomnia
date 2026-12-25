@@ -262,6 +262,23 @@ describe('node-libcurl mock parity', () => {
     expect(missing, `mock Curl.info is missing: ${missing.join(', ')}`).toEqual([]);
   });
 
+  it('mock Curl.getInfo handles every Curl.info used by src', () => {
+    const MockCurl = mockExports.Curl as unknown as new () => { getInfo: (name: string) => unknown };
+    const mockInfos = mockTable('Curl').info as Record<string, string>;
+    const curl = new MockCurl();
+    const unsupported: string[] = [];
+
+    for (const name of sorted(usage.infos)) {
+      try {
+        curl.getInfo(mockInfos[name]);
+      } catch {
+        unsupported.push(name);
+      }
+    }
+
+    expect(unsupported, `mock Curl.getInfo does not handle: ${unsupported.join(', ')}`).toEqual([]);
+  });
+
   it('exposes every enum member used by src', () => {
     const missing: string[] = [];
 
