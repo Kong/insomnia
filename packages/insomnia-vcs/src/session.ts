@@ -23,11 +23,12 @@ export async function getPrivateKey(sessionData?: UserSession): Promise<JsonWebK
 export async function assertSession() {
   const sessionData = await services.userSession.get();
   const { accountId, id, publicKey, symmetricKey } = sessionData;
-  const privateKey = await getPrivateKey(sessionData);
 
   if (!id) {
     throw new Error('Not logged in');
   }
+
+  const privateKey = await getPrivateKey(sessionData);
 
   return {
     accountId,

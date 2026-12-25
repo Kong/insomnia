@@ -21,9 +21,6 @@ export const ConfirmUnknownFieldsCommitModal = ({ onConfirm, onClose }: Props) =
       className="fixed top-[50%] left-0 z-10 flex h-(--visual-viewport-height) w-full translate-y-[-50%] items-center justify-center bg-black/30"
     >
       <Modal
-        onOpenChange={isOpen => {
-          !isOpen && onClose?.();
-        }}
         className="flex w-full max-w-2xl flex-col rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) p-(--padding-lg) text-(--color-font)"
       >
         <Dialog className="flex h-full flex-1 flex-col overflow-hidden outline-hidden data-loading:animate-pulse">

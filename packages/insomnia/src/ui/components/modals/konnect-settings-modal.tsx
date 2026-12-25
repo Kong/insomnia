@@ -332,7 +332,7 @@ export const KonnectSettingsModal = ({
                     {(
                       [
                         ['oauth', 'Connect with OAuth'],
-                        ['pat', 'Connect with Kong API Gateway Personal Access Token'],
+                        ['pat', 'Connect via Kong Konnect PAT'],
                       ] as const
                     ).map(([id, label]) => (
                       <Tab
