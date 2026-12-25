@@ -93,6 +93,10 @@ export interface VcsOptions {
 // Staged items are about to be committed
 // Unstaged items have changed compared to staged or not and can be staged
 // VCS is only for cloud sync
+// Suffix of the temporary branch that pull() creates to hold the remote's history
+const TMP_PULL_BRANCH_SUFFIX = '.hidden';
+const isTmpPullBranchName = (name: string) => name.endsWith(TMP_PULL_BRANCH_SUFFIX);
+
 export class VCS {
   async getVersion(): Promise<string> {
     const branch = await this._getCurrentBranch();
@@ -292,6 +296,18 @@ export class VCS {
     return stage;
   }
 
+  /**
+   * Validates a branch name chosen by a user. Names ending in .hidden are reserved for the
+   * temporary branch created during pull, so only user-facing entry points should use this.
+   * Internal storage uses validateBranchName, which allows them.
+   */
+  static validateNewBranchName(branchName: string) {
+    if (isTmpPullBranchName(branchName)) {
+      return 'Branch names must not end with .hidden, it is reserved for temporary branches';
+    }
+    return VCS.validateBranchName(branchName);
+  }
+
   static validateBranchName(branchName: string) {
     if (!branchName.match(/^[a-zA-Z0-9._/-]{3,}$/)) {
       return 'Branch names must be at least 3 characters long and can only contain English letters, numbers, period (.), hyphen (-), underscore (_) and forward slash (/)';
@@ -334,7 +350,7 @@ export class VCS {
 
   async fork(newBranchName: string) {
     const branch = await this._getCurrentBranch();
-    const errMsg = VCS.validateBranchName(newBranchName);
+    const errMsg = VCS.validateNewBranchName(newBranchName);
 
     if (errMsg) {
       throw new Error(errMsg);
@@ -534,12 +550,13 @@ export class VCS {
       'branches',
     );
     // TODO: Fix server returning null instead of empty list
-    return (branches || []).map(b => b.name);
+    return (branches || []).map(b => b.name).filter(name => !isTmpPullBranchName(name));
   }
 
   async getBranchNames(): Promise<string[]> {
     const branches = await getBranches(this._backendProjectId());
-    return branches.map(b => b.name);
+    // Hide leftover temporary pull branches, e.g. from a pull that failed before they were cleaned up
+    return branches.map(b => b.name).filter(name => !isTmpPullBranchName(name));
   }
 
   async merge(candidates: StatusCandidate[], otherBranchName: string, snapshotMessage?: string) {
@@ -588,18 +605,26 @@ export class VCS {
   }) {
     await this._getOrCreateRemoteBackendProject({ teamId, teamProjectId });
     const localBranch = await this._getCurrentBranch();
-    const tmpBranchForRemote = await this.customFetch(localBranch.name + '.hidden', localBranch.name);
+    const tmpBranchForRemote = await this.customFetch(localBranch.name + TMP_PULL_BRANCH_SUFFIX, localBranch.name);
     // Merge branch and ensure that we use the remote's history when merging
     const message = `Synced latest changes from ${localBranch.name}`;
-    const delta = (await this._merge(
-      candidates,
-      localBranch.name,
-      tmpBranchForRemote.name,
-      message,
-      true,
-    )) as unknown as Operation;
-    // Remove tmp branch
-    await this._removeBranch(tmpBranchForRemote);
+    let delta: Operation;
+    try {
+      delta = (await this._merge(
+        candidates,
+        localBranch.name,
+        tmpBranchForRemote.name,
+        message,
+        true,
+      )) as unknown as Operation;
+    } finally {
+      // Remove tmp branch, even if the merge fails. Don't let a cleanup failure hide the merge error.
+      try {
+        await this._removeBranch(tmpBranchForRemote);
+      } catch (err) {
+        console.error(`[sync] Failed to remove temporary branch ${tmpBranchForRemote.name}`, err);
+      }
+    }
     console.log(`[sync] Pulled branch ${localBranch.name}`);
 
     // vcs.pull sometimes results in a delta with parentId: null, causing workspaces to be orphaned, this is a hack to restore those parentIds until we have a chance to redesign vcs
@@ -790,8 +815,11 @@ export class VCS {
 
       const conflictResolutions = await this.handleAnyConflicts(
         conflictsWithContent,
-        otherBranchName.includes('.hidden')
-          ? { ours: `${trunkBranchName} local`, theirs: `${otherBranchName.replace('.hidden', '')} remote` }
+        isTmpPullBranchName(otherBranchName)
+          ? {
+              ours: `${trunkBranchName} local`,
+              theirs: `${otherBranchName.slice(0, -TMP_PULL_BRANCH_SUFFIX.length)} remote`,
+            }
           : { ours: trunkBranchName, theirs: otherBranchName },
         '',
       );

@@ -51,6 +51,7 @@ export const SyncDropdown: FC<Props> = () => {
   const [isSyncBranchesModalOpen, setIsSyncBranchesModalOpen] = useState(false);
   const [isWindowFocused, setIsWindowFocused] = useState(true);
   const [operationError, setOperationError] = useState<string | null>(null);
+  const [isPullCanceled, setIsPullCanceled] = useState(false);
 
   const pushFetcher = useInsomniaSyncPushActionFetcher();
   const pullFetcher = useInsomniaSyncPullActionFetcher();
@@ -130,6 +131,12 @@ export const SyncDropdown: FC<Props> = () => {
         title: `Pull failed`,
         status: 'error',
       });
+    } else if (pullFetcher.data && 'canceled' in pullFetcher.data && pullFetcher.data.canceled) {
+      setIsPullCanceled(true);
+      showToast({
+        icon: cloudSyncIcon,
+        title: 'Pull canceled. Your local data is unchanged.',
+      });
     } else if (pullFetcher.data && 'success' in pullFetcher.data && pullFetcher.data.success) {
       showToast({
         icon: cloudSyncIcon,
@@ -199,6 +206,17 @@ export const SyncDropdown: FC<Props> = () => {
   const pushToolTipMsg = canPush
     ? `There ${compare.ahead === 1 ? 'is' : 'are'} ${compare.ahead} commit${compare.ahead === 1 ? '' : 's'} to push`
     : 'No changes to push';
+
+  const startPull = () => {
+    setOperationError(null);
+    setIsPullCanceled(false);
+    showToast({ icon: cloudSyncIcon, title: `Pull started` });
+    pullFetcher.submit({
+      organizationId,
+      projectId,
+      workspaceId,
+    });
+  };
 
   const localBranchesActionList: {
     id: string;
@@ -277,15 +295,7 @@ export const SyncDropdown: FC<Props> = () => {
             : 'Pull',
       icon: pullFetcher.state !== 'idle' ? 'refresh' : 'cloud-download',
       isDisabled: compare.behind === 0 || pullFetcher.state !== 'idle',
-      action: () => {
-        setOperationError(null);
-        showToast({ icon: cloudSyncIcon, title: `Pull started` });
-        pullFetcher.submit({
-          organizationId,
-          projectId,
-          workspaceId,
-        });
-      },
+      action: startPull,
     },
     {
       id: 'push',
@@ -330,6 +340,20 @@ export const SyncDropdown: FC<Props> = () => {
             <span>{operationError}</span>
           </div>
           <Button onPress={() => setOperationError(null)} className="ml-auto">
+            <Icon icon="xmark" className="mt-0.5" />
+          </Button>
+        </div>
+      )}
+      {isPullCanceled && !operationError && (
+        <div className="flex gap-2 bg-(--hl-sm) px-2 py-1 text-xs text-(--color-font)">
+          <div className="flex items-center gap-2">
+            <Icon icon="circle-info" />
+            <span>Pull canceled because merge conflicts were not resolved. Your local data is unchanged.</span>
+          </div>
+          <Button onPress={startPull} isDisabled={isPulling} className="ml-auto font-bold underline">
+            Pull again
+          </Button>
+          <Button onPress={() => setIsPullCanceled(false)} aria-label="Dismiss">
             <Icon icon="xmark" className="mt-0.5" />
           </Button>
         </div>

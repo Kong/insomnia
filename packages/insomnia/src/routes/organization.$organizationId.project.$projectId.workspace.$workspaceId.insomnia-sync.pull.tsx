@@ -3,6 +3,7 @@ import { href } from 'react-router';
 
 import { database } from '~/common/database';
 import { invariant } from '~/common/utils/invariant';
+import { UserAbortResolveMergeConflictError } from '~/sync/vcs/utils';
 import { AnalyticsEvent } from '~/ui/analytics';
 import { sync } from '~/ui/ipc';
 import { getSyncItems, remoteCompareCache, reparentSyncDelta, vcsEventProperties } from '~/ui/sync-utils';
@@ -37,6 +38,13 @@ export async function clientAction({ params }: Route.ClientActionArgs) {
       success: true,
     };
   } catch (err) {
+    // The user canceled the merge conflict dialog. This is not a failure, and local data is unchanged.
+    if (err instanceof UserAbortResolveMergeConflictError) {
+      return {
+        canceled: true,
+      };
+    }
+
     const errorMessage = err instanceof Error ? err.message : 'Unknown error while pulling from remote.';
 
     window.main.trackAnalyticsEvent({

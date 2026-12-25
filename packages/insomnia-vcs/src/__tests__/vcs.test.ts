@@ -985,6 +985,10 @@ describe('VCS', () => {
       'Branch names must not contain consecutive forward slashes (//)',
     );
     expect(VCS.validateBranchName('feature.')).toEqual('Branch names must not end with a period (.)');
+    expect(VCS.validateBranchName('master.hidden')).toEqual('');
+    expect(VCS.validateNewBranchName('master.hidden')).toEqual(
+      'Branch names must not end with .hidden, it is reserved for temporary branches',
+    );
     expect(VCS.validateBranchName('feature/../A')).toEqual('Branch names must not contain consecutive periods (..)');
     expect(VCS.validateBranchName('feature/.A/B')).toEqual(
       'No slash-separated component in branch name can begin with a period (.)',
@@ -997,6 +1001,17 @@ describe('VCS', () => {
   // Placed last: every other test in this file pins snapshot ids drawn in order from a mocked
   // uuid pool (see the vi.mock('~/common/misc', ...) note at the top of the file), so inserting
   // a test earlier that calls generateId would shift every id literal below it.
+  // Placed with the other last tests so it does not shift the uuid pool (see note above).
+  // Branch creation via checkout does not draw ids, but keep the placement for safety.
+  it('hides leftover temporary .hidden pull branches from getBranchNames()', async () => {
+    const v = await vcs('master');
+    await v.checkout([], 'feature-a');
+    // Simulate a tmp branch left behind by a failed pull
+    await v._storeBranch({ name: 'master.hidden', created: new Date(), modified: new Date(), snapshots: [] });
+    expect(await v._getBranch('master.hidden')).not.toBeNull();
+    expect(await v.getBranchNames()).toEqual(['master', 'feature-a']);
+  });
+
   it('surfaces a stale staged entry as unstaged once the working tree reverts to HEAD (INS-3520)', async () => {
     const v = await vcs('master');
 
