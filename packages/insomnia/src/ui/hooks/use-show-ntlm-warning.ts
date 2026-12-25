@@ -7,10 +7,10 @@ import { getAuthObjectOrNull, isAuthEnabled } from '~/network/authentication';
 import { AnalyticsEvent } from '~/ui/analytics';
 
 export const NTLM_WARNING_MESSAGE =
-  'NTLM will not be supported beyond Insomnia 13.6 for security reasons. Switch to a different authentication type before upgrading.';
+  'NTLM authentication is no longer supported. Select a different authentication type to send this request.';
 
 export const NTLM_GLOBAL_WARNING_MESSAGE =
-  'Some requests in your projects use NTLM, which will not be supported beyond Insomnia 13.6 for security reasons. Switch them to a different authentication type before upgrading.';
+  'Some requests in your projects use NTLM authentication, which is no longer supported. Switch them to a different authentication type.';
 
 export const NTLM_WARNING_DISMISSED_KEY = 'ntlm-13.6-global-warning-dismissed';
 export const NTLM_WARNING_SHOWN_TRACKED_KEY = 'ntlm-13.6-global-warning-shown';
