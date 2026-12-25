@@ -1,8 +1,8 @@
 {
   "case": "encoding/br-truncated",
   "facts": {
-    "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "bytesContent": 0,
+    "bodySha256": "f8367a4850c2334e5490cb958a35537def60ab62baa50a72983769924e43f7ee",
+    "bytesContent": 39,
     "bytesRead": 39,
     "error": null,
     "statusMessage": null
