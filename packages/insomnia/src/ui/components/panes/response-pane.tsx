@@ -7,6 +7,7 @@ import { useFetcher, useNavigate, useParams } from 'react-router';
 
 import { bodyBufferToUtf8 } from '~/common/utils/utf8-bytes';
 import { AnalyticsEvent } from '~/ui/analytics';
+import { Dropdown, DropdownItem, ItemContent } from '~/ui/components/base/dropdown';
 import { KongLogo } from '~/ui/components/kong-logo';
 import { useCreateExample } from '~/ui/hooks/use-example-mutations';
 import { buildResourceUrl } from '~/ui/hooks/use-insomnia-navigation';
@@ -47,6 +48,9 @@ import { downloadResponseBody } from './response-pane-utils';
 interface Props {
   activeRequestId: string;
 }
+
+const konnectActionButtonClassName =
+  'inline-flex items-center justify-center gap-2 rounded-xs border border-transparent px-(--padding-sm) py-(--padding-xs) align-middle leading-[1em] text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)';
 
 export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
   const { organizationId, projectId, workspaceId } = useParams() as {
@@ -270,17 +274,46 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
     }
   };
 
+  const canSaveExample = models.example.canHostExamples(activeRequest);
+  const konnectIcon = (
+    <span className="flex items-center px-(--padding-xs)">
+      <KongLogo width="1em" height="1em" />
+    </span>
+  );
+  const overflowActions = [
+    ...(isKonnectRequest
+      ? [
+          {
+            id: 'debug',
+            label: 'Debug',
+            icon: konnectIcon,
+            action: () => openKonnectDebuggerTab(organizationId, projectId),
+          },
+        ]
+      : []),
+    ...(pluginsPane.available
+      ? [
+          {
+            id: 'plugins',
+            label: pluginsPane.show ? 'Hide Plugins' : 'Show Plugins',
+            icon: konnectIcon,
+            action: () => pluginsPane.setHidden(!pluginsPane.hidden),
+          },
+        ]
+      : []),
+  ];
+
   return (
     <Pane type="response">
       {!activeResponse ? null : (
-        <PaneHeader className="row-spaced">
+        <PaneHeader className="row-spaced @container">
           <div aria-atomic="true" aria-live="polite" className="no-wrap scrollable scrollable--no-bars pad-left">
             <StatusTag statusCode={activeResponse.statusCode} statusMessage={activeResponse.statusMessage} />
             <TimeTag milliseconds={activeResponse.elapsedTime} steps={steps} />
             <SizeTag bytesRead={activeResponse.bytesRead} bytesContent={activeResponse.bytesContent} />
             {isKonnectRequest && (
               <Button
-                className="inline-flex items-center justify-center gap-2 rounded-xs border border-transparent px-(--padding-sm) py-(--padding-xs) align-middle leading-[1em] text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
+                className={`hidden @min-[44rem]:inline-flex ${konnectActionButtonClassName}`}
                 onPress={() => openKonnectDebuggerTab(organizationId, projectId)}
               >
                 <KongLogo width="1em" height="1em" />
@@ -289,7 +322,7 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
             )}
             {pluginsPane.available && (
               <Button
-                className="inline-flex items-center justify-center gap-2 rounded-xs border border-transparent px-(--padding-sm) py-(--padding-xs) align-middle leading-[1em] text-(--color-font) ring-1 ring-transparent transition-all hover:bg-(--hl-xs) focus:ring-(--hl-md) focus:ring-inset aria-pressed:bg-(--hl-sm)"
+                className={`hidden @min-[44rem]:inline-flex ${konnectActionButtonClassName}`}
                 onPress={() => pluginsPane.setHidden(!pluginsPane.hidden)}
               >
                 <KongLogo width="1em" height="1em" />
@@ -298,16 +331,36 @@ export const ResponsePane: FC<Props> = ({ activeRequestId }) => {
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            {models.example.canHostExamples(activeRequest) && (
+            {overflowActions.length > 0 && (
+              <div className="flex items-center @min-[44rem]:hidden">
+                <Dropdown
+                  aria-label="Kong API Gateway response actions"
+                  placement="bottom end"
+                  triggerButton={
+                    <Button className={konnectActionButtonClassName} aria-label="Kong API Gateway response actions">
+                      <KongLogo width="1em" height="1em" />
+                    </Button>
+                  }
+                >
+                  {overflowActions.map(action => (
+                    <DropdownItem key={action.id} aria-label={action.label}>
+                      <ItemContent icon={action.icon} label={action.label} onClick={action.action} />
+                    </DropdownItem>
+                  ))}
+                </Dropdown>
+              </div>
+            )}
+            {canSaveExample && (
               <button
                 type="button"
-                className="btn btn--super-compact tall"
+                className="btn btn--super-compact tall inline-flex items-center justify-center gap-2"
                 data-testid="button-save-as-example"
                 title="Save response as example"
+                aria-label="Save as Example"
                 onClick={saveAsExample}
               >
-                <i className="fa fa-bookmark space-right" />
-                Save as Example
+                <i className="fa fa-bookmark" />
+                <span className="hidden @min-[38rem]:inline">Save as Example</span>
               </button>
             )}
             <ResponseHistoryDropdown
