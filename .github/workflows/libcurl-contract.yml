@@ -157,6 +157,10 @@ jobs:
             echo "::error::platforms is empty (allowed: linux-x64, win32-x64, darwin-arm64)"
             exit 1
           fi
+          if [[ "$PLATFORMS" =~ [[:space:]] ]]; then
+            echo "::error::platforms must not contain whitespace (e.g. linux-x64,win32-x64,darwin-arm64)"
+            exit 1
+          fi
           for platform in ${PLATFORMS//,/ }; do
             case "$platform" in
               linux-x64 | win32-x64 | darwin-arm64) ;;
@@ -192,7 +196,10 @@ jobs:
         shell: bash
         run: |
           git status --porcelain --untracked-files=all -- packages/insomnia/test/libcurl-l2/__snapshots__
-          ! git diff --name-only -- packages/insomnia/test/libcurl-l2/__snapshots__ | grep .
+          if git diff --name-only -- packages/insomnia/test/libcurl-l2/__snapshots__ | grep .; then
+            echo "::error::author runs may only add snapshots, not modify existing ones"
+            exit 1
+          fi
           test -n "$(git ls-files --others --exclude-standard -- packages/insomnia/test/libcurl-l2/__snapshots__)"
 
       - name: Upload snapshots (${{ matrix.platform }})
