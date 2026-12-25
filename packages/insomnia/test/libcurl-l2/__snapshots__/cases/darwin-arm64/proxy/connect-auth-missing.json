@@ -11,15 +11,10 @@
       ]
     },
     "proxy": {
-      "hits": 2,
+      "hits": 1,
       "requests": [
         {
           "hasProxyAuthorization": false,
-          "kind": "connect",
-          "target": "127.0.0.1:{port}"
-        },
-        {
-          "hasProxyAuthorization": true,
           "kind": "connect",
           "target": "127.0.0.1:{port}"
         }

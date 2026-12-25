@@ -580,6 +580,39 @@ describe('l2 proxy cases', () => {
     }
   });
 
+  it.skipIf(skip)('proxy/no-proxy-wildcard', async () => {
+    const proxy = await startHttpProxy();
+    const target = await startLoopback((_req, res) => {
+      res.writeHead(200, { 'content-length': '2', 'connection': 'close' });
+      res.end('ok');
+    });
+
+    try {
+      const output = await send(target.url('/x'), { settings: { httpProxy: proxy.url, noProxy: '*' } });
+
+      expect(output.patch.error).toBeUndefined();
+      expect(proxy.hits).toBe(0);
+      expect(target.hits).toBe(1);
+
+      const facts = {
+        case: assertRegistered('proxy/no-proxy-wildcard'),
+        facts: {
+          // The JS predicate does not implement the `*` wildcard, so curl's NOPROXY is the only
+          // layer that can bypass the proxy here.
+          noProxyJsBypass: shouldBypassProxyForHost('127.0.0.1', '*'),
+          client: clientFacts(output),
+          proxy: { hits: proxy.hits },
+          target: { hits: target.hits },
+        },
+      };
+
+      await expectSnapshot(stableStringify(facts), snapshotPath('proxy/no-proxy-wildcard'));
+    } finally {
+      await target.close();
+      await proxy.close();
+    }
+  });
+
   it.skipIf(skip)('proxy/auth-basic', async () => {
     const proxy = await startHttpProxy({ auth: { user: PROXY_USER, pass: PROXY_PASS } });
     const target = await startLoopback((_req, res) => {
@@ -680,7 +713,7 @@ describe('l2 proxy cases', () => {
     }
   });
 
-  it.skipIf(skip)('proxy/connect-auth-missing', async () => {
+  it.skipIf(skip)('proxy/connect-auth-wrong-password', async () => {
     const proxy = await startHttpProxy({ auth: { user: PROXY_USER, pass: PROXY_PASS } });
     const target = await startTls({ key: pki.serverKey, cert: pki.serverCert });
 
@@ -691,6 +724,28 @@ describe('l2 proxy cases', () => {
       });
 
       expect(output.patch.error).toBeTruthy();
+
+      const facts = {
+        case: assertRegistered('proxy/connect-auth-wrong-password'),
+        facts: { client: clientFacts(output), proxy: proxyFacts(proxy) },
+      };
+
+      await expectSnapshot(stableStringify(facts), snapshotPath('proxy/connect-auth-wrong-password'));
+    } finally {
+      await target.close();
+      await proxy.close();
+    }
+  });
+
+  it.skipIf(skip)('proxy/connect-auth-missing', async () => {
+    const proxy = await startHttpProxy({ auth: { user: PROXY_USER, pass: PROXY_PASS } });
+    const target = await startTls({ key: pki.serverKey, cert: pki.serverCert });
+
+    try {
+      // No credentials in the proxy URL: curl sends CONNECT without Proxy-Authorization.
+      const output = await send(target.url('/secure'), {
+        settings: { httpsProxy: proxy.url, validateSSL: false },
+      });
 
       const facts = {
         case: assertRegistered('proxy/connect-auth-missing'),
