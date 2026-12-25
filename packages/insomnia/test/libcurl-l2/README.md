@@ -106,6 +106,22 @@ A gate failure names the case and prints an `old → new` diff. Three outcomes a
 - **`manifest` complains** — the registry and the snapshot tree disagree (orphan, missing case, or
   case files without a `meta` flag). Fix the tree, do not edit the registry to match a mistake.
 
+## Upgrade day (Electron)
+
+`meta/<platform>.json` records the exact `electron` and `node` versions in addition to the libcurl
+and addon versions. An Electron upgrade changes those fields on every platform even when libcurl is
+unchanged, so the gate fails with three meta diffs. Re-record them:
+
+1. `git rm packages/insomnia/test/libcurl-l2/__snapshots__/meta/<platform>.json` for the affected
+   platforms, then commit and push the deletions. The author workflow checks out the remote branch and
+   only writes missing files, so the deletions must be on the remote branch before dispatching.
+2. Run the author workflow with all three platforms (`platforms=linux-x64,win32-x64,darwin-arm64`)
+   and `--ref <branch>` as described in "Recording a new platform".
+3. Merge the artifacts as described in "Recording a new platform" (`git add` the restored files; they are
+   staged as deletions until added) and commit the updated meta files.
+
+No case snapshots change unless libcurl itself changed.
+
 ## Upgrade day (curl 7.86 → 8.x)
 
 1. Land the addon bump. The gate will fail on `meta` first (`curl` line) and then on whichever
