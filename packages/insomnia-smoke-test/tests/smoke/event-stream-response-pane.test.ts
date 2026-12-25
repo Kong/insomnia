@@ -89,44 +89,44 @@ test('Event Stream: gated events render incrementally and end with a terminal st
   const responsePane = page.getByTestId('response-pane').first();
 
   await importCurl(page, insomnia, `curl --url http://127.0.0.1:4010/sse-gated -H 'Accept: text/event-stream'`);
-  await expect
-    .soft(requestPane.getByTestId('OneLineEditor').getByText('http://127.0.0.1:4010/sse-gated'))
-    .toBeVisible();
+  await expect(requestPane.getByTestId('OneLineEditor').getByText('http://127.0.0.1:4010/sse-gated')).toBeVisible();
   // The Accept header is what makes this an Event Stream request, so `Connect` replaces `Send`.
-  await expect.soft(requestPane.getByRole('button', { name: 'Connect' })).toBeVisible();
+  await expect(requestPane.getByRole('button', { name: 'Connect' })).toBeVisible();
 
   try {
     await requestPane.getByRole('button', { name: 'Connect' }).click();
 
-    await expect.soft(responsePane.getByTestId('response-status-tag')).toContainText('200', { timeout: 10_000 });
+    // Hard assertions on the prerequisites: a failure here should report the real error instead of
+    // letting every later soft assertion wait for its full timeout.
+    await expect(responsePane.getByTestId('response-status-tag')).toContainText('200', { timeout: 10_000 });
     // A curl stream writes no `open` event, so the url bar is what shows the connection is up.
-    await expect.soft(requestPane.getByRole('button', { name: 'Disconnect' })).toBeVisible({ timeout: 10_000 });
-    await expect.soft(responsePane.getByRole('tab', { name: 'Events' })).toBeVisible();
+    await expect(requestPane.getByRole('button', { name: 'Disconnect' })).toBeVisible({ timeout: 10_000 });
+    await expect(responsePane.getByRole('tab', { name: 'Events' })).toBeVisible();
 
     // The incremental part: event one is on screen while the server is still holding the connection
     // open, and event two has not been written yet.
-    await expect.soft(responsePane.getByText('gated-event-one')).toBeVisible({ timeout: 10_000 });
-    await expect.soft(responsePane.getByText('gated-event-two')).toHaveCount(0);
+    await expect(responsePane.getByText('gated-event-one')).toBeVisible({ timeout: 10_000 });
+    await expect(responsePane.getByText('gated-event-two')).toHaveCount(0);
 
     // Released through the server's control route, out-of-band from the app under test.
     const released = await request.post('http://127.0.0.1:4010/sse-gated/release?event=gated-event-two');
-    expect.soft(released.ok(), await released.text()).toBe(true);
+    expect(released.ok(), await released.text()).toBe(true);
 
-    await expect.soft(responsePane.getByText('gated-event-two')).toBeVisible({ timeout: 10_000 });
+    await expect(responsePane.getByText('gated-event-two')).toBeVisible({ timeout: 10_000 });
 
     // The main process reverses the event log before returning it, so the newest event is row 0.
     const rows = await responsePane.getByRole('row').allTextContents();
     const first = rows.findIndex(row => row.includes('gated-event-one'));
     const second = rows.findIndex(row => row.includes('gated-event-two'));
-    expect.soft(second).toBeGreaterThanOrEqual(0);
-    expect.soft(first).toBeGreaterThan(second);
+    expect(second).toBeGreaterThanOrEqual(0);
+    expect(first).toBeGreaterThan(second);
 
     // Ending the stream from the server side.
     const closed = await request.post('http://127.0.0.1:4010/sse-gated/close');
-    expect.soft(closed.ok(), await closed.text()).toBe(true);
+    expect(closed.ok(), await closed.text()).toBe(true);
     // The table shows no `close` row when the stream ends, although the event log holds one.
-    await expect.soft(requestPane.getByRole('button', { name: 'Connect' })).toBeVisible({ timeout: 10_000 });
-    await expect.soft(requestPane.getByRole('button', { name: 'Disconnect' })).toHaveCount(0);
+    await expect(requestPane.getByRole('button', { name: 'Connect' })).toBeVisible({ timeout: 10_000 });
+    await expect(requestPane.getByRole('button', { name: 'Disconnect' })).toHaveCount(0);
   } finally {
     // Idempotent: answers 200 when there is nothing to close, so a failed assertion above cannot leave
     // the gated stream open for the rest of the run. A failure here must not mask the real assertion.
