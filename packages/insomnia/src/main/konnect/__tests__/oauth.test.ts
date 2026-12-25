@@ -519,11 +519,7 @@ describe('getOrRefreshAccessToken', () => {
     await seedToken({ accessToken: 'old', refreshToken: 'refresh-1', expiresAt: Date.now() - 1000 });
     routes[discoveryDocument.token_endpoint] = () => ({ body: { access_token: 'new', expires_in: 3600 } });
 
-    const results = await Promise.all([
-      refreshStoredToken(),
-      refreshStoredToken(),
-      refreshStoredToken(),
-    ]);
+    const results = await Promise.all([refreshStoredToken(), refreshStoredToken(), refreshStoredToken()]);
 
     expect(results.every(r => r?.accessToken === 'new')).toBe(true);
     expect(callsTo(discoveryDocument.token_endpoint)).toHaveLength(1);
@@ -565,10 +561,7 @@ describe('getOrRefreshAccessToken', () => {
       await seedValidToken('rejected');
       routes[discoveryDocument.token_endpoint] = () => ({ body: { access_token: 'new', expires_in: 3600 } });
 
-      const [plain, rejected] = await Promise.all([
-        refreshStoredToken(),
-        refreshStoredToken('rejected'),
-      ]);
+      const [plain, rejected] = await Promise.all([refreshStoredToken(), refreshStoredToken('rejected')]);
 
       expect(plain?.accessToken).toBe('rejected');
       expect(rejected?.accessToken).toBe('new');
@@ -605,15 +598,31 @@ describe('getOrRefreshAccessToken', () => {
     expect(JSON.parse(secrets.get('konnectDynamicOAuthClient')!).clientId).toBe('client-1');
   });
 
-  it('keeps the rejected token and surfaces the error when signing in again fails', async () => {
+  it('clears the rejected refresh token but keeps the token record when signing in again fails', async () => {
     seedClient();
     await seedToken({ accessToken: 'old', refreshToken: 'revoked', expiresAt: Date.now() - 1000 });
     routes[discoveryDocument.token_endpoint] = () => ({ status: 400, body: { error: 'invalid_grant' } });
     browser.respond = () => new Error('Canceled by user.');
 
     await expect(refreshStoredToken()).rejects.toMatchObject({ code: 'cancelled' });
-    // The stale token stays so OAuth is still treated as configured and does not fall back to a PAT.
-    expect((await services.oAuth2Token.getByParentId(ORG_ID))?.refreshToken).toBe('revoked');
+    // The record stays so OAuth is still treated as configured and does not fall back to a PAT,
+    // but the rejected refresh token is dropped so it is not retried.
+    const stored = await services.oAuth2Token.getByParentId(ORG_ID);
+    expect(stored).toBeTruthy();
+    expect(stored?.refreshToken).toBe('');
+  });
+
+  it('keeps a refresh token stored by a concurrent sign in when the refresh is rejected', async () => {
+    seedClient();
+    await seedToken({ accessToken: 'old', refreshToken: 'rejected', expiresAt: Date.now() - 1000 });
+    const stale = (await services.oAuth2Token.getByParentId(ORG_ID))!;
+    await seedToken({ accessToken: 'new', refreshToken: 'newer', expiresAt: Date.now() + 3_600_000 });
+    routes[discoveryDocument.token_endpoint] = () => ({ status: 400, body: { error: 'invalid_grant' } });
+    const respond = vi.fn(() => new Error('Canceled by user.'));
+    browser.respond = respond;
+    await expect(getOrRefreshAccessToken(stale)).resolves.toMatchObject({ accessToken: 'new' });
+    expect(respond).not.toHaveBeenCalled();
+    expect((await services.oAuth2Token.getByParentId(ORG_ID))?.refreshToken).toBe('newer');
   });
 
   it('keeps the token and throws on a transient failure', async () => {
