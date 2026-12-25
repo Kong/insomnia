@@ -1,8 +1,8 @@
 {
   "abi": "electron",
-  "addon": "@getinsomnia/node-libcurl@3.3.2",
+  "addon": "@getinsomnia/node-libcurl@3.3.3-beta.1",
   "arch": "x64",
-  "curl": "libcurl/7.86.0-DEV",
+  "curl": "libcurl/8.24.0-DEV",
   "features": [
     "AsynchDNS",
     "HTTP2",
@@ -11,7 +11,6 @@
     "IPv6",
     "Kerberos",
     "Largefile",
-    "NTLM",
     "SPNEGO",
     "SSL",
     "SSPI",

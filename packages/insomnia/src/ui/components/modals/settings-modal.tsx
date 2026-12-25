@@ -174,7 +174,7 @@ export const SettingsModal = forwardRef<SettingsModalHandle, ModalProps>((props,
             <BooleanSetting
               label="Enable proxy"
               setting="proxyEnabled"
-              help="If checked, enables a global network proxy on all requests sent through Insomnia. This proxy supports Basic Auth, digest, and NTLM authentication."
+              help="If checked, enables a global network proxy on all requests sent through Insomnia. This proxy supports Basic Auth and digest authentication."
             />
 
             <div className="pt-4">
