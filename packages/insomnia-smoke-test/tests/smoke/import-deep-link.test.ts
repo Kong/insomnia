@@ -1,6 +1,8 @@
 import type { ElectronApplication } from '@playwright/test';
 import { expect } from '@playwright/test';
 
+import { getLaunchArgs } from '../../playwright/launch';
+import { randomDataPath } from '../../playwright/paths';
 import { test } from '../../playwright/test';
 
 // OS-level deep links can't be tested in CI: protocol registration is
@@ -61,5 +63,28 @@ test.describe('import deep links', () => {
     // replaced as soon as the scan result lands.
     await expect.soft(insomnia.page.getByText('cURL resources to be imported:')).toBeVisible();
     await expect.soft(insomnia.page.getByText('1 Request')).toBeVisible();
+  });
+
+  test('a deep link passed as a launch argument opens the Import modal', async ({ insomnia }) => {
+    await insomnia.relaunch(['insomnia://app/import?clipboard']);
+    await insomnia.page.getByRole('banner').waitFor();
+
+    await expect.soft(insomnia.page.getByLabel('Import from')).toBeVisible();
+    await expect.soft(insomnia.page.locator('[data-test-id="import-from-clipboard"]')).toBeVisible();
+    await expect.soft(insomnia.page.locator('input[name="source"][value="clipboard"]')).toBeChecked();
+  });
+
+  test('a deep link delivered to a second instance opens the Import modal', async ({ insomnia }) => {
+    const clone = await insomnia.launchClone(randomDataPath(), { PLAYWRIGHT_TEST_DEEP_LINKS: 'true' });
+    await clone.page.getByRole('banner').waitFor();
+
+    const commandLine = ['electron', ...getLaunchArgs(['insomnia://app/import?clipboard'])];
+    await clone.app.evaluate(({ app: electronApp }, args) => {
+      setImmediate(() => electronApp.emit('second-instance', {}, args, process.cwd()));
+    }, commandLine);
+
+    await expect.soft(clone.page.getByLabel('Import from')).toBeVisible();
+    await expect.soft(clone.page.locator('[data-test-id="import-from-clipboard"]')).toBeVisible();
+    await expect.soft(clone.page.locator('input[name="source"][value="clipboard"]')).toBeChecked();
   });
 });

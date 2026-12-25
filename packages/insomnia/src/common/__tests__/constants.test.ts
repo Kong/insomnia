@@ -1,7 +1,8 @@
 import type { MockServer } from 'insomnia-data';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  areUpdatesDisabledInDev,
   FLEXIBLE_URL_REGEX,
   getContentTypeName,
   getMockServiceBinURL,
@@ -107,5 +108,30 @@ describe('getMockSeviceBinUrl', () => {
         '/my-route',
       ),
     ).toBe('http://localhost:8080/bin/mock_617eac05d9a94e38a1187f9b4400039b/my-route');
+  });
+});
+
+describe('areUpdatesDisabledInDev', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('returns true in development without the opt-in', () => {
+    vi.stubEnv('INSOMNIA_ENV', 'development');
+    vi.stubEnv('ALLOW_UPDATES_IN_DEV', '');
+
+    expect(areUpdatesDisabledInDev()).toBe(true);
+  });
+
+  it('returns false in development when updates are explicitly allowed', () => {
+    vi.stubEnv('INSOMNIA_ENV', 'development');
+    vi.stubEnv('ALLOW_UPDATES_IN_DEV', '1');
+
+    expect(areUpdatesDisabledInDev()).toBe(false);
+  });
+
+  it('returns false outside development', () => {
+    vi.stubEnv('INSOMNIA_ENV', 'production');
+    vi.stubEnv('ALLOW_UPDATES_IN_DEV', '');
+
+    expect(areUpdatesDisabledInDev()).toBe(false);
   });
 });

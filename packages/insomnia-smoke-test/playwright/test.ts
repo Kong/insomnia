@@ -89,8 +89,10 @@ export const test = baseTest.extend<{
     };
   };
   insomnia: InsomniaApp;
+  allowUpdatesInDev: boolean;
 }>({
-  app: async ({ playwright, trace, dataPath, userConfig }, use, testInfo) => {
+  allowUpdatesInDev: [false, { option: true }],
+  app: async ({ playwright, trace, dataPath, userConfig, allowUpdatesInDev }, use, testInfo) => {
     const echoServer = 'http://localhost:4010';
 
     const options: EnvOptions = {
@@ -113,6 +115,7 @@ export const test = baseTest.extend<{
       INSOMNIA_VAULT_SRP_SECRET: userConfig.vaultSrpSecret || '',
       KONNECT_API_URL: echoServer,
       KONNECT_API_REGIONS: 'us',
+      ALLOW_UPDATES_IN_DEV: allowUpdatesInDev ? 'true' : '',
       ...(userConfig.session ? { INSOMNIA_SESSION: JSON.stringify(userConfig.session) } : {}),
     };
 
