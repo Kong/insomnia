@@ -351,9 +351,7 @@ const RootContent = () => {
   // default import target, which needs the workspace name for the modal header.
   const workspaceName = useWorkspaceLoaderData()?.activeWorkspace?.name;
   const handleCurlPaste = async (curl: string) => {
-    // The Scratchpad project holds a single collection; keep the import flow
-    // out of it so a paste cannot create extra collections there.
-    if (!organizationId || (projectId && models.project.isScratchpadProject({ _id: projectId }))) {
+    if (!organizationId) {
       return;
     }
     const { isValid } = await validateCurl(curl);
