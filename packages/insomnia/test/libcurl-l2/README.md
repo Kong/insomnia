@@ -30,7 +30,8 @@ config option, so nothing here depends on it.)
 > the `test:l2:author` script) plus the presence of `__snapshots__/meta/<platform>.json`.
 >
 > `-u` / `test:l2:update` do not exist on purpose: `-u` maps to vitest's "rewrite everything" mode,
-> which would replace every baseline in one go.
+> which would replace every baseline in one go. Do not set `UPDATE_SNAPSHOT=1` either; the harness
+> owns snapshot writes and only allows additions from an explicit author run.
 
 Never hand-edit a snapshot. Baselines are produced by a run, reviewed as a diff, and committed.
 
@@ -108,19 +109,9 @@ A gate failure names the case and prints an `old → new` diff. Three outcomes a
 
 ## Upgrade day (Electron)
 
-`meta/<platform>.json` records the exact `electron` and `node` versions in addition to the libcurl
-and addon versions. An Electron upgrade changes those fields on every platform even when libcurl is
-unchanged, so the gate fails with three meta diffs. Re-record them:
-
-1. `git rm packages/insomnia/test/libcurl-l2/__snapshots__/meta/<platform>.json` for the affected
-   platforms, then commit and push the deletions. The author workflow checks out the remote branch and
-   only writes missing files, so the deletions must be on the remote branch before dispatching.
-2. Run the author workflow with all three platforms (`platforms=linux-x64,win32-x64,darwin-arm64`)
-   and `--ref <branch>` as described in "Recording a new platform".
-3. Merge the artifacts as described in "Recording a new platform" (`git add` the restored files; they are
-   staged as deletions until added) and commit the updated meta files.
-
-No case snapshots change unless libcurl itself changed.
+`meta/<platform>.json` records the platform, ABI, curl version, addon version, and capability list.
+It does not record exact Electron or Node versions, so an Electron upgrade does not invalidate the
+baselines by itself. Re-record only if the curl or addon version changes.
 
 ## Upgrade day (curl 7.86 → 8.x)
 

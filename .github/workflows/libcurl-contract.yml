@@ -12,8 +12,7 @@ on:
         default: enforce
       platforms:
         type: string
-        description: 'author only: comma-separated platform list, e.g. linux-x64,win32-x64,darwin-arm64'
-        default: 'linux-x64,win32-x64'
+        description: 'author only: comma-separated platform list; every platform must be one without a baseline yet'
   push:
     branches:
       - develop
@@ -21,6 +20,8 @@ on:
     types:
       - opened
       - synchronize
+      - reopened
+      - ready_for_review
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -159,6 +160,10 @@ jobs:
           fi
           if [[ "$PLATFORMS" =~ [[:space:]] ]]; then
             echo "::error::platforms must not contain whitespace (e.g. linux-x64,win32-x64,darwin-arm64)"
+            exit 1
+          fi
+          if [[ "$PLATFORMS" =~ (^|,)(,|$) ]]; then
+            echo "::error::platforms must not contain empty entries (e.g. linux-x64,win32-x64)"
             exit 1
           fi
           for platform in ${PLATFORMS//,/ }; do
