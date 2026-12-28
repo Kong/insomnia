@@ -474,15 +474,12 @@ const RootContent = () => {
           return;
         }
         const userSession = await services.userSession.get();
-        if (!userSession.id) {
-          window.sessionStorage.setItem('pendingDeepLinkAfterAuthorize', url);
-          window.localStorage.setItem('logoutMessage', 'Please log in to open a folder in Insomnia.');
-          return navigate(href('/auth/login'));
-        }
-        // Create the project in the currently active org, falling back to the
-        // last-visited org (the running app always has one).
-        const targetOrg =
-          organizationId && organizationId !== models.organization.SCRATCHPAD_ORGANIZATION_ID
+        // Without an account the project goes to the Scratch Pad. Otherwise create it
+        // in the currently active org, falling back to the last-visited org (the
+        // running app always has one).
+        const targetOrg = !userSession.id
+          ? models.organization.SCRATCHPAD_ORGANIZATION_ID
+          : organizationId && organizationId !== models.organization.SCRATCHPAD_ORGANIZATION_ID
             ? organizationId
             : window.localStorage.getItem('lastVisitedOrganizationId') || '';
         if (!targetOrg) {
