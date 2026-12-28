@@ -130,14 +130,17 @@ test.describe('Konnect plugin info', () => {
   }
 
   async function dismissKonnectOnboarding(page: Page) {
-    await page.getByRole('button', { name: 'Got It' }).click({ timeout: 3000 }).catch(() => {});
+    await page
+      .getByRole('button', { name: 'Got It' })
+      .click({ timeout: 3000 })
+      .catch(() => {});
   }
 
   async function openPluginsTab(page: Page, insomnia: InsomniaApp, expectLoaded = true) {
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Kong API Gateway' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect via Kong Konnect PAT' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -194,7 +197,7 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('option', { name: 'Kong API Gateway' }).click();
 
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect via Kong Konnect PAT' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -250,7 +253,7 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Kong API Gateway' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect via Kong Konnect PAT' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -286,7 +289,7 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Kong API Gateway' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect via Kong Konnect PAT' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -334,7 +337,7 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Kong API Gateway' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect via Kong Konnect PAT' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -405,7 +408,7 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Kong API Gateway' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect via Kong Konnect PAT' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -440,9 +443,7 @@ test.describe('Konnect plugin info', () => {
     await expect.soft(pane).toBeVisible({ timeout: 30_000 });
     await expect.soft(pane.getByText('16 of 20 left this minute')).toBeVisible();
     await expect.soft(pane.getByText('Allows: https://app.example.com')).toBeVisible();
-    await expect
-      .soft(pane.getByText('Access restricted: PermissionDenied (gRPC status 7)'))
-      .toBeVisible();
+    await expect.soft(pane.getByText('Access restricted: PermissionDenied (gRPC status 7)')).toBeVisible();
     await pane.getByRole('button', { name: 'inferred' }).nth(2).focus();
     await expect.soft(page.getByRole('tooltip')).toContainText('Inferred from the gRPC status and trailers.');
   });
@@ -545,7 +546,7 @@ test.describe('Konnect plugin info', () => {
     await page.getByRole('button', { name: 'Organizations' }).click();
     await page.getByRole('option', { name: 'Kong API Gateway' }).click();
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect via Kong Konnect PAT' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
 
@@ -659,7 +660,7 @@ test.describe('Kong API Gateway organization', () => {
     await expect.soft(page.getByText('Auto-sync your gateway service routes')).toBeVisible();
 
     await page.getByRole('button', { name: 'Configure' }).click();
-    await page.getByRole('tab', { name: 'Connect with Kong API Gateway Personal Access Token' }).click();
+    await page.getByRole('tab', { name: 'Connect via Kong Konnect PAT' }).click();
     await page.getByLabel('Personal Access Token', { exact: true }).fill('kpat_test');
     await page.getByRole('button', { name: 'Connect & Sync' }).click();
     await expect.soft(page.getByRole('heading', { name: 'Kong API Gateway settings' })).toBeHidden();

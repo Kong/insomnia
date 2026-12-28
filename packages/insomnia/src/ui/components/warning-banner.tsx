@@ -8,6 +8,8 @@ interface WarningBannerProps {
   'children': ReactNode;
   'className'?: string;
   'data-testid'?: string;
+  'action'?: ReactNode;
+  'role'?: React.AriaRole;
 }
 
 export const WarningBanner = ({
@@ -15,16 +17,20 @@ export const WarningBanner = ({
   children,
   className,
   'data-testid': testId,
+  action,
+  role,
 }: WarningBannerProps) => (
   <p
     data-testid={testId}
+    role={role}
     className={twMerge(
-      'flex items-start gap-2 rounded-sm border border-solid border-(--hl-md) bg-[rgba(var(--color-warning-rgb),0.5)] p-(--padding-sm) text-base',
+      'flex items-start gap-2 rounded-sm border border-solid border-(--hl-md) bg-[rgba(var(--color-warning-rgb),0.5)] p-(--padding-sm) text-base text-(--color-font)',
       className,
     )}
   >
     <Icon icon={icon} className="mt-1 shrink-0" />
-    <span>{children}</span>
+    <span className="min-w-0 flex-1">{children}</span>
+    {action}
   </p>
 );
 

@@ -12,6 +12,8 @@ describe('events', () => {
     expect(AnalyticsEvent.exportOpenApiSpecClicked).toBe('Export OpenAPI Spec Clicked');
     expect(AnalyticsEvent.gitChangeStaged).toBe('Git Change Staged');
     expect(AnalyticsEvent.externalFileChangeDetected).toBe('External File Change Detected');
+    expect(AnalyticsEvent.ntlmWarningShown).toBe('NTLM Warning Shown');
+    expect(AnalyticsEvent.ntlmWarningDismissed).toBe('NTLM Warning Dismissed');
   });
 
   it('InsoEvent prefixes with inso_', () => {

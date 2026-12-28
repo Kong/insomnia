@@ -165,6 +165,8 @@ export enum AnalyticsEvent {
   gitChangeStaged = 'Git Change Staged',
   gitChangeDiscarded = 'Git Change Discarded',
   externalFileChangeDetected = 'External File Change Detected',
+  ntlmWarningShown = 'NTLM Warning Shown',
+  ntlmWarningDismissed = 'NTLM Warning Dismissed',
 }
 
 export enum InsoEvent {
