@@ -14,8 +14,8 @@ import { useServerQuery } from '~/ui/hooks/use-query';
  * Delegates to `fetchAndCacheOrganizationStorageRule`, which already short-circuits local-only
  * organizations (Scratchpad, Konnect) with the correct hardcoded rules and no network call — do
  * not reimplement that check here as an `enabled` gate, since falling back to
- * `DEFAULT_STORAGE_RULES` on a disabled query would surface Cloud Sync / Git Sync options inside
- * those organizations (the opposite of the local-only rules).
+ * `DEFAULT_STORAGE_RULES` on a disabled query would surface Cloud Sync (and, for Konnect, Git
+ * Sync) options inside those organizations (the opposite of their hardcoded rules).
  */
 export function useOrganizationStorageRule(organizationIdParam?: string): StorageRules {
   const params = useParams() as { organizationId?: string };
