@@ -17,6 +17,7 @@ import { type ImperativePanelGroupHandle, Panel, PanelGroup, PanelResizeHandle }
 import { useParams } from 'react-router';
 import { useLocalStorage } from 'react-use';
 
+import { isModernConnection } from '~/common/mcp-protocol-era';
 import {
   combineListErrors,
   findAccumulatedListResult,
@@ -29,6 +30,7 @@ import {
   METHOD_LIST_RESOURCE_TEMPLATES,
   METHOD_LIST_RESOURCES,
   METHOD_LIST_TOOLS,
+  METHOD_SERVER_DISCOVER,
 } from '~/common/mcp-utils';
 import {
   useWorkspaceLoaderData,
@@ -217,8 +219,12 @@ export const McpPane = () => {
     return serverCapabilities;
   };
   const serverCapabilities = getServerCapabilities();
+  // The modern era has no resources/subscribe: updates come over a subscriptions/listen stream.
   const allowSubscribeResources =
-    isConnected && serverCapabilities.resources.enabled && serverCapabilities.resources.subscribe;
+    isConnected &&
+    !isModernConnection(activeResponse) &&
+    serverCapabilities.resources.enabled &&
+    serverCapabilities.resources.subscribe;
 
   // An undefined cursor means the last page has been reached, so it must overwrite the previous
   const updatePrimitiveNextCursor = (newNextCursor: string | undefined, type: McpServerPrimitiveTypes) => {
@@ -325,8 +331,11 @@ export const McpPane = () => {
       const activeResponseId = activeResponse?._id;
       if (activeResponseId) {
         const allEvents = await window.main.mcp.event.findMany({ responseId: activeResponseId });
+        // From the initialize result (legacy) or the server/discover result (modern)
         const serverCapabilities =
-          findFirstMatchEventData(allEvents, METHOD_INITIALIZE)?.capabilities || getDefaultServerCapabilities();
+          findFirstMatchEventData(allEvents, METHOD_INITIALIZE)?.capabilities ||
+          findFirstMatchEventData(allEvents, METHOD_SERVER_DISCOVER)?.capabilities ||
+          getDefaultServerCapabilities();
         const toolsResult = findAccumulatedListResult(allEvents, METHOD_LIST_TOOLS);
         const resourcesResult = findAccumulatedListResult(allEvents, METHOD_LIST_RESOURCES);
         const resourceTemplatesResult = findAccumulatedListResult(allEvents, METHOD_LIST_RESOURCE_TEMPLATES);

@@ -50,6 +50,7 @@ import { McpCallList, McpCallView, type McpEventsViewMode, McpEventsViewSwitch }
 import { McpEventView } from '../mcp/event-view';
 import { getEventStatuses, type McpCall, pairMcpCalls } from '../mcp/mcp-calls';
 import { McpNotificationTab } from '../mcp/mcp-notification-tab';
+import { McpProtocolEraTag } from '../mcp/mcp-protocol-era-tag';
 import { KonnectPluginsPane } from '../panes/konnect-plugins-pane';
 import { Pane, PaneHeader } from '../panes/pane';
 import { PlaceholderResponsePane } from '../panes/placeholder-response-pane';
@@ -405,15 +406,18 @@ const RealtimeActiveResponsePane: FC<RealtimeActiveResponsePaneProps & { readySt
       <PaneHeader className="row-spaced">
         <div className="no-wrap scrollable scrollable--no-bars pad-left">
           {isLongRunning ? (
-            <div
-              data-testid="response-status-tag"
-              className={classnames('px-2 py-1 capitalize', {
-                'bg-success': readyState === 'connected',
-                'bg-info': readyState === 'connecting',
-                'bg-danger': readyState === 'disconnected',
-              })}
-            >
-              {readyState}
+            <div className="flex items-center">
+              <div
+                data-testid="response-status-tag"
+                className={classnames('px-2 py-1 capitalize', {
+                  'bg-success': readyState === 'connected',
+                  'bg-info': readyState === 'connecting',
+                  'bg-danger': readyState === 'disconnected',
+                })}
+              >
+                {readyState}
+              </div>
+              {models.mcpResponse.isMcpResponse(response) && <McpProtocolEraTag response={response} />}
             </div>
           ) : (
             <>

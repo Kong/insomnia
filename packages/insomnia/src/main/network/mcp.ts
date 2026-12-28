@@ -3,17 +3,22 @@ import {
   type JSONRPCMessage,
   type JSONRPCRequest,
   type JSONRPCResponse,
+  SdkError,
+  SdkErrorCode,
   type StreamableHTTPClientTransport,
+  type Transport,
+  type TransportSendOptions,
 } from '@modelcontextprotocol/client';
 import type { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { EmptyResultSchema, JSONRPCErrorResponseSchema, ServerNotificationSchema } from '@modelcontextprotocol/core';
 import electron from 'electron';
-import { models, services } from 'insomnia-data';
+import { type McpProtocolEra, models, services } from 'insomnia-data';
 
 import { getAppVersion, getProductName, REALTIME_EVENTS_CHANNELS } from '~/common/constants';
 import { eraToVersionNegotiation, getEffectiveProtocolEra } from '~/common/mcp-protocol-era';
 import {
   getMcpMethodFromMessage,
+  isServerDiscoverRequest,
   METHOD_ELICITATION_CREATE_MESSAGE,
   METHOD_LIST_PROMPTS,
   METHOD_LIST_RESOURCE_TEMPLATES,
@@ -47,6 +52,7 @@ import {
   findPendingEvents,
   getReadyActiveMcpConnectionContext,
   isContextReady,
+  takeRequestMethod,
   writeTimeline,
 } from '~/main/mcp/common';
 import {
@@ -73,6 +79,7 @@ import type {
   McpNotificationEventWithoutBase,
   OpenMcpClientConnectionOptions,
   OpenMcpHTTPClientConnectionOptions,
+  OpenMcpStdioClientConnectionOptions,
 } from '~/main/mcp/types';
 
 import { ipcMainHandle, ipcMainOn } from '../ipc/electron';
@@ -152,7 +159,8 @@ const _handleMcpMessage = (context: ConnectionContext, message: JSONRPCMessage) 
       // ignore empty result message, this is used for resources subscribe and unsubscribe without a formal response schema
       return;
     }
-    const method = getMcpMethodFromMessage(message);
+    const method =
+      takeRequestMethod(context, 'id' in message ? message.id : undefined) ?? getMcpMethodFromMessage(message);
     messageEvent = {
       type: 'message',
       method,
@@ -223,19 +231,95 @@ export const isOpenMcpHTTPClientConnectionOptions = (
   return options.transportType === models.mcpRequest.TRANSPORT_TYPES.HTTP;
 };
 
-const createTransportAndConnect = async (context: ConnectionContext, mcpClient: Client) => {
+export const isOpenMcpStdioClientConnectionOptions = (
+  options: OpenMcpClientConnectionOptions,
+): options is OpenMcpStdioClientConnectionOptions => {
+  return options.transportType === models.mcpRequest.TRANSPORT_TYPES.STDIO;
+};
+
+/**
+ * Logs the reply to the modern era's `server/discover` version-negotiation probe.
+ *
+ * The SDK sends the probe from a `ProbeWindow` before the client attaches to the transport.
+ * It will detach the window and restore the original handle after the probe completes.
+ * While that window will replace `transport.onmessage` with its own handler and does not
+ * forward messages to the handler set in `wrapTransport`.
+ * Without this wrapper the event log would show the probe request but never its reply.
+ * See https://github.com/modelcontextprotocol/typescript-sdk/blob/v2.5.0/packages/client/src/client/versionNegotiation.ts#L178-L281
+ *
+ */
+const logProbeReply = (
+  context: ConnectionContext,
+  transport: Transport,
+  probeId: JSONRPCRequest['id'],
+  onReply: () => void,
+) => {
+  const originProbeHandler = transport.onmessage;
+  transport.onmessage = (message, extra) => {
+    if ('id' in message && message.id === probeId) {
+      onReply();
+      _handleMcpMessage(context, message);
+    }
+    originProbeHandler?.(message, extra);
+  };
+};
+
+const createMcpClient = (protocolEra: McpProtocolEra) =>
+  new Client(
+    {
+      name: getProductName(),
+      version: getAppVersion(),
+    },
+    {
+      versionNegotiation: eraToVersionNegotiation(protocolEra),
+      // TODO: Disable auto-fulfillment of input required requests for now, will implement in later PRs
+      inputRequired: { autoFulfill: false },
+      capabilities: {
+        roots: {
+          // declare the client to support list roots
+          listChanged: true,
+        },
+
+        // declare the client to support elicitation
+        elicitation: {},
+        // declare the client to support sampling
+        sampling: {},
+      },
+    },
+  ) as McpClient;
+
+// Connects with a client for the given era, and returns the client that ended up connected
+const createTransportAndConnect = async (context: ConnectionContext, protocolEra: McpProtocolEra) => {
+  let mcpClient = createMcpClient(protocolEra);
   let transport: StdioClientTransport | StreamableHTTPClientTransport;
+  // Whether the server/discover probe is waiting for its reply, and whether the transport closed while it was
+  let probePending = false;
+  let closedDuringProbe = false;
   // Wrap the transport to log messages and errors, must be called before connecting the transport
   const wrapTransport = () => {
+    probePending = false;
+    closedDuringProbe = false;
     // Add message handler
     transport.onmessage = message => _handleMcpMessage(context, message);
-    const originalSend = transport.send.bind(transport);
-    transport.send = (message: JSONRPCRequest) => {
+    // The SDK forwards close events to this handler during the probe, and chains it once connected
+    transport.onclose = () => {
+      if (probePending) {
+        closedDuringProbe = true;
+      }
+    };
+    const originalSend: Transport['send'] = transport.send.bind(transport);
+    transport.send = (message: JSONRPCRequest, options?: TransportSendOptions) => {
       // Log outgoing request. Over HTTP it is logged by the transport's fetch, once the request headers are known
       if (!isOpenMcpHTTPClientConnectionOptions(context.options)) {
         parseAndLogMcpRequest(context, message);
       }
-      return originalSend(message).catch(err => {
+      if (isServerDiscoverRequest(message)) {
+        probePending = true;
+        logProbeReply(context, transport, message.id, () => {
+          probePending = false;
+        });
+      }
+      return originalSend(message, options).catch(err => {
         // Capture transport send error and log as MCP error event
         _handleTransportError(context, message, err);
         // Re-throw the error to propagate it to the client caller
@@ -246,10 +330,34 @@ const createTransportAndConnect = async (context: ConnectionContext, mcpClient: 
 
   const { options: connectionOptions } = context;
 
-  if (!isOpenMcpHTTPClientConnectionOptions(connectionOptions)) {
-    transport = await createStdioTransport(context, connectionOptions);
-    wrapTransport();
-    await mcpClient.connect(transport);
+  if (isOpenMcpStdioClientConnectionOptions(connectionOptions)) {
+    const connectStdio = async () => {
+      transport = await createStdioTransport(context, connectionOptions);
+      wrapTransport();
+      await mcpClient.connect(transport);
+    };
+    try {
+      await connectStdio();
+    } catch (error) {
+      // The SDK probes on transport's own process (see transport-stdio.ts), so a legacy server that exits on the probe throws an error immediately.
+      // In the auto era, start a fresh process with the legacy handshake instead.
+      const exitedOnAutoProbe =
+        protocolEra === models.mcpRequest.PROTOCOL_ERAS.AUTO &&
+        closedDuringProbe &&
+        error instanceof SdkError &&
+        error.code === SdkErrorCode.EraNegotiationFailed;
+      if (!exitedOnAutoProbe || context.abortController.signal.aborted) {
+        throw error;
+      }
+      writeTimeline(context, {
+        value:
+          'The server process exited during the server/discover probe. Starting a new process and connecting with the legacy initialize handshake',
+        name: 'Text',
+        timestamp: Date.now(),
+      });
+      mcpClient = createMcpClient(models.mcpRequest.PROTOCOL_ERAS.LEGACY);
+      await connectStdio();
+    }
   } else {
     const authProvider = new McpOAuthClientProvider(context);
     transport = await createStreamableHTTPTransport(context, connectionOptions, authProvider);
@@ -284,6 +392,7 @@ const createTransportAndConnect = async (context: ConnectionContext, mcpClient: 
     // Mark as connected for the first time
     await services.mcpRequest.update(mcpRequest, { connected: true });
   }
+  return mcpClient;
 };
 
 const openMcpClientConnection = async (options: OpenMcpClientConnectionOptions) => {
@@ -324,31 +433,10 @@ const performConnection = async (context: ConnectionContext) => {
     });
   }
 
-  // create connection
-  const mcpClient = new Client(
-    {
-      name: getProductName(),
-      version: getAppVersion(),
-    },
-    {
-      versionNegotiation: eraToVersionNegotiation(protocolEra),
-      capabilities: {
-        roots: {
-          // declare the client to support list roots
-          listChanged: true,
-        },
-
-        // declare the client to support elicitation
-        elicitation: {},
-        // declare the client to support sampling
-        sampling: {},
-      },
-    },
-  ) as McpClient;
-
+  let mcpClient: McpClient;
   try {
     updateMcpConnectionState(context, 'connecting');
-    await createTransportAndConnect(context, mcpClient);
+    mcpClient = await createTransportAndConnect(context, protocolEra);
     mcpClient.onclose = () => _handleCloseMcpConnection(context);
     if (abortController.signal.aborted) {
       mcpClient.close();
@@ -356,6 +444,16 @@ const performConnection = async (context: ConnectionContext) => {
     }
     // Set the connected client in context after successful connection, to ensure it could be closed properly
     updateMcpConnectionState(context, 'connecting', mcpClient);
+    // Store the negotiated connection details in the response once the connection is established
+    const response = await services.mcpResponse.getById(context.responseId);
+    if (response) {
+      await services.mcpResponse.updateOrCreate({
+        _id: response._id,
+        protocolEra: mcpClient.getProtocolEra(),
+        protocolVersion: mcpClient.getNegotiatedProtocolVersion(),
+        serverInfo: mcpClient.getServerVersion(),
+      });
+    }
   } catch (error) {
     // Log error when connection fails with exception
     createErrorResponse(context, {

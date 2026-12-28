@@ -3,7 +3,12 @@ import type { McpRequest } from 'insomnia-data';
 import { useState } from 'react';
 import { Button, Heading, ListBox, ListBoxItem, Toolbar } from 'react-aria-components';
 
+import { isModernConnection } from '~/common/mcp-protocol-era';
 import type { McpReadyState } from '~/main/mcp/types';
+import {
+  type McpRequestLoaderData,
+  useRequestLoaderData,
+} from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.debug.request.$requestId';
 import { AnalyticsEvent } from '~/ui/analytics';
 import { PromptButton } from '~/ui/components/base/prompt-button';
 import { useRequestPatcher } from '~/ui/hooks/use-request';
@@ -22,6 +27,9 @@ export const McpRootsPanel = ({ request, readyState }: McpRootsPanelProps) => {
   const patchRootsRequest = useRequestPatcher();
   const requestId = request._id;
   const isConnected = readyState === 'connected';
+  const { activeResponse } = useRequestLoaderData()! as McpRequestLoaderData;
+  // The modern era has no roots notification because the server asks for roots with request that needs them
+  const canNotifyRoots = isConnected && !isModernConnection(activeResponse);
 
   const addRoot = () => {
     const parsedRoot = rootUri.trim();
@@ -56,7 +64,7 @@ export const McpRootsPanel = ({ request, readyState }: McpRootsPanelProps) => {
             window.main.mcp.notification.rootListChange({ requestId });
             window.main.trackAnalyticsEvent({ event: AnalyticsEvent.mcpRequestRootsNotifyClicked });
           }}
-          isDisabled={!isConnected}
+          isDisabled={!canNotifyRoots}
         >
           Notify Roots
         </Button>

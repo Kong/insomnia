@@ -6,6 +6,8 @@ import {
   findAccumulatedListResult,
   findFirstMatchEventData,
   findLatestListResult,
+  isConnectionOpeningRequest,
+  isServerDiscoverRequest,
   METHOD_INITIALIZE,
   METHOD_LIST_PROMPTS,
   METHOD_LIST_RESOURCE_TEMPLATES,
@@ -349,5 +351,29 @@ describe('findLatestListResult', () => {
       expect(outcome?.data?.[itemsKey]).toEqual([valid]);
       expect(outcome?.error?.entries).toHaveLength(1);
     });
+  });
+});
+
+describe('isServerDiscoverRequest / isConnectionOpeningRequest', () => {
+  const discover = { jsonrpc: '2.0', id: 1, method: 'server/discover', params: {} };
+  const initialize = {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'insomnia', version: '1.0.0' } },
+  };
+  const listTools = { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} };
+
+  it('detects the server/discover request', () => {
+    expect(isServerDiscoverRequest(discover)).toBe(true);
+    expect(isServerDiscoverRequest(initialize)).toBe(false);
+    expect(isServerDiscoverRequest(listTools)).toBe(false);
+  });
+
+  it('treats initialize and server/discover as connection-opening requests', () => {
+    expect(isConnectionOpeningRequest(discover)).toBe(true);
+    expect(isConnectionOpeningRequest(initialize)).toBe(true);
+    expect(isConnectionOpeningRequest(listTools)).toBe(false);
+    expect(isConnectionOpeningRequest({})).toBe(false);
   });
 });

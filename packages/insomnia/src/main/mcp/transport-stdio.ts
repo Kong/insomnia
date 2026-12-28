@@ -1,14 +1,24 @@
 import type { JSONRPCRequest } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { InitializeRequestSchema } from '@modelcontextprotocol/core';
 import type { McpResponse } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 import { shellPath } from 'shell-path';
 import { parse } from 'shell-quote';
 
+import { isConnectionOpeningRequest } from '~/common/mcp-utils';
 import { redactConfidentialText } from '~/common/network/sensitive-value-collector';
 import { type ConnectionContext, writeTimeline } from '~/main/mcp/common';
 import type { OpenMcpStdioClientConnectionOptions } from '~/main/mcp/types';
+
+// Subclassed only so the SDK sends the server/discover probe on auto era using this transport's own process.
+//
+// When the transport is exactly the SDK's StdioClientTransport, the SDK sends the probe to a short-lived copy of the
+// server spawned from the same command, args and env.
+// A legacy server that exits on any request before `initialize` then loses only the copy.
+// For a subclass, the SDK probes in place, so the probe and its reply are logged like any other message.
+// Refer: https://github.com/modelcontextprotocol/typescript-sdk/blob/v2.5.0/packages/client/src/client/versionNegotiation.ts#L590-L613
+// In this situation, we will re-connect with a fresh process using the legacy handshake.(see createTransportAndConnect in main/network/mcp.ts)
+class InsomniaStdioClientTransport extends StdioClientTransport {}
 
 export const createStdioTransport = async (
   context: ConnectionContext,
@@ -56,7 +66,7 @@ export const createStdioTransport = async (
   initialTimelines.map(t => writeTimeline(context, t));
 
   const start = performance.now();
-  const transport = new StdioClientTransport({
+  const transport = new InsomniaStdioClientTransport({
     command,
     args,
     env: finalEnv,
@@ -79,9 +89,9 @@ export const createStdioTransport = async (
   // Wrap the original send method to log outgoing requests for stdio transport
   const originalSend = transport.send.bind(transport);
   transport.send = async (message: JSONRPCRequest) => {
-    const isInitializedMessage = InitializeRequestSchema.safeParse(message).success;
-    // Create response model for initialize message and add process status timeline
-    if (isInitializedMessage) {
+    // Create the response model for the message that opens the connection (initialize, or server/discover in the
+    // modern era) and add process status timeline
+    if (isConnectionOpeningRequest(message)) {
       // Add process started timeline (similar to HTTP response timeline)
       writeTimeline(context, { value: 'Process started and ready', name: 'Text', timestamp: Date.now() });
 

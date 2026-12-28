@@ -2,7 +2,6 @@ import {
   auth,
   type AuthResult,
   extractWWWAuthenticateParams,
-  isInitializeRequest,
   StreamableHTTPClientTransport,
   UnauthorizedError,
 } from '@modelcontextprotocol/client';
@@ -11,6 +10,7 @@ import type { McpResponse, RequestHeader } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 import { type Dispatcher, fetch as undiciFetch } from 'undici';
 
+import { isConnectionOpeningRequest } from '~/common/mcp-utils';
 import { redactHeaders } from '~/common/network/sensitive-names';
 import { redactConfidentialText } from '~/common/network/sensitive-value-collector';
 import {
@@ -106,8 +106,8 @@ const wrappedFetch = async (
 
   const isJsonRequest = reqHeader.get('content-type')?.toLowerCase().includes('application/json');
   const requestBody = isJsonRequest ? JSON.parse(init.body?.toString() || '{}') : init.body?.toString() || '';
-  const isMcpInitializeRequest = isJsonRequest && isInitializeRequest(requestBody);
-  if (isMcpInitializeRequest) {
+  const isOpeningRequest = isJsonRequest && isConnectionOpeningRequest(requestBody);
+  if (isOpeningRequest) {
     // Add initial timeline
     const initialTimelines = [
       { value: `Preparing request to ${url.toString()}`, name: 'Text', timestamp: Date.now() },
@@ -150,8 +150,8 @@ const wrappedFetch = async (
     context.httpResponsesByJsonRpcId.set(requestBody.id, { statusCode, statusMessage, responseHeaders });
   }
 
-  if (isMcpInitializeRequest) {
-    // Create response model only for initialize response
+  if (isOpeningRequest) {
+    // Create response model only for the response to the request that opens the connection
     const { sensitiveValues } = context;
     const responseUrl = url.toString();
     const responsePatch: Partial<McpResponse> = {

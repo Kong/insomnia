@@ -93,6 +93,8 @@ export type ConnectionContext = {
   // The HTTP response of each client request, keyed by its JSON-RPC id, so the server's response to it
   // can show the headers of the HTTP response that carried it. Streamable HTTP only.
   httpResponsesByJsonRpcId: Map<string | number, HttpResponseInfo>;
+  // The method of each client request, keyed by its JSON-RPC id
+  requestMethodsByJsonRpcId: Map<string | number, string>;
   mcpServerElicitationRequests: Map<
     string | number,
     { resolve: (value: ElicitResult) => void; reject: (reason?: any) => void }
@@ -142,6 +144,7 @@ export const createConnectionContext = async (
 
   const pendingEventIds: { jsonRPCId: string; eventId: string; direction: McpEventDirection }[] = [];
   const httpResponsesByJsonRpcId = new Map<string | number, HttpResponseInfo>();
+  const requestMethodsByJsonRpcId = new Map<string | number, string>();
   const mcpServerElicitationRequests = new Map();
   const mcpServerSamplingRequests = new Map();
 
@@ -169,6 +172,7 @@ export const createConnectionContext = async (
     timelineStream,
     pendingEventIds,
     httpResponsesByJsonRpcId,
+    requestMethodsByJsonRpcId,
     abortController,
     environmentId,
     mcpServerElicitationRequests,
@@ -348,6 +352,9 @@ export const parseAndLogMcpRequest = (context: ConnectionContext, message: any, 
   if (message) {
     // Add request event
     let requestMethod = message?.method;
+    if (requestMethod && message.id !== undefined && message.id !== null) {
+      context.requestMethodsByJsonRpcId.set(message.id, requestMethod);
+    }
     if (!requestMethod) {
       if (ListRootsResultSchema.safeParse(message?.result).success) {
         requestMethod = METHOD_LIST_ROOTS;
@@ -370,6 +377,17 @@ export const parseAndLogMcpRequest = (context: ConnectionContext, message: any, 
     };
     writeEventLogAndNotify(context, requestEvent);
   }
+};
+
+// The method of the client request a response answers, if that request was logged
+export const takeRequestMethod = (context: ConnectionContext, jsonRpcId: string | number | undefined) => {
+  if (jsonRpcId === undefined) {
+    return;
+  }
+  // Match each request once
+  const method = context.requestMethodsByJsonRpcId.get(jsonRpcId);
+  context.requestMethodsByJsonRpcId.delete(jsonRpcId);
+  return method;
 };
 
 // Events are written through an async WriteStream, so a read issued right after an MCP request resolves can miss the response line.

@@ -121,6 +121,12 @@ export const MessageEventView = ({ event, toolbarPrefix, status, responded }: Me
           : 'mcp-http'
         : undefined,
     ],
+    [
+      'Protocol Version',
+      activeResponse && 'protocolVersion' in activeResponse && activeResponse.protocolVersion
+        ? `${activeResponse.protocolVersion} (${activeResponse.protocolEra})`
+        : undefined,
+    ],
     ['Correlation', metadata.correlation === undefined ? undefined : String(metadata.correlation)],
     ['Timestamp', new Date(event.timestamp).toISOString()],
     ['Status', status],

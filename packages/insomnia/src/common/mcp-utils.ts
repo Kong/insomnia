@@ -1,4 +1,6 @@
 import {
+  isInitializeRequest,
+  isSpecType,
   type JSONRPCMessage,
   type Prompt,
   type Resource,
@@ -83,6 +85,11 @@ export const METHOD_NOTIFICATION_SUBSCRIPTIONS_ACKNOWLEDGED =
   SubscriptionsAcknowledgedNotificationSchema.shape.method.value;
 // method for json-rpc error
 export const METHOD_JSONRPC_ERROR = 'JSON-RPC Error';
+
+export const isServerDiscoverRequest = (message: unknown) => isSpecType.DiscoverRequest(message);
+// The message that opens the connection: initialize for legacy and server/discover for modern era
+export const isConnectionOpeningRequest = (message: unknown) =>
+  isInitializeRequest(message) || isServerDiscoverRequest(message);
 
 export const unsupportedMethodPrefix = 'Unsupported/';
 export const METHOD_UNKNOWN = 'Unknown Method';

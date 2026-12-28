@@ -1,5 +1,5 @@
 import type { VersionNegotiationOptions } from '@modelcontextprotocol/client';
-import { type McpProtocolEra, models } from 'insomnia-data';
+import { type McpProtocolEra, type McpResponse, models } from 'insomnia-data';
 
 const { PROTOCOL_ERAS, DEFAULT_PROTOCOL_ERA } = models.mcpRequest;
 
@@ -30,6 +30,10 @@ export const SUPPORTED_PROTOCOL_ERAS: readonly McpProtocolEra[] = [
   PROTOCOL_ERAS.AUTO,
   PROTOCOL_ERAS.MODERN,
 ];
+
+// Whether a connection negotiated the modern era
+export const isModernConnection = (response?: Pick<McpResponse, 'protocolEra'> | null) =>
+  response?.protocolEra === PROTOCOL_ERAS.MODERN;
 
 export const getEffectiveProtocolEra = (protocolEra?: McpProtocolEra): McpProtocolEra =>
   protocolEra && SUPPORTED_PROTOCOL_ERAS.includes(protocolEra) ? protocolEra : DEFAULT_PROTOCOL_ERA;

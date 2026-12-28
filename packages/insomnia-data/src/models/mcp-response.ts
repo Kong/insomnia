@@ -1,4 +1,5 @@
 import type { BaseModel } from './base-types';
+import type { PROTOCOL_ERAS } from './mcp-request';
 import { type McpTransportType, TRANSPORT_TYPES } from './mcp-request';
 import type { ResponseHeader } from './response';
 
@@ -7,6 +8,9 @@ export const type = 'McpResponse';
 export const prefix = 'mcp-response';
 export const canDuplicate = false;
 export const canSync = false;
+
+// The era a connection settled on: auto resolves to one of these
+export type McpNegotiatedEra = typeof PROTOCOL_ERAS.LEGACY | typeof PROTOCOL_ERAS.MODERN;
 
 export interface BaseMcpResponse {
   environmentId: string | null;
@@ -26,6 +30,12 @@ export interface BaseMcpResponse {
   errorType?: string;
   requestVersionId: string | null;
   transportType: McpTransportType;
+  // What the connection negotiated, set once it is established. Absent on responses recorded before these were added,
+  // which were all legacy, and on connections that failed.
+  protocolEra?: McpNegotiatedEra;
+  protocolVersion?: string;
+  // The server's name and version, from the initialize result (legacy) or the server/discover result (modern)
+  serverInfo?: { name: string; version: string; [key: string]: unknown };
 }
 
 export type McpResponse = BaseModel & BaseMcpResponse;
@@ -49,3 +59,5 @@ export function init(): BaseMcpResponse {
     transportType: TRANSPORT_TYPES.HTTP,
   };
 }
+
+export const optionalKeys: (keyof BaseMcpResponse)[] = ['protocolEra', 'protocolVersion', 'serverInfo'];
