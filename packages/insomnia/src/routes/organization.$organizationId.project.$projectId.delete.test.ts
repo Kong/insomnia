@@ -16,10 +16,10 @@ vi.mock('~/ui/utils/router', async importOriginal => ({
 
 const SCRATCHPAD_ORG_ID = models.organization.SCRATCHPAD_ORGANIZATION_ID;
 
-const buildArgs = (projectId: string) =>
+const buildArgs = (projectId: string, organizationId: string = SCRATCHPAD_ORG_ID) =>
   ({
-    params: { organizationId: SCRATCHPAD_ORG_ID, projectId },
-    request: new Request(`http://localhost/organization/${SCRATCHPAD_ORG_ID}/project/${projectId}/delete`, {
+    params: { organizationId, projectId },
+    request: new Request(`http://localhost/organization/${organizationId}/project/${projectId}/delete`, {
       method: 'POST',
     }),
   }) as any;
@@ -44,17 +44,44 @@ describe('project delete clientAction without a session', () => {
     await expect(services.project.getById(project._id)).resolves.toBeUndefined();
   });
 
-  it('still requires a session for local projects outside the Scratch Pad organization', async () => {
-    const project = await services.project.create({ name: 'Local', parentId: 'org_1' });
+  it('does not delete the built-in Scratch Pad project', async () => {
+    const project = await services.project.create({
+      _id: models.project.SCRATCHPAD_PROJECT_ID,
+      name: 'Scratch Pad',
+      parentId: SCRATCHPAD_ORG_ID,
+      remoteId: null,
+    });
 
     await expect(clientAction(buildArgs(project._id))).rejects.toThrow('User must be logged in to delete a project');
     await expect(services.project.getById(project._id)).resolves.toBeDefined();
   });
 
-  it('still requires a session for cloud projects', async () => {
-    const project = await services.project.create({ name: 'Cloud', parentId: 'org_1', remoteId: 'proj_remote' });
+  it('still requires a session for local projects outside the Scratch Pad organization', async () => {
+    const project = await services.project.create({ name: 'Local', parentId: 'org_1' });
+
+    await expect(clientAction(buildArgs(project._id, 'org_1'))).rejects.toThrow(
+      'User must be logged in to delete a project',
+    );
+    await expect(services.project.getById(project._id)).resolves.toBeDefined();
+  });
+
+  it('still requires a session for cloud projects in the Scratch Pad organization', async () => {
+    const project = await services.project.create({
+      name: 'Cloud',
+      parentId: SCRATCHPAD_ORG_ID,
+      remoteId: 'proj_remote',
+    });
 
     await expect(clientAction(buildArgs(project._id))).rejects.toThrow('User must be logged in to delete a project');
+    await expect(services.project.getById(project._id)).resolves.toBeDefined();
+  });
+
+  it('still requires a session when the organization does not match the project', async () => {
+    const project = await services.project.create({ name: 'Local', parentId: 'org_1' });
+
+    await expect(clientAction(buildArgs(project._id, SCRATCHPAD_ORG_ID))).rejects.toThrow(
+      'User must be logged in to delete a project',
+    );
     await expect(services.project.getById(project._id)).resolves.toBeDefined();
   });
 });
