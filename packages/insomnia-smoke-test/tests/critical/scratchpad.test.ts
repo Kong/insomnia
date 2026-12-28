@@ -1,3 +1,7 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 import { expect, type Page } from '@playwright/test';
 
 import { test } from '../../playwright/test';
@@ -33,15 +37,46 @@ test('can create a local project and a collection in scratchpad', async ({ page,
   await expect.soft(insomnia.navigationSidebar.workspaceRow('Scratch Collection')).toBeVisible();
 });
 
-test('only local projects can be created in scratchpad', async ({ page }) => {
+test('only local and Git projects can be created in scratchpad', async ({ page }) => {
   await openScratchpad(page);
 
   await page.getByRole('button', { name: 'Create new Project' }).click();
   const dialog = page.getByRole('dialog');
   await expect.soft(dialog.getByRole('radio', { name: 'Project Type: local' })).toBeEnabled();
   await expect.soft(dialog.getByRole('radio', { name: 'Project Type: remote' })).toBeDisabled();
-  await expect.soft(dialog.getByRole('radio', { name: 'Project Type: git' })).toBeDisabled();
+  await expect.soft(dialog.getByRole('radio', { name: 'Project Type: git' })).toBeEnabled();
   await expect.soft(dialog.getByLabel('Project Storage Restriction Banner')).toBeHidden();
+});
+
+test('can create and commit to a Git project in scratchpad', async ({ page, insomnia }) => {
+  test.slow();
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'insomnia-scratchpad-git-'));
+  try {
+    await openScratchpad(page);
+
+    await insomnia.projectPage.openGitProjectFromFolder('Scratch Git Project', folder);
+    await expect.poll(() => fs.existsSync(path.join(folder, '.git')), { timeout: 30_000 }).toBe(true);
+    await expect.soft(insomnia.navigationSidebar.projectRow('Scratch Git Project')).toBeVisible();
+
+    await insomnia.navigationSidebar.selectProjectDropdownOption({
+      actionName: 'Collection',
+      projectName: 'Scratch Git Project',
+    });
+    await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Scratch Git Collection');
+    await page.getByRole('textbox', { name: 'File name' }).fill('scratch_git_collection');
+    await page.getByRole('button', { name: 'Create', exact: true }).click();
+    await page.getByText('Create a new API Collection').waitFor({ state: 'hidden' });
+
+    // The Git Sync bar must stay available inside a workspace, not only on the project dashboard
+    await page.getByTestId('git-dropdown').click();
+    await page.getByRole('menuitemradio', { name: 'Commit' }).click();
+    await page.locator('button[name="Stage all changes"]').click();
+    await page.getByRole('textbox', { name: 'Message' }).fill('scratch commit');
+    await page.getByRole('button', { name: 'Commit', exact: true }).click();
+    await page.getByRole('heading', { name: 'Commit Changes' }).waitFor({ state: 'hidden' });
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test('can import multiple workspaces into scratchpad', async ({ page, insomnia }) => {
