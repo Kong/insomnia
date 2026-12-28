@@ -8,9 +8,16 @@ import { createFetcherLoadHook } from '~/ui/utils/router';
 export async function getAllConnectedGitRepos() {
   const { accountId } = await services.userSession.get();
   const organizations = JSON.parse(localStorage.getItem(`${accountId}:spaces`) || '[]') as Organization[];
-  const allProjects = await services.project.listByOrganizationIds(organizations.map(o => o.id));
+  // The Scratch Pad is never in the cached organizations, but it can hold Git projects too
+  const allProjects = await services.project.listByOrganizationIds([
+    ...organizations.map(o => o.id),
+    models.organization.SCRATCHPAD_ORGANIZATION_ID,
+  ]);
 
-  const organizationMap = Object.fromEntries(organizations.map(o => [o.id, o]));
+  const organizationMap: Record<string, Pick<Organization, 'name'>> = {
+    ...Object.fromEntries(organizations.map(o => [o.id, o])),
+    [models.organization.SCRATCHPAD_ORGANIZATION_ID]: { name: 'Scratch Pad' },
+  };
 
   const allConnectedGitProjects = allProjects.filter(project => models.project.isConnectedGitProject(project));
   const gitRepoURIInfoMap: Record<string, { organizationName: string; projectName: string }> = {};
