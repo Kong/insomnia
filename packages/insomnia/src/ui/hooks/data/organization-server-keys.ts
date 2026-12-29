@@ -13,4 +13,5 @@ export const organizationServerKeys = {
   storageRule: (organizationId: string) => ['organization', organizationId, 'storage-rule'] as const,
   remoteBackendProjects: (organizationId: string) =>
     ['organization', organizationId, 'remote-backend-projects'] as const,
+  projectSync: (organizationId: string) => ['organization', organizationId, 'project-sync'] as const,
 };
