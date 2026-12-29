@@ -816,14 +816,13 @@ export const go = (args?: string[]) => {
           let success = true;
 
           const testResultsQueue: RequestTestResult[][] = [];
-          for (let i = 0; i < iterationCount; i++) {
+          // With --bail, stop sending requests after the first failure, but still report the results and exit with 1
+          const shouldBail = () => options.bail && !success;
+          for (let i = 0; i < iterationCount && !shouldBail(); i++) {
             let reqIndex = 0;
-            while (reqIndex < requestsToRun.length) {
+            while (reqIndex < requestsToRun.length && !shouldBail()) {
               const req = requestsToRun[reqIndex];
 
-              if (options.bail && !success) {
-                return;
-              }
               logger.log(`Running request: ${req.name} ${req._id}`);
               const res = await sendRequest(req._id, i);
               if (!res) {

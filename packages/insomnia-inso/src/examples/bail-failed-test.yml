@@ -1,0 +1,78 @@
+_type: export
+__export_format: 4
+__export_date: 2026-12-29T20:00:00.000Z
+__export_source: insomnia.desktop.app:v12.0.0
+resources:
+  - _id: req_bail_failing
+    parentId: wrk_bail
+    modified: 1767038400000
+    created: 1767038400000
+    url: localhost:4010/echo
+    name: Failing request
+    description: ''
+    method: GET
+    body: {}
+    parameters: []
+    headers: []
+    authentication: {}
+    metaSortKey: -1767038400002
+    isPrivate: false
+    pathParameters: []
+    afterResponseScript: |+
+      insomnia.test('Check if status is 500', () => {
+          insomnia.expect(insomnia.response.code).to.eql(500);
+      });
+
+    settingStoreCookies: true
+    settingSendCookies: true
+    settingDisableRenderRequestBody: false
+    settingEncodeUrl: true
+    settingRebuildPath: true
+    settingFollowRedirects: global
+    _type: request
+  - _id: req_bail_passing
+    parentId: wrk_bail
+    modified: 1767038400000
+    created: 1767038400000
+    url: localhost:4010/echo
+    name: Passing request
+    description: ''
+    method: GET
+    body: {}
+    parameters: []
+    headers: []
+    authentication: {}
+    metaSortKey: -1767038400001
+    isPrivate: false
+    pathParameters: []
+    afterResponseScript: |+
+      insomnia.test('Check if status is 200', () => {
+          insomnia.expect(insomnia.response.code).to.eql(200);
+      });
+
+    settingStoreCookies: true
+    settingSendCookies: true
+    settingDisableRenderRequestBody: false
+    settingEncodeUrl: true
+    settingRebuildPath: true
+    settingFollowRedirects: global
+    _type: request
+  - _id: wrk_bail
+    parentId: null
+    modified: 1767038400000
+    created: 1767038400000
+    name: bail on failed test
+    description: ''
+    scope: collection
+    _type: workspace
+  - _id: env_bail
+    parentId: wrk_bail
+    modified: 1767038400000
+    created: 1767038400000
+    name: Base Environment
+    data: {}
+    dataPropertyOrder: {}
+    color: null
+    isPrivate: false
+    metaSortKey: 1767038400000
+    _type: environment
