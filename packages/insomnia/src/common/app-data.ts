@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query';
+import { type QueryClient, queryOptions } from '@tanstack/react-query';
 import type {
   ApiSpec,
   BaseModel,
@@ -18,6 +18,14 @@ export const organizationDataKeys = {
   all: ['organization-data'],
   byOrganizationId: (organizationId: string) => [...organizationDataKeys.all, organizationId],
 };
+
+// Shared by the hook (`useOrganizationData`) and route loaders (`dbQueryClient.ensureQueryData`), so
+// both read and fill the same cache entry.
+export const organizationDataQuery = (organizationId: string) =>
+  queryOptions({
+    queryKey: organizationDataKeys.byOrganizationId(organizationId),
+    queryFn: () => services.appData.getOrganizationData(organizationId),
+  });
 
 export const workspaceChildrenKeys = {
   all: ['workspaceChildrenAndMetas'],
