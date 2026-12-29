@@ -11,6 +11,7 @@ import electron from 'electron';
 import { models, services } from 'insomnia-data';
 
 import { getAppVersion, getProductName, REALTIME_EVENTS_CHANNELS } from '~/common/constants';
+import { eraToVersionNegotiation, getEffectiveProtocolEra } from '~/common/mcp-protocol-era';
 import {
   getMcpMethodFromMessage,
   METHOD_ELICITATION_CREATE_MESSAGE,
@@ -313,6 +314,16 @@ const performConnection = async (context: ConnectionContext) => {
     return;
   }
 
+  // Connect with the era stored on the request, or with the default era when that one is not supported yet
+  const protocolEra = getEffectiveProtocolEra(options.protocolEra);
+  if (options.protocolEra && options.protocolEra !== protocolEra) {
+    writeTimeline(context, {
+      value: `Protocol era "${options.protocolEra}" is not supported yet, connecting with "${protocolEra}"`,
+      name: 'Text',
+      timestamp: Date.now(),
+    });
+  }
+
   // create connection
   const mcpClient = new Client(
     {
@@ -320,8 +331,7 @@ const performConnection = async (context: ConnectionContext) => {
       version: getAppVersion(),
     },
     {
-      // Use legacy mode to maintain matching behavior with older SDK versions
-      versionNegotiation: { mode: 'legacy' },
+      versionNegotiation: eraToVersionNegotiation(protocolEra),
       capabilities: {
         roots: {
           // declare the client to support list roots

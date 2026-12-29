@@ -21,6 +21,7 @@ import type {
   Example,
   GrpcRequest,
   IDatabase,
+  McpProtocolEra,
   McpRequest,
   MockRoute,
   MockServer,
@@ -1016,6 +1017,7 @@ function getMcpRequest(file: InsomniaFile): WithExportType<McpRequest>[] {
           authentication: data.authentication || {},
           headers: mapHeaders(data.headers),
           env: (data.env as EnvironmentKvPairData[]) || [],
+          protocolEra: data.protocolEra,
         },
       ];
     }
@@ -1127,6 +1129,7 @@ export interface McpClientYamlInput {
   description?: string;
   headers?: { name: string; value: string }[];
   env?: { name: string; value: string }[];
+  protocolEra?: McpProtocolEra;
 }
 
 /** Build an `mcpClient.insomnia/5.0` YAML document from an already-parsed MCP server config */
@@ -1615,6 +1618,7 @@ export async function getInsomniaV5DataExport({
         roots: resource.roots.map(root => ({
           uri: root.uri,
         })),
+        protocolEra: resource.protocolEra,
       };
     }
 

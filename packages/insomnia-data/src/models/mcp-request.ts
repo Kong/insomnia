@@ -17,6 +17,19 @@ export const TRANSPORT_TYPES = {
 const transportTypeEnum = z.enum([TRANSPORT_TYPES.STDIO, TRANSPORT_TYPES.HTTP]);
 export type McpTransportType = z.infer<typeof transportTypeEnum>;
 
+export const PROTOCOL_ERAS = {
+  // 2025-11-25 Spec `initialize` handshake, with a session
+  LEGACY: 'legacy',
+  // probe with `server/discover`, falling back to legacy
+  AUTO: 'auto',
+  // 2026-07-28 Spec, sessionless
+  MODERN: 'modern',
+} as const;
+const protocolEraEnum = z.enum([PROTOCOL_ERAS.LEGACY, PROTOCOL_ERAS.AUTO, PROTOCOL_ERAS.MODERN]);
+export type McpProtocolEra = z.infer<typeof protocolEraEnum>;
+export const DEFAULT_PROTOCOL_ERA: McpProtocolEra = PROTOCOL_ERAS.LEGACY;
+export const isProtocolEra = (value: unknown): value is McpProtocolEra => protocolEraEnum.safeParse(value).success;
+
 export const rootSchema = z.object({
   name: z.string().optional(),
   uri: z.string().optional().default(''),
@@ -39,6 +52,7 @@ export const baseMcpRequestSchema = z.object({
   authentication: AuthenticationSchema.optional().default({}),
   env: z.array(EnvironmentKvPairDataSchema).optional().default([]),
   roots: z.array(rootSchema).optional().default([]),
+  protocolEra: protocolEraEnum.optional(),
 });
 export const baseMcpRequestWithSettingsSchema = z.object({
   ...baseMcpRequestSchema.shape,
@@ -73,4 +87,4 @@ export function init(): BaseMcpRequest {
   };
 }
 
-export const optionalKeys: (keyof BaseMcpRequest)[] = ['disableUserAgentHeader'];
+export const optionalKeys: (keyof BaseMcpRequest)[] = ['disableUserAgentHeader', 'protocolEra'];

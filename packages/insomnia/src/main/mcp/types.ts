@@ -6,7 +6,7 @@ import type {
   StreamableHTTPClientTransport,
 } from '@modelcontextprotocol/client';
 import type { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import type { models, RequestAuthentication, RequestHeader } from 'insomnia-data';
+import type { McpProtocolEra, models, RequestAuthentication, RequestHeader } from 'insomnia-data';
 import type z from 'zod';
 
 // The SDK's Client exposes `transport` as the generic `Transport | undefined`.
@@ -89,12 +89,20 @@ export interface CommonMcpOptions {
   requestId: string;
 }
 
+export interface OpenMcpConnectionProtocolOptions {
+  // The protocol era stored on the request. Legacy, Auto, or Modern
+  protocolEra: McpProtocolEra;
+}
+
 export interface OpenMcpConnectionSensitiveOptions {
   /** confidential values registered while rendering the connect payload, for main-process timeline/event-log redaction (T10) */
   sensitiveValues?: string[];
 }
 
-export interface OpenMcpStdioClientConnectionOptions extends CommonMcpOptions, OpenMcpConnectionSensitiveOptions {
+export interface OpenMcpStdioClientConnectionOptions
+  extends CommonMcpOptions,
+    OpenMcpConnectionProtocolOptions,
+    OpenMcpConnectionSensitiveOptions {
   workspaceId: string;
   // TODO: should rename to command or urlOrCommand
   url: string;
@@ -102,7 +110,10 @@ export interface OpenMcpStdioClientConnectionOptions extends CommonMcpOptions, O
   env: Record<string, string>;
 }
 
-export interface OpenMcpHTTPClientConnectionOptions extends CommonMcpOptions, OpenMcpConnectionSensitiveOptions {
+export interface OpenMcpHTTPClientConnectionOptions
+  extends CommonMcpOptions,
+    OpenMcpConnectionProtocolOptions,
+    OpenMcpConnectionSensitiveOptions {
   workspaceId: string;
   url: string;
   transportType: typeof models.mcpRequest.TRANSPORT_TYPES.HTTP;

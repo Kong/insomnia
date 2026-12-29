@@ -2,6 +2,7 @@ import { GRAPHQL_TRANSPORT_WS_PROTOCOL, MessageType } from 'graphql-ws';
 import type {
   ChangeBufferEvent,
   CookieJar,
+  McpProtocolEra,
   McpTransportType,
   RequestAuthentication,
   RequestBody,
@@ -33,6 +34,8 @@ export interface ConnectActionParams {
   env?: Record<string, string>;
   /** confidential values registered while rendering the connect payload, for main-process timeline/event-log redaction */
   sensitiveValues?: string[];
+  // The protocol era used for mcp connections. Legacy, Auto, or Modern
+  protocolEra?: McpProtocolEra;
 }
 
 export async function clientAction({ params, request }: Route.ClientActionArgs) {
@@ -128,6 +131,7 @@ export async function clientAction({ params, request }: Route.ClientActionArgs) 
       authentication: rendered.authentication,
       env: rendered.env || {},
       sensitiveValues: rendered.sensitiveValues,
+      protocolEra: req.protocolEra || models.mcpRequest.DEFAULT_PROTOCOL_ERA,
     });
   }
   // HACK: even more elaborate hack to get the request to update
