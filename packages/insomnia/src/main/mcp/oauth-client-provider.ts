@@ -1,10 +1,10 @@
-import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
-import {
-  type OAuthClientInformationFull,
-  OAuthClientInformationSchema,
-  type OAuthClientMetadata,
-  type OAuthTokens,
-} from '@modelcontextprotocol/sdk/shared/auth.js';
+import type {
+  OAuthClientInformationFull,
+  OAuthClientMetadata,
+  OAuthClientProvider,
+  OAuthTokens,
+} from '@modelcontextprotocol/client';
+import { OAuthClientInformationSchema } from '@modelcontextprotocol/core';
 import { BrowserWindow, ipcMain } from 'electron';
 import type { RequestAuthentication } from 'insomnia-data';
 import { services } from 'insomnia-data';

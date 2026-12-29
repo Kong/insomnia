@@ -1,4 +1,4 @@
-import type { CreateMessageRequest, CreateMessageResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CreateMessageRequest, CreateMessageResult } from '@modelcontextprotocol/client';
 import type { RJSFSchema, UiSchema } from '@rjsf/utils/lib/types.js';
 import { useRef, useState } from 'react';
 import { Button, Toolbar } from 'react-aria-components';

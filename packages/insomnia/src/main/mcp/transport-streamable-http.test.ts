@@ -4,7 +4,7 @@ import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 
-import { auth } from '@modelcontextprotocol/sdk/client/auth.js';
+import { auth } from '@modelcontextprotocol/client';
 import { services } from 'insomnia-data';
 import { Agent, fetch as undiciFetch } from 'undici';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,13 +20,11 @@ type WrappedFetch = (url: string | URL, init?: RequestInit) => Promise<Response>
 const sdk = vi.hoisted(() => ({ fetch: undefined as unknown as WrappedFetch }));
 
 // Capture the `fetch` the transport hands to the MCP SDK, that is the wrappedFetch under test.
-vi.mock('@modelcontextprotocol/sdk/client/streamableHttp.js', () => ({
+vi.mock('@modelcontextprotocol/client', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   StreamableHTTPClientTransport: vi.fn(function (_url: URL, options: { fetch: WrappedFetch }) {
     sdk.fetch = options.fetch;
   }),
-}));
-vi.mock('@modelcontextprotocol/sdk/client/auth.js', async importOriginal => ({
-  ...(await importOriginal<Record<string, unknown>>()),
   auth: vi.fn(),
 }));
 // Wrap the real undici fetch so calls can be asserted while still going over the network.

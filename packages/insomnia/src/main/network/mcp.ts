@@ -1,26 +1,27 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import type { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import type { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { AnySchema } from '@modelcontextprotocol/sdk/server/zod-compat.js';
-import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import {
-  CancelledNotificationSchema,
-  CreateMessageRequestSchema,
-  ElicitRequestSchema,
-  EmptyResultSchema,
-  JSONRPCErrorSchema,
+  Client,
   type JSONRPCMessage,
   type JSONRPCRequest,
   type JSONRPCResponse,
-  ListRootsRequestSchema,
-  type Request,
-  ServerNotificationSchema,
-} from '@modelcontextprotocol/sdk/types.js';
+  type StreamableHTTPClientTransport,
+} from '@modelcontextprotocol/client';
+import type { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { EmptyResultSchema, JSONRPCErrorResponseSchema, ServerNotificationSchema } from '@modelcontextprotocol/core';
 import electron from 'electron';
 import { models, services } from 'insomnia-data';
 
 import { getAppVersion, getProductName, REALTIME_EVENTS_CHANNELS } from '~/common/constants';
-import { getMcpMethodFromMessage, METHOD_NOTIFICATION_CANCELLED } from '~/common/mcp-utils';
+import {
+  getMcpMethodFromMessage,
+  METHOD_ELICITATION_CREATE_MESSAGE,
+  METHOD_LIST_PROMPTS,
+  METHOD_LIST_RESOURCE_TEMPLATES,
+  METHOD_LIST_RESOURCES,
+  METHOD_LIST_ROOTS,
+  METHOD_LIST_TOOLS,
+  METHOD_NOTIFICATION_CANCELLED,
+  METHOD_SAMPLING_CREATE_MESSAGE,
+} from '~/common/mcp-utils';
 import { redactConfidentialText } from '~/common/network/sensitive-value-collector';
 import { invariant } from '~/common/utils/invariant';
 import { AnalyticsEvent, trackAnalyticsEvent } from '~/main/analytics';
@@ -50,7 +51,6 @@ import {
 import {
   buildMcpRequestCurl,
   cancelRequest,
-  clearAbortControllerForMcpRequest,
   clearConnectionContext,
   findMany,
   findNotifications,
@@ -58,11 +58,11 @@ import {
   getMcpReadyState,
   hasRequestResponded,
   parseAndLogMcpRequest,
-  setAbortControllerForMcpRequest,
   updateMcpConnectionState,
   writeEventLogAndNotify,
 } from '~/main/mcp/common';
 import { isMCPAuthError, McpOAuthClientProvider } from '~/main/mcp/oauth-client-provider';
+import { wrapClientRequestWithAbort } from '~/main/mcp/request-abort';
 import { createStdioTransport } from '~/main/mcp/transport-stdio';
 import { createStreamableHTTPTransport } from '~/main/mcp/transport-streamable-http';
 import type {
@@ -100,9 +100,9 @@ const _handleMcpMessage = (context: ConnectionContext, message: JSONRPCMessage) 
   const httpInfo = isOpenMcpHTTPClientConnectionOptions(context.options)
     ? getIncomingMessageHttpInfo(context, message as { id?: string | number; method?: string }, true)
     : undefined;
-  if (JSONRPCErrorSchema.safeParse(message).success) {
+  if (JSONRPCErrorResponseSchema.safeParse(message).success) {
     // Error message
-    const parsedError = JSONRPCErrorSchema.parse(message);
+    const parsedError = JSONRPCErrorResponseSchema.parse(message);
     const { code: errorCode, message: originErrorMessage, data: errorData } = parsedError.error;
     let errorMessage = originErrorMessage;
     try {
@@ -320,6 +320,8 @@ const performConnection = async (context: ConnectionContext) => {
       version: getAppVersion(),
     },
     {
+      // Use legacy mode to maintain matching behavior with older SDK versions
+      versionNegotiation: { mode: 'legacy' },
       capabilities: {
         roots: {
           // declare the client to support list roots
@@ -359,29 +361,29 @@ const performConnection = async (context: ConnectionContext) => {
   }
 
   // Add roots request handler to indicate the client supports it
-  mcpClient.setRequestHandler(ListRootsRequestSchema, async () => {
+  mcpClient.setRequestHandler(METHOD_LIST_ROOTS, async () => {
     const mcpRequest = await services.mcpRequest.getById(requestId);
     invariant(mcpRequest, 'MCP request not found');
     return { roots: mcpRequest.roots };
   });
 
   // Add elicitation request handler to indicate the client supports it
-  mcpClient.setRequestHandler(ElicitRequestSchema, async (_request, extra) => {
+  mcpClient.setRequestHandler(METHOD_ELICITATION_CREATE_MESSAGE, async (_request, ctx) => {
     return new Promise((resolve, reject) => {
-      const serverRequestId = extra.requestId;
+      const serverRequestId = ctx.mcpReq.id;
       mcpServerElicitationRequests.set(serverRequestId, { resolve, reject });
     });
   });
 
   // add sampling request handler to indicate the client supports it
-  mcpClient.setRequestHandler(CreateMessageRequestSchema, async (_request, extra) => {
+  mcpClient.setRequestHandler(METHOD_SAMPLING_CREATE_MESSAGE, async (_request, ctx) => {
     return new Promise((resolve, reject) => {
-      const serverRequestId = extra.requestId;
+      const serverRequestId = ctx.mcpReq.id;
       mcpServerSamplingRequests.set(serverRequestId, { resolve, reject });
     });
   });
 
-  mcpClient.setNotificationHandler(CancelledNotificationSchema, notification => {
+  mcpClient.setNotificationHandler(METHOD_NOTIFICATION_CANCELLED, notification => {
     const serverRequestId = notification.params.requestId;
     // handle server request cancellation
     if (serverRequestId !== undefined) {
@@ -395,33 +397,22 @@ const performConnection = async (context: ConnectionContext) => {
       }
     }
   });
-  const originClientRequest = mcpClient.request.bind(mcpClient);
-  mcpClient.request = <T extends AnySchema>(request: Request, resultSchema: T, options?: RequestOptions) => {
-    // @ts-expect-error - need to access private property _requestMessageId to get message id
-    const messageId = mcpClient._requestMessageId.toString();
-    // add abort controller for each MCP client request
-    const abortController = setAbortControllerForMcpRequest(context, { requestId, messageId });
-    const optionsWithSignal = {
-      ...options,
-      signal: abortController.signal,
-    };
-    return originClientRequest(request, resultSchema, optionsWithSignal).finally(() => {
-      // clear abort controller after request is completed
-      clearAbortControllerForMcpRequest(context, { requestId, messageId });
-    });
-  };
+  wrapClientRequestWithAbort(mcpClient, context, requestId);
 
   const serverCapabilities = mcpClient.getServerCapabilities();
-  const primitivePromises: Promise<any>[] = [];
-  // get server primitives if supported
+  const primitivePromises: Promise<unknown>[] = [];
+  // Raw requests rather than listTools() and other methods in SDK v2 which fetch every page and go through the response cache.
   if (serverCapabilities?.tools) {
-    primitivePromises.push(mcpClient.listTools());
+    primitivePromises.push(mcpClient.request({ method: METHOD_LIST_TOOLS }));
   }
   if (serverCapabilities?.resources) {
-    primitivePromises.push(mcpClient.listResources(), mcpClient.listResourceTemplates());
+    primitivePromises.push(
+      mcpClient.request({ method: METHOD_LIST_RESOURCES }),
+      mcpClient.request({ method: METHOD_LIST_RESOURCE_TEMPLATES }),
+    );
   }
   if (serverCapabilities?.prompts) {
-    primitivePromises.push(mcpClient.listPrompts());
+    primitivePromises.push(mcpClient.request({ method: METHOD_LIST_PROMPTS }));
   }
   try {
     await Promise.all(primitivePromises);
@@ -516,18 +507,43 @@ export const registerMcpHandlers = () => {
   ipcMainHandle('mcp.connect', (_, options: Parameters<typeof openMcpClientConnection>[0]) =>
     openMcpClientConnection(options),
   );
-  ipcMainHandle('mcp.primitive.listTools', (_, options: Parameters<typeof listTools>[0]) => listTools(options));
-  ipcMainHandle('mcp.primitive.callTool', (_, options: Parameters<typeof callTool>[0]) => callTool(options));
-  ipcMainHandle('mcp.primitive.listPrompts', (_, options: Parameters<typeof listPrompts>[0]) => listPrompts(options));
-  ipcMainHandle('mcp.primitive.getPrompt', (_, options: Parameters<typeof getPrompt>[0]) => getPrompt(options));
-  ipcMainHandle('mcp.primitive.listResources', (_, options: Parameters<typeof listResources>[0]) =>
-    listResources(options),
+  ipcMainHandle(
+    'mcp.primitive.listTools',
+    (_, options: Parameters<typeof listTools>[0], requestOptions?: Parameters<typeof listTools>[1]) =>
+      listTools(options, requestOptions),
   );
-  ipcMainHandle('mcp.primitive.listResourceTemplates', (_, options: Parameters<typeof listResourceTemplates>[0]) =>
-    listResourceTemplates(options),
+  ipcMainHandle(
+    'mcp.primitive.callTool',
+    (_, options: Parameters<typeof callTool>[0], requestOptions?: Parameters<typeof callTool>[1]) =>
+      callTool(options, requestOptions),
   );
-  ipcMainHandle('mcp.primitive.readResource', (_, options: Parameters<typeof readResource>[0]) =>
-    readResource(options),
+  ipcMainHandle(
+    'mcp.primitive.listPrompts',
+    (_, options: Parameters<typeof listPrompts>[0], requestOptions?: Parameters<typeof listPrompts>[1]) =>
+      listPrompts(options, requestOptions),
+  );
+  ipcMainHandle(
+    'mcp.primitive.getPrompt',
+    (_, options: Parameters<typeof getPrompt>[0], requestOptions?: Parameters<typeof getPrompt>[1]) =>
+      getPrompt(options, requestOptions),
+  );
+  ipcMainHandle(
+    'mcp.primitive.listResources',
+    (_, options: Parameters<typeof listResources>[0], requestOptions?: Parameters<typeof listResources>[1]) =>
+      listResources(options, requestOptions),
+  );
+  ipcMainHandle(
+    'mcp.primitive.listResourceTemplates',
+    (
+      _,
+      options: Parameters<typeof listResourceTemplates>[0],
+      requestOptions?: Parameters<typeof listResourceTemplates>[1],
+    ) => listResourceTemplates(options, requestOptions),
+  );
+  ipcMainHandle(
+    'mcp.primitive.readResource',
+    (_, options: Parameters<typeof readResource>[0], requestOptions?: Parameters<typeof readResource>[1]) =>
+      readResource(options, requestOptions),
   );
   ipcMainHandle('mcp.primitive.subscribeResource', (_, options: Parameters<typeof subscribeResource>[0]) =>
     subscribeResource(options),

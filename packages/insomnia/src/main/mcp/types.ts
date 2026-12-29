@@ -1,12 +1,16 @@
-import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import type { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import type { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { ClientRequest, JSONRPCResponse, Notification } from '@modelcontextprotocol/sdk/types.js';
+import type {
+  Client,
+  ClientRequest,
+  JSONRPCResponse,
+  Notification,
+  StreamableHTTPClientTransport,
+} from '@modelcontextprotocol/client';
+import type { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import type { models, RequestAuthentication, RequestHeader } from 'insomnia-data';
 import type z from 'zod';
 
-// Refer the SDK: https://github.com/modelcontextprotocol/typescript-sdk/blob/main/src/shared/protocol.ts#L504
-// The Client type has missing transport property
+// The SDK's Client exposes `transport` as the generic `Transport | undefined`.
+// Narrow it to the transports Insomnia uses so transport-specific methods (e.g. terminateSession) type-check.
 export type McpClient = Client & { transport: StreamableHTTPClientTransport | StdioClientTransport };
 
 export interface McpRequestOptions {

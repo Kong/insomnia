@@ -2,10 +2,10 @@ import {
   auth,
   type AuthResult,
   extractWWWAuthenticateParams,
+  isInitializeRequest,
+  StreamableHTTPClientTransport,
   UnauthorizedError,
-} from '@modelcontextprotocol/sdk/client/auth.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/client';
 import { BrowserWindow } from 'electron';
 import type { McpResponse, RequestHeader } from 'insomnia-data';
 import { models, services } from 'insomnia-data';

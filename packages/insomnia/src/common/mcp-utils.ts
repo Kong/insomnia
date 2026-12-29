@@ -1,4 +1,12 @@
-import { UriTemplate } from '@modelcontextprotocol/sdk/shared/uriTemplate.js';
+import {
+  type JSONRPCMessage,
+  type Prompt,
+  type Resource,
+  type ResourceTemplateType as ResourceTemplate,
+  type ServerCapabilities,
+  type Tool,
+  UriTemplate,
+} from '@modelcontextprotocol/client';
 import {
   CallToolRequestSchema,
   CallToolResultSchema,
@@ -10,7 +18,6 @@ import {
   GetPromptResultSchema,
   InitializeRequestSchema,
   InitializeResultSchema,
-  type JSONRPCMessage,
   ListPromptsRequestSchema,
   ListPromptsResultSchema,
   ListResourcesRequestSchema,
@@ -22,27 +29,23 @@ import {
   ListToolsResultSchema,
   LoggingMessageNotificationSchema,
   ProgressNotificationSchema,
-  type Prompt,
   PromptListChangedNotificationSchema,
   PromptSchema,
   ReadResourceRequestSchema,
   ReadResourceResultSchema,
-  type Resource,
   ResourceListChangedNotificationSchema,
   ResourceSchema,
-  type ResourceTemplate,
   ResourceTemplateSchema,
   ResourceUpdatedNotificationSchema,
-  type ServerCapabilities,
   ServerNotificationSchema,
   ServerRequestSchema,
   SubscribeRequestSchema,
+  SubscriptionsAcknowledgedNotificationSchema,
   TaskStatusNotificationSchema,
-  type Tool,
   ToolListChangedNotificationSchema,
   ToolSchema,
   UnsubscribeRequestSchema,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/core';
 import type { RJSFSchema } from '@rjsf/utils';
 
 import type { McpEvent, McpMessageEvent } from '~/main/mcp/types';
@@ -72,6 +75,8 @@ export const METHOD_NOTIFICATION_TOOL_LIST_CHANGED = ToolListChangedNotification
 export const METHOD_NOTIFICATION_PROMPT_LIST_CHANGED = PromptListChangedNotificationSchema.shape.method.value;
 export const METHOD_NOTIFICATION_ELICITATION_COMPLETE = ElicitationCompleteNotificationSchema.shape.method.value;
 export const METHOD_NOTIFICATION_TASK_STATUS = TaskStatusNotificationSchema.shape.method.value;
+export const METHOD_NOTIFICATION_SUBSCRIPTIONS_ACKNOWLEDGED =
+  SubscriptionsAcknowledgedNotificationSchema.shape.method.value;
 // method for json-rpc error
 export const METHOD_JSONRPC_ERROR = 'JSON-RPC Error';
 
@@ -87,6 +92,7 @@ export const NOTIFICATION_METHODS = [
   METHOD_NOTIFICATION_PROMPT_LIST_CHANGED,
   METHOD_NOTIFICATION_ELICITATION_COMPLETE,
   METHOD_NOTIFICATION_TASK_STATUS,
+  METHOD_NOTIFICATION_SUBSCRIPTIONS_ACKNOWLEDGED,
 ] as const;
 export const CLIENT_METHODS = [
   METHOD_SAMPLING_CREATE_MESSAGE,

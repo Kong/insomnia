@@ -1,88 +1,132 @@
-import {
-  type CallToolRequest,
-  CompatibilityCallToolResultSchema,
-  type CreateMessageResult,
-  type GetPromptRequest,
-  type ListPromptsRequest,
-  type ListResourcesRequest,
-  type ListToolsRequest,
-  type ReadResourceRequest,
-  type SubscribeRequest,
-  type UnsubscribeRequest,
-} from '@modelcontextprotocol/sdk/types.js';
+import type {
+  CallToolRequest,
+  CallToolRequestOptions,
+  CreateMessageResult,
+  GetPromptRequest,
+  ListPromptsRequest,
+  ListResourcesRequest,
+  ListToolsRequest,
+  ReadResourceRequest,
+  RequestOptions,
+  SubscribeRequest,
+  UnsubscribeRequest,
+} from '@modelcontextprotocol/client';
 
-import { METHOD_SUBSCRIBE_RESOURCE, METHOD_UNSUBSCRIBE_RESOURCE } from '~/common/mcp-utils';
+import {
+  METHOD_LIST_PROMPTS,
+  METHOD_LIST_RESOURCE_TEMPLATES,
+  METHOD_LIST_RESOURCES,
+  METHOD_LIST_TOOLS,
+  METHOD_READ_RESOURCE,
+  METHOD_SUBSCRIBE_RESOURCE,
+  METHOD_UNSUBSCRIBE_RESOURCE,
+} from '~/common/mcp-utils';
 import { AnalyticsEvent, trackAnalyticsEvent } from '~/main/analytics';
 import { getActiveMcpClient, getReadyActiveMcpConnectionContext, writeEventLogAndNotify } from '~/main/mcp/common';
+import { peekNextRequestId } from '~/main/mcp/request-id';
 import type { CommonMcpOptions, McpMessageEventWithoutBase } from '~/main/mcp/types';
 
-export const listTools = async (options: CommonMcpOptions & ListToolsRequest['params']) => {
+// Request options arrive over IPC, so drop the fields that hold functions or an AbortSignal: structured clone can't carry them.
+type IpcRequestOptions<T> = Omit<
+  T,
+  'signal' | 'onprogress' | 'onresumptiontoken' | 'requestSignal' | 'onRequestStreamEnd'
+>;
+
+// The list and read helpers send raw requests rather than calling listTools() and friends: in SDK v2 those fetch every
+// page when no cursor is given and serve results from the response cache, while the UI pages through lists itself and
+// should always see what the server returns.
+
+export const listTools = async (
+  options: CommonMcpOptions & ListToolsRequest['params'],
+  requestOptions?: IpcRequestOptions<RequestOptions>,
+) => {
   const { requestId, ...params } = options;
   const mcpClient = getActiveMcpClient(requestId);
   if (mcpClient) {
-    const tools = await mcpClient.listTools(params);
+    const tools = await mcpClient.request({ method: METHOD_LIST_TOOLS, params }, requestOptions);
     return tools;
   }
   return null;
 };
 
-export const callTool = async (options: CommonMcpOptions & CallToolRequest['params']) => {
+export const callTool = async (
+  options: CommonMcpOptions & CallToolRequest['params'],
+  requestOptions?: IpcRequestOptions<CallToolRequestOptions>,
+) => {
   const { requestId, ...params } = options;
   const mcpClient = getActiveMcpClient(requestId);
   if (mcpClient) {
-    const response = await mcpClient.callTool(params, CompatibilityCallToolResultSchema);
+    const response = await mcpClient.callTool(params, requestOptions);
     trackAnalyticsEvent(AnalyticsEvent.mcpToolCalled);
     return response.content;
   }
   return null;
 };
 
-export const listPrompts = async (options: CommonMcpOptions & ListPromptsRequest['params']) => {
+export const listPrompts = async (
+  options: CommonMcpOptions & ListPromptsRequest['params'],
+  requestOptions?: IpcRequestOptions<RequestOptions>,
+) => {
   const { requestId, ...params } = options;
   const mcpClient = getActiveMcpClient(requestId);
   if (mcpClient) {
-    const prompts = await mcpClient.listPrompts(params);
+    const prompts = await mcpClient.request({ method: METHOD_LIST_PROMPTS, params }, requestOptions);
     return prompts;
   }
   return null;
 };
 
-export const getPrompt = async (options: CommonMcpOptions & GetPromptRequest['params']) => {
+export const getPrompt = async (
+  options: CommonMcpOptions & GetPromptRequest['params'],
+  requestOptions?: IpcRequestOptions<RequestOptions>,
+) => {
   const { requestId, ...params } = options;
   const mcpClient = getActiveMcpClient(options.requestId);
   if (mcpClient) {
-    const prompt = await mcpClient.getPrompt(params);
+    const prompt = await mcpClient.getPrompt(params, requestOptions);
     trackAnalyticsEvent(AnalyticsEvent.mcpPromptCalled);
     return prompt;
   }
   return null;
 };
 
-export const listResources = async (options: CommonMcpOptions & ListResourcesRequest['params']) => {
+export const listResources = async (
+  options: CommonMcpOptions & ListResourcesRequest['params'],
+  requestOptions?: IpcRequestOptions<RequestOptions>,
+) => {
   const { requestId, ...params } = options;
   const mcpClient = getActiveMcpClient(options.requestId);
   if (mcpClient) {
-    const resources = await mcpClient.listResources(params);
+    const resources = await mcpClient.request({ method: METHOD_LIST_RESOURCES, params }, requestOptions);
     return resources;
   }
   return null;
 };
 
-export const listResourceTemplates = async (options: CommonMcpOptions & ListResourcesRequest['params']) => {
+export const listResourceTemplates = async (
+  options: CommonMcpOptions & ListResourcesRequest['params'],
+  requestOptions?: IpcRequestOptions<RequestOptions>,
+) => {
   const { requestId, ...params } = options;
   const mcpClient = getActiveMcpClient(requestId);
   if (mcpClient) {
-    const resourceTemplates = await mcpClient.listResourceTemplates(params);
+    const resourceTemplates = await mcpClient.request(
+      { method: METHOD_LIST_RESOURCE_TEMPLATES, params },
+      requestOptions,
+    );
     return resourceTemplates;
   }
   return null;
 };
 
-export const readResource = async (options: CommonMcpOptions & ReadResourceRequest['params']) => {
+export const readResource = async (
+  options: CommonMcpOptions & ReadResourceRequest['params'],
+  requestOptions?: IpcRequestOptions<RequestOptions>,
+) => {
   const { requestId, ...params } = options;
   const mcpClient = getActiveMcpClient(requestId);
   if (mcpClient) {
-    const resource = await mcpClient.readResource(params);
+    const resource = await mcpClient.request({ method: METHOD_READ_RESOURCE, params }, requestOptions);
     trackAnalyticsEvent(AnalyticsEvent.mcpResourceRead);
     return resource;
   }
@@ -97,6 +141,7 @@ export const subscribeResource = async (options: CommonMcpOptions & SubscribeReq
     return null;
   }
 
+  const jsonRpcId = peekNextRequestId(mcpClient);
   const result = await mcpClient.subscribeResource(params);
   // Subscribe resource do not have a formal response schema, so we log it manually
   const messageEvent: Omit<McpMessageEventWithoutBase, 'data'> & { data: {} } = {
@@ -104,8 +149,8 @@ export const subscribeResource = async (options: CommonMcpOptions & SubscribeReq
     method: METHOD_SUBSCRIBE_RESOURCE,
     data: {
       ...result,
-      // @ts-expect-error - workaround to add the json rpc request id to the logged data
-      id: mcpClient._requestMessageId - 1,
+      // add the json rpc request id to the logged data, so the response pairs with its request
+      id: jsonRpcId,
     },
     direction: 'INCOMING',
   };
@@ -121,6 +166,7 @@ export const unsubscribeResource = async (options: CommonMcpOptions & Unsubscrib
     return null;
   }
 
+  const jsonRpcId = peekNextRequestId(mcpClient);
   const result = await mcpClient.unsubscribeResource(params);
   // Unsubscribe resource do not have a formal response schema, so we log it manually
   const messageEvent: Omit<McpMessageEventWithoutBase, 'data'> & { data: {} } = {
@@ -128,8 +174,8 @@ export const unsubscribeResource = async (options: CommonMcpOptions & Unsubscrib
     method: METHOD_UNSUBSCRIBE_RESOURCE,
     data: {
       ...result,
-      // @ts-expect-error - workaround to add the json rpc request id to the logged data
-      id: mcpClient._requestMessageId - 1,
+      // add the json rpc request id to the logged data, so the response pairs with its request
+      id: jsonRpcId,
     },
     direction: 'INCOMING',
   };

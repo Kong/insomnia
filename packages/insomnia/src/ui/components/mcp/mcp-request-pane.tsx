@@ -174,11 +174,16 @@ export const McpRequestPane: FC<Props> = ({
     rjsfFormRef.current?.validate();
     try {
       if (selectedPrimitiveItem?.type === 'tools') {
-        await window.main.mcp.primitive.callTool({
-          name: selectedPrimitiveItem?.name || '',
-          arguments: mcpParams[primitiveId],
-          requestId: requestId,
-        });
+        await window.main.mcp.primitive.callTool(
+          {
+            name: selectedPrimitiveItem?.name || '',
+            arguments: mcpParams[primitiveId],
+            requestId: requestId,
+          },
+          {
+            toolDefinition: selectedPrimitiveItem,
+          },
+        );
       } else if (selectedPrimitiveItem?.type === 'resources') {
         await window.main.mcp.primitive.readResource({
           requestId,
