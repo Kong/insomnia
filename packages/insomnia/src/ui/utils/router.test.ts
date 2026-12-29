@@ -13,88 +13,60 @@ vi.mock('insomnia-data', async importOriginal => {
   };
 });
 
-vi.mock('~/ui/organization-utils', () => ({
-  getKonnectOrganizationEscapeRoute: vi.fn(),
-}));
-
 import { models, services } from 'insomnia-data';
 
 import { HAS_SEEN_ONBOARDING_KEY } from '~/common/constants';
-import { getKonnectOrganizationEscapeRoute } from '~/ui/organization-utils';
 
 import { getInitialEntry, getInitialRouteForOrganization } from './router';
 
-const ACCOUNT_ID = 'acct_1';
-const SESSION_ID = 'sess_1';
-const REAL_ORGANIZATION_ID = 'org_real_1';
-const KONNECT_ORGANIZATION_ID = models.organization.getKonnectOrganizationId(ACCOUNT_ID);
+const SCRATCHPAD_ROUTE = `/organization/${models.organization.SCRATCHPAD_ORGANIZATION_ID}/project/${models.project.SCRATCHPAD_PROJECT_ID}/workspace/${models.workspace.SCRATCHPAD_WORKSPACE_ID}/debug`;
 
-function stubLocalStorage(initial: Record<string, string> = {}) {
-  const store = new Map(Object.entries(initial));
-  const storage = {
-    getItem: (key: string) => store.get(key) ?? null,
-    setItem: (key: string, value: string) => void store.set(key, value),
-    removeItem: (key: string) => void store.delete(key),
-  };
-  // `getInitialEntry` reads some keys via bare `localStorage` and others via `window.localStorage` —
-  // both need to resolve to the same store.
-  vi.stubGlobal('localStorage', storage);
-  vi.stubGlobal('window', { localStorage: storage });
-  return store;
+function stubLocalStorage(initial: Record<string, string>) {
+  const storage = new Map(Object.entries(initial));
+  const localStorage = { getItem: (key: string) => storage.get(key) ?? null };
+  // `getInitialEntry` reads `window.localStorage`, `getInitialRouteForOrganization` the bare global.
+  vi.stubGlobal('localStorage', localStorage);
+  vi.stubGlobal('window', { localStorage });
 }
 
 describe('getInitialEntry', () => {
   beforeEach(() => {
-    vi.mocked(services.userSession.get).mockResolvedValue({ id: SESSION_ID, accountId: ACCOUNT_ID } as any);
+    vi.mocked(services.userSession.get).mockResolvedValue({ id: 'sess_1', accountId: 'acct_1' } as any);
     vi.mocked(services.project.list).mockResolvedValue([]);
-    vi.mocked(services.project.get).mockResolvedValue(undefined as any);
-    vi.mocked(getKonnectOrganizationEscapeRoute).mockReset();
-    stubLocalStorage({
-      [HAS_SEEN_ONBOARDING_KEY]: 'true',
-      [`${ACCOUNT_ID}:spaces`]: JSON.stringify([{ id: REAL_ORGANIZATION_ID, name: 'Real Org' }]),
-      lastVisitedOrganizationId: KONNECT_ORGANIZATION_ID,
-    });
+    stubLocalStorage({ [HAS_SEEN_ONBOARDING_KEY]: 'true' });
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it('escapes to a real organization when the last-visited Konnect organization is no longer visible', async () => {
-    vi.mocked(getKonnectOrganizationEscapeRoute).mockResolvedValue(`/organization/${REAL_ORGANIZATION_ID}`);
-
-    const entry = await getInitialEntry();
-
-    expect(getKonnectOrganizationEscapeRoute).toHaveBeenCalledWith(KONNECT_ORGANIZATION_ID);
-    expect(entry).toBe(`/organization/${REAL_ORGANIZATION_ID}`);
-    // Must not have tried to resolve a route *inside* the now-invisible organization.
-    expect(services.project.get).not.toHaveBeenCalled();
+  it('leaves picking the organization to the organization index route when signed in', async () => {
+    // Even without a cached organization list: the organization layout's middleware loads it.
+    expect(await getInitialEntry()).toBe('/organization');
   });
 
-  it('still restores the Konnect organization when it remains visible', async () => {
-    vi.mocked(getKonnectOrganizationEscapeRoute).mockResolvedValue(null);
+  it('shows the onboarding first', async () => {
+    stubLocalStorage({});
 
-    const entry = await getInitialEntry();
-
-    expect(getKonnectOrganizationEscapeRoute).toHaveBeenCalledWith(KONNECT_ORGANIZATION_ID);
-    expect(entry).toBe(`/organization/${KONNECT_ORGANIZATION_ID}/project`);
+    expect(await getInitialEntry()).toBe('/onboarding/');
   });
 
-  it('never consults the escape route for a real organization', async () => {
-    stubLocalStorage({
-      [HAS_SEEN_ONBOARDING_KEY]: 'true',
-      [`${ACCOUNT_ID}:spaces`]: JSON.stringify([{ id: REAL_ORGANIZATION_ID, name: 'Real Org' }]),
-      lastVisitedOrganizationId: REAL_ORGANIZATION_ID,
-    });
+  it('sends a signed-out user who signed in before to the login page', async () => {
+    vi.mocked(services.userSession.get).mockResolvedValue({ id: '', accountId: '' } as any);
+    stubLocalStorage({ [HAS_SEEN_ONBOARDING_KEY]: 'true', hasUserLoggedInBefore: 'true' });
 
-    const entry = await getInitialEntry();
+    expect(await getInitialEntry()).toBe('/auth/login');
+  });
 
-    expect(getKonnectOrganizationEscapeRoute).not.toHaveBeenCalled();
-    expect(entry).toBe(`/organization/${REAL_ORGANIZATION_ID}/project`);
+  it('opens the scratchpad for a user who never signed in', async () => {
+    vi.mocked(services.userSession.get).mockResolvedValue({ id: '', accountId: '' } as any);
+
+    expect(await getInitialEntry()).toBe(SCRATCHPAD_ROUTE);
   });
 });
 
 describe('getInitialRouteForOrganization', () => {
+  const REAL_ORGANIZATION_ID = 'org_real_1';
   const OTHER_ORGANIZATION_ID = 'org_other_1';
   const PROJECT_ID = 'proj_1';
 

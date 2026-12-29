@@ -26,7 +26,7 @@ export async function fetchOrganizationData(sessionId: string): Promise<Organiza
 }
 
 // Write-through helper: persists the organization triple to localStorage so the
-// non-React readers (`getInitialEntry`, various loaders, event-stream handlers, etc.)
+// non-React readers (various loaders, event-stream handlers, etc.)
 // keep working while the migration to TanStack Query is incremental.
 export function writeOrganizationDataToLocalStorage(accountId: string, data: OrganizationData) {
   invariant(accountId, 'Account ID is not defined');

@@ -72,8 +72,9 @@ async function reconcileKonnectAccess(hasEntitlement: boolean, konnectOrganizati
 }
 
 /**
- * Resolves Konnect access for the account. Awaited before hydration and again after signing in so
- * that render-time readers can stay synchronous; the two mutations that can flip it mid-session
+ * Resolves Konnect access for the account. Awaited once per session by the organization layout's
+ * middleware (`prepareAccount`), before any organization route renders, so that render-time
+ * readers can stay synchronous; the two mutations that can flip it mid-session
  * (disconnecting the PAT, resolving the migration conflict) pass `force`.
  *
  * Visibility is the entitlement OR local Konnect data from a previous version, which stays
@@ -83,9 +84,8 @@ async function reconcileKonnectAccess(hasEntitlement: boolean, konnectOrganizati
  * Deduped by `sessionId`, not `accountId`: signing in does not reload the renderer, so this
  * module-level guard otherwise survives a logout, and a fresh login into the *same* account keeps
  * the same accountId — which would silently skip the re-resolution. A new login always mints a new
- * session token even for the same account, so keying on `sessionId` still dedupes the normal case
- * (the startup call and the post-login loader's call share one session on a cold start) while
- * still re-resolving after a genuine logout/login cycle.
+ * session token even for the same account, so keying on `sessionId` dedupes within a session and
+ * still re-resolves after a genuine logout/login cycle.
  */
 export async function refreshKonnectAccess(
   sessionId: string,
