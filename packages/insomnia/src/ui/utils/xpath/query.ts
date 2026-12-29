@@ -18,18 +18,16 @@ export const queryXPath = (xml: string, query?: string) => {
   }
 
   return (selectedValues as Node[])
-    .filter(
-      sv => sv.nodeType === Node.ATTRIBUTE_NODE || sv.nodeType === Node.ELEMENT_NODE || sv.nodeType === Node.TEXT_NODE,
-    )
+    .filter(sv => xpath.isAttribute(sv) || xpath.isElement(sv) || xpath.isTextNode(sv))
     .map(selectedValue => {
       const outer = selectedValue.toString().trim();
-      if (selectedValue.nodeType === Node.ATTRIBUTE_NODE) {
+      if (xpath.isAttribute(selectedValue)) {
         return { outer, inner: selectedValue.nodeValue };
       }
-      if (selectedValue.nodeType === Node.ELEMENT_NODE) {
+      if (xpath.isElement(selectedValue)) {
         return { outer, inner: selectedValue.childNodes.toString() };
       }
-      if (selectedValue.nodeType === Node.TEXT_NODE) {
+      if (xpath.isTextNode(selectedValue)) {
         return { outer, inner: selectedValue.toString().trim() };
       }
       return { outer, inner: null };
