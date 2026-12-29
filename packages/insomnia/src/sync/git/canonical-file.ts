@@ -14,8 +14,10 @@ import { createNedbDatabase } from 'insomnia-data/node';
 import { parse } from 'yaml';
 
 import { InsomniaFileTypeValues } from '~/common/import-v5-parser';
-import { getInsomniaV5DataExport, tryImportV5Data } from '~/common/insomnia-v5';
+import { tryImportV5Data } from '~/common/insomnia-v5';
 import { hasSignificantChanges } from '~/common/significant-diff-detection';
+
+import { exportWorkspaceForGitSync, importGitSyncFile } from './git-sync-file';
 
 /**
  * Returns the content the Git Sync pipeline would write to disk after importing `content`,
@@ -26,7 +28,7 @@ export async function getCanonicalInsomniaFileContent(content: string): Promise<
     return null;
   }
 
-  const { data, error } = tryImportV5Data(content);
+  const { data, error } = importGitSyncFile(content);
   const workspace = data.find(models.workspace.isWorkspace);
   if (error || !workspace) {
     return null;
@@ -42,11 +44,7 @@ export async function getCanonicalInsomniaFileContent(content: string): Promise<
     await scratchDb.update(doc);
   }
 
-  const exportedContent = await getInsomniaV5DataExport({
-    workspaceId: workspace._id,
-    includePrivateEnvironments: false,
-    db: scratchDb,
-  });
+  const exportedContent = await exportWorkspaceForGitSync({ workspaceId: workspace._id, db: scratchDb });
 
   return exportedContent || null;
 }

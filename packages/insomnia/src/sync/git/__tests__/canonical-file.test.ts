@@ -8,13 +8,13 @@ import YAML from 'yaml';
 
 import { database as db } from '../../../common/database';
 import { migrateToLatestYaml } from '../../../common/insomnia-schema-migrations';
-import { getInsomniaV5DataExport, tryImportV5Data } from '../../../common/insomnia-v5';
 import {
   canonicalizeInsomniaFileContent,
   getCanonicalInsomniaFileContent,
   getInsomniaFileFormatIssue,
   isUndiscardableChange,
 } from '../canonical-file';
+import { exportWorkspaceForGitSync, importGitSyncFile } from '../git-sync-file';
 
 const FIXTURE_DIR = path.join(__dirname, '..', '..', '..', 'common', '__fixtures__', 'insomnia-v5-roundtrip');
 // Skip fixtures that are raw OpenAPI documents rather than Insomnia files
@@ -25,14 +25,14 @@ const insomniaFixtures = fs
 
 /** Runs `content` through the real pipeline: the RepoFileWatcher import (db.update per doc) followed by the export. */
 async function exportThroughDatabase(content: string) {
-  const { data, error } = tryImportV5Data(content);
+  const { data, error } = importGitSyncFile(content);
   expect(error).toBeUndefined();
   for (const doc of data) {
     await db.update(doc);
   }
   const workspace = data.find(models.workspace.isWorkspace);
   expect(workspace).toBeDefined();
-  return getInsomniaV5DataExport({ workspaceId: workspace!._id, includePrivateEnvironments: false });
+  return exportWorkspaceForGitSync({ workspaceId: workspace!._id });
 }
 
 const buildCollection = (folders: { id: string; name: string; created: number }[]) => `type: collection.insomnia.rest/5.0
@@ -179,6 +179,30 @@ routes:
   });
 
   describe('getCanonicalInsomniaFileContent', () => {
+    // INS-4698: Git Sync files never carry the cookie jar, so a file from an older version that has one
+    // is rewritten without it.
+    it('drops the cookie jar, and flags a file that still has one', async () => {
+      const exported = await exportThroughDatabase(reorderedCollection);
+      const withCookie = `${exported}cookieJar:
+  name: Default Jar
+  meta:
+    id: jar_test
+    created: 1000
+    modified: 1000
+  cookies:
+    - key: session
+      value: committed-token
+      domain: example.com
+      path: /
+      id: cookie_session
+`;
+
+      expect(reorderedCollection).toContain('cookieJar:');
+      expect(exported).not.toContain('cookieJar');
+      expect(await getCanonicalInsomniaFileContent(withCookie)).toBe(exported);
+      expect(await getInsomniaFileFormatIssue(withCookie)).toBe('non-canonical');
+    });
+
     it.each(insomniaFixtures)(
       'matches the real import/export pipeline for %s',
       async fixture => {
