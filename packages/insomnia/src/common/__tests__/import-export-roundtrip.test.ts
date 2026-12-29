@@ -7,6 +7,7 @@ import { parse } from 'yaml';
 
 // eslint-disable-next-line no-restricted-imports
 import { resetV4Counter } from '../../../../insomnia-data/__mocks__/uuid';
+import { getCanonicalInsomniaFileContent, getInsomniaFileFormatIssue } from '../../sync/git/canonical-file';
 import * as importUtil from '../import';
 import { getInsomniaV5DataExport } from '../insomnia-v5';
 
@@ -75,6 +76,63 @@ const importThenExport = async (contentStr: string): Promise<string[]> => {
     ),
   );
 };
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+const getMetaId = (value: unknown): string | undefined =>
+  isPlainObject(value) && isPlainObject(value.meta) && typeof value.meta.id === 'string' ? value.meta.id : undefined;
+
+// `spec.contents` is a user-owned OpenAPI document, not Insomnia's own file format
+const UNTRACKED_PATHS = new Set(['spec.contents']);
+
+// Paths (array indexes collapsed to `[]`) that `canonical` has but the matching node of `original` lacks.
+// Array items are paired by `meta.id` where they have one, so entities are compared with themselves.
+const findAddedPaths = (original: unknown, canonical: unknown, at = ''): string[] => {
+  if (UNTRACKED_PATHS.has(at)) {
+    return [];
+  }
+  if (Array.isArray(original) && Array.isArray(canonical)) {
+    const originalById = new Map(original.map(item => [getMetaId(item), item]));
+    return canonical.flatMap((item, index) => {
+      const id = getMetaId(item);
+      return findAddedPaths(id ? originalById.get(id) : original[index], item, `${at}[]`);
+    });
+  }
+  if (isPlainObject(original) && isPlainObject(canonical)) {
+    return Object.keys(canonical).flatMap(key => {
+      const keyPath = at ? `${at}.${key}` : key;
+      return key in original ? findAddedPaths(original[key], canonical[key], keyPath) : [keyPath];
+    });
+  }
+  return [];
+};
+
+// Raw OpenAPI documents (e.g. security.yaml) are not Insomnia files, so Git Sync never replays them
+const insomniaFixtures = fixtures.filter(f =>
+  /^type: \S*insomnia\S*\n/.test(fs.readFileSync(path.join(FIXTURE_DIR, f), 'utf8')),
+);
+
+describe('Git Sync leaves files the user never touched unchanged', () => {
+  // The watcher imports a file into the DB and exports it straight back.
+  // A property the file never had must not appear, or every untouched file shows as modified
+  // Comparing two of our own exports cannot catch that: both carry the new property.
+  it.each(insomniaFixtures)('%s: the replay adds no property the source file lacks', async fixture => {
+    const original = fs.readFileSync(path.join(FIXTURE_DIR, fixture), 'utf8');
+    const canonical = await getCanonicalInsomniaFileContent(original);
+    expect(canonical).not.toBeNull();
+
+    const added = [...new Set(findAddedPaths(parse(original), parse(canonical!)))];
+    expect(added, `${fixture}: export wrote properties the source never had`).toEqual([]);
+  });
+
+  it.each(insomniaFixtures)('%s: a file Insomnia wrote is not rewritten by the next replay', async fixture => {
+    const original = fs.readFileSync(path.join(FIXTURE_DIR, fixture), 'utf8');
+    const canonical = await getCanonicalInsomniaFileContent(original);
+    expect(canonical).not.toBeNull();
+
+    expect(await getInsomniaFileFormatIssue(canonical)).toBeNull();
+  });
+});
 
 describe('import/export round-trip is deterministic on real exports', () => {
   it.each(fixtures)('%s reaches a stable fixed point after a second round-trip', async fixture => {
