@@ -1,77 +1,12 @@
-import { models, services } from 'insomnia-data';
-import type { LoaderFunctionArgs } from 'react-router';
-import { href, redirect, useParams } from 'react-router';
+import { href, useParams } from 'react-router';
 
 import { organizationDataQuery } from '~/common/app-data';
-import { getProjectsWithGitRepositories } from '~/common/project';
-import { invariant } from '~/common/utils/invariant';
 import { ErrorBoundary } from '~/ui/components/error-boundary';
-import { MissingEntityRedirect } from '~/ui/components/missing-entity-redirect';
+import { DelayedLoadingIndicator, MissingEntityRedirect } from '~/ui/components/missing-entity-redirect';
 import { NoProjectView } from '~/ui/components/panes/no-project-view';
+import { organizationProjectSyncQuery } from '~/ui/hooks/data/use-project-sync';
 import { useOrganizationStorageRule } from '~/ui/hooks/use-organization-storage-rule';
-import { useDBQuery } from '~/ui/hooks/use-query';
-
-const shouldAutoCreateInitialProject = async ({ accountId }: { accountId: string | null | undefined }) => {
-  if (!accountId) {
-    return false;
-  }
-
-  const firstAccountLandingKey = `firstAccountLandingHandled:${accountId}`;
-  const legacyFirstPersonalOrgLandingKey = `firstPersonalOrgLandingHandled:${accountId}`;
-
-  return (
-    !window.localStorage.getItem(firstAccountLandingKey) &&
-    !window.localStorage.getItem(legacyFirstPersonalOrgLandingKey)
-  );
-};
-
-export async function clientLoader({ params }: LoaderFunctionArgs) {
-  const { organizationId } = params;
-  invariant(organizationId, 'Organization ID is required');
-
-  // Signed in: the organization layout's middleware sends a signed-out user to the login page.
-  const { accountId } = await services.userSession.get();
-
-  // Deliberately reads the database rather than the organization data cache: this route is where
-  // the app lands right after deleting the last project, before the cache has heard about it.
-  const organizationProjects = await getProjectsWithGitRepositories({ organizationId });
-  const projects = models.project.sortProjects(organizationProjects);
-  // If there are projects in the organization and no project is selected, redirect to the first project
-  if (projects.length > 0) {
-    return redirect(`/organization/${organizationId}/project/${projects[0]._id}`);
-  }
-
-  let isFirstAccountLanding = false;
-
-  try {
-    isFirstAccountLanding = await shouldAutoCreateInitialProject({ accountId });
-  } catch (error) {
-    console.warn('[project] Failed to evaluate first account landing state', error);
-  }
-
-  if (isFirstAccountLanding) {
-    try {
-      const project = await services.project.create({
-        name: 'Drafts',
-        parentId: organizationId,
-      });
-
-      await services.workspace.create({
-        name: 'My first collection',
-        scope: 'collection',
-        parentId: project._id,
-      });
-
-      return redirect(`/organization/${organizationId}/project/${project._id}?isExpanded=true`);
-    } catch (error) {
-      console.warn('[project] Failed to auto-create initial local project', error);
-    }
-  }
-
-  // Reaching here means the organization has no projects and none was auto-created, so there is
-  // nothing to hand the component — it renders the same empty view either way.
-  return null;
-}
+import { useDBQuery, useServerQuery } from '~/ui/hooks/use-query';
 
 /**
  * Default pane when no project is selected — typically an organization with no projects at all.
@@ -79,12 +14,18 @@ export async function clientLoader({ params }: LoaderFunctionArgs) {
  * `organization.$organizationId.project` layout, which stays mounted when the first project
  * appears and this route hands over to `project.$projectId`.
  *
- * Leaves once the cached organization data has projects: the startup sync pulling the projects of
- * the organization, or a `TeamProjectChanged` event syncing in a project created elsewhere. Both
- * run in the background and their results only arrive through `db.changes`. It leaves through
- * `MissingEntityRedirect`, whose re-read confirms the projects first: a cache that still holds a
- * just-deleted last project turns empty and shows the form instead of bouncing back to it. The
- * target is `/organization/:organizationId`, which picks the project like every other landing.
+ * The organization landing waits for the project sync of an organization with no local projects
+ * (`syncProjectsIfOrganizationIsEmpty`), so this view is usually reached once it is done. When the
+ * view is opened while the first sync of the session still runs, it waits for it before deciding:
+ * the sync may bring projects in, or create the "Drafts" project of the account's first landing.
+ *
+ * Leaves once the cached organization data has projects: the project sync, or a
+ * `TeamProjectChanged` event syncing in a project created elsewhere. Both run in the background and
+ * their results only arrive through `db.changes`. It leaves through `MissingEntityRedirect`, whose
+ * re-read confirms the projects first: a cache that still holds a just-deleted last project turns
+ * empty and shows the form instead of bouncing back to it. The target is the "Drafts" project when
+ * the sync just created it, otherwise `/organization/:organizationId`, which picks the project like
+ * every other landing.
  */
 const Component = () => {
   const { organizationId } = useParams() as {
@@ -92,15 +33,23 @@ const Component = () => {
   };
 
   const storageRules = useOrganizationStorageRule(organizationId);
+  const { data: projectSync, isPending: isSyncing } = useServerQuery(organizationProjectSyncQuery(organizationId));
   const { data: organizationData } = useDBQuery(organizationDataQuery(organizationId));
+
+  const getLandingRoute = ({ projects }: { projects: { _id: string }[] }) => {
+    const initialProjectId = projectSync?.initialProjectId;
+    if (initialProjectId && projects.some(project => project._id === initialProjectId)) {
+      return `${href('/organization/:organizationId/project/:projectId', { organizationId, projectId: initialProjectId })}?isExpanded=true`;
+    }
+    return href('/organization/:organizationId', { organizationId });
+  };
 
   return (
     <ErrorBoundary>
-      {organizationData && organizationData.projects.length > 0 ? (
-        <MissingEntityRedirect
-          queryOptions={organizationDataQuery(organizationId)}
-          getRedirectTo={() => href('/organization/:organizationId', { organizationId })}
-        />
+      {isSyncing || !organizationData ? (
+        <DelayedLoadingIndicator />
+      ) : organizationData.projects.length > 0 ? (
+        <MissingEntityRedirect queryOptions={organizationDataQuery(organizationId)} getRedirectTo={getLandingRoute} />
       ) : (
         <NoProjectView storageRules={storageRules} />
       )}
