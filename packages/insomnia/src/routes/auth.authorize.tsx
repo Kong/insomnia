@@ -9,6 +9,8 @@ import { getVaultKeyFromStorage } from '~/common/utils/vault';
 import { AnalyticsEvent } from '~/ui/analytics';
 import { getLoginUrl, submitAuthCode } from '~/ui/auth-session-provider.client';
 import { Icon } from '~/ui/components/icon';
+import { serverQueryClient } from '~/ui/context/app/server-data-context';
+import { accountServerDataQuery } from '~/ui/hooks/use-account-server-data';
 import { createFetcherSubmitHook } from '~/ui/utils/router';
 import { validateVaultKey } from '~/ui/vault-key.client';
 
@@ -58,6 +60,16 @@ export async function clientAction({ request }: Route.ClientActionArgs) {
     }
   } catch (err) {
     console.error(err);
+  }
+
+  // `/organization` lands with the cached organization list, which here dates from an earlier
+  // session and may still hold organizations the account has since left. Signing in already waits
+  // on the network, so refresh it first.
+  // Always a real fetch: the query is stale as soon as it is loaded.
+  try {
+    await serverQueryClient.fetchQuery(accountServerDataQuery(accountId, sessionId));
+  } catch (error) {
+    console.log('[organization] Failed to load Organizations', error);
   }
 
   return redirect('/organization');

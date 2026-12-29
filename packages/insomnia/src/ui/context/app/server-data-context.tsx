@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import React, { createContext, type PropsWithChildren, useContext, useState } from 'react';
+import React, { createContext, type PropsWithChildren, useContext } from 'react';
 
 // Cache client dedicated to server-backed (network) queries. Unlike AppDataCacheProvider, which
 // db.changes keeps up to date, this cache is refreshed by explicit invalidation (SSE handlers and
@@ -18,13 +18,15 @@ const createServerDataQueryClient = () =>
     },
   });
 
+// Module-level singleton so non-React code (route middleware and actions) shares the cache with
+// the hooks, e.g. `serverQueryClient.ensureQueryData(...)`.
+export const serverQueryClient = createServerDataQueryClient();
+
 const ServerDataQueryClientContext = createContext<QueryClient | null>(null);
 
 export const ServerDataCacheProvider = ({ children }: PropsWithChildren) => {
-  const [queryClient] = useState(createServerDataQueryClient);
-
   return (
-    <ServerDataQueryClientContext.Provider value={queryClient}>
+    <ServerDataQueryClientContext.Provider value={serverQueryClient}>
       {/*
         Server-data queries bind to this client explicitly via useServerQuery (which resolves
         useServerDataQueryClient internally), so this provider's context is intentionally shadowed
@@ -33,7 +35,7 @@ export const ServerDataCacheProvider = ({ children }: PropsWithChildren) => {
         focus/reconnect refetch and paused-mutation resume for any future finite-staleTime query —
         which is the documented alternative to calling the undocumented client.mount() ourselves.
       */}
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      <QueryClientProvider client={serverQueryClient}>{children}</QueryClientProvider>
     </ServerDataQueryClientContext.Provider>
   );
 };

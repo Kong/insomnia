@@ -10,9 +10,7 @@ export interface OrganizationData {
 }
 
 // Fetches the organization triple (organizations / user / current plan) from the
-// cloud API in parallel. Shared by both the TanStack query (the source of truth for
-// React consumers) and `syncOrganizations` (the localStorage write path still used by
-// the non-React readers). Throws if any of the three fail their invariant.
+// cloud API in parallel. Throws if any of the three fail their invariant.
 export async function fetchOrganizationData(sessionId: string): Promise<OrganizationData> {
   const [organizations, user, currentPlan] = await Promise.all([
     services.organization.list(),
@@ -51,14 +49,4 @@ export function readOrganizationDataFromLocalStorage(accountId: string): Organiz
     user: userRaw ? (JSON.parse(userRaw) as User) : undefined,
     currentPlan: currentPlanRaw ? (JSON.parse(currentPlanRaw) as CurrentPlan) : undefined,
   };
-}
-
-// This is reusable action/loader implementations.
-export async function syncOrganizations(sessionId: string, accountId: string) {
-  try {
-    const data = await fetchOrganizationData(sessionId);
-    writeOrganizationDataToLocalStorage(accountId, data);
-  } catch (error) {
-    console.log('[organization] Failed to load Organizations', error);
-  }
 }

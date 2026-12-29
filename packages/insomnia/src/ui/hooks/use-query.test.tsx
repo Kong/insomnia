@@ -5,7 +5,7 @@ import React, { act, type FC } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ServerDataCacheProvider } from '~/ui/context/app/server-data-context';
+import { ServerDataCacheProvider, serverQueryClient } from '~/ui/context/app/server-data-context';
 import { useServerQuery } from '~/ui/hooks/use-query';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -26,6 +26,8 @@ describe('useServerQuery', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    // The provider shares a module-level client, so drop this test's cache entries before the next.
+    serverQueryClient.clear();
   });
 
   const renderConsumers = async (queryFn: () => Promise<string>, initialData?: string) => {

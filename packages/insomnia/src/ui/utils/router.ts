@@ -9,7 +9,6 @@ import { CURRENT_MIGRATION_VERSION } from '~/sync/git/git-migration-version';
 import { getKonnectOrganizationEscapeRoute } from '~/ui/organization-utils';
 
 export const enum AsyncTask {
-  MigrateProjects,
   SyncProjects,
 }
 
@@ -158,7 +157,7 @@ export const getInitialEntry = async () => {
         pathname: escapeRoute ?? (await getInitialRouteForOrganization({ organizationId, navigateToWorkspace: true })),
         state: {
           // async task need to execute when first entry
-          asyncTaskList: [AsyncTask.MigrateProjects, AsyncTask.SyncProjects],
+          asyncTaskList: [AsyncTask.SyncProjects],
         },
       };
     }

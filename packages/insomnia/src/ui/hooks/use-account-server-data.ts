@@ -1,3 +1,4 @@
+import { queryOptions } from '@tanstack/react-query';
 import type { CurrentPlan, Organization, User } from 'insomnia-api';
 import { useCallback } from 'react';
 
@@ -16,6 +17,31 @@ import { useKonnectOrganization } from '~/ui/organization-utils';
 export const accountServerDataKey = (accountId: string) => ['account-server-data', accountId] as const;
 
 const ACCOUNT_DATA_STALE_TIME_MS = 5 * 60 * 1000;
+
+/**
+ * Shared by the hooks below and non-React callers (the organization middleware, the authorize
+ * action: `serverQueryClient.ensureQueryData(...)` / `fetchQuery(...)`), so both read and refresh one
+ * cache. localStorage is its persistence layer: it seeds the query when there is a persisted
+ * organization list (cache first, so landing never waits for the network then), and every fetch
+ * writes back to it for the remaining non-React readers. Without a persisted list there is no seed,
+ * so the first read fetches.
+ */
+export const accountServerDataQuery = (accountId: string, sessionId: string) =>
+  queryOptions({
+    queryKey: accountServerDataKey(accountId),
+    queryFn: async () => {
+      const result = await fetchOrganizationData(sessionId);
+      writeOrganizationDataToLocalStorage(accountId, result);
+      return result;
+    },
+    initialData: () => {
+      const persisted = readOrganizationDataFromLocalStorage(accountId);
+      return persisted.organizations.length ? persisted : undefined;
+    },
+    // The seed is treated as stale so the first hook mount (and the authorize action) still fetch.
+    initialDataUpdatedAt: 0,
+    staleTime: ACCOUNT_DATA_STALE_TIME_MS,
+  });
 
 const loggedOutData: OrganizationData = { organizations: [], user: undefined, currentPlan: undefined };
 
@@ -46,19 +72,10 @@ function useAccountServerData<TData>(select: (data: OrganizationData) => TData):
   const isLoggedIn = !!sessionId;
 
   const { data } = useServerQuery({
-    queryKey: accountServerDataKey(accountId),
-    queryFn: async () => {
-      const result = await fetchOrganizationData(sessionId);
-      writeOrganizationDataToLocalStorage(accountId, result);
-      return result;
-    },
-    // Seed from localStorage for an instant first paint (matching the old loader, which read
-    // localStorage synchronously). When logged out we intentionally keep `user`/`currentPlan`
-    // undefined so consumers can distinguish "no user".
-    initialData: () => (isLoggedIn ? readOrganizationDataFromLocalStorage(accountId) : loggedOutData),
-    // The localStorage seed is treated as stale so the first mount still refetches.
-    initialDataUpdatedAt: 0,
-    staleTime: ACCOUNT_DATA_STALE_TIME_MS,
+    ...accountServerDataQuery(accountId, sessionId),
+    // When logged out we intentionally keep `user`/`currentPlan` undefined so consumers can
+    // distinguish "no user".
+    ...(isLoggedIn ? {} : { initialData: loggedOutData }),
     enabled: isLoggedIn,
     select,
   });
