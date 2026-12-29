@@ -1,0 +1,45 @@
+{
+  "case": "encoding/gzip",
+  "facts": {
+    "request": {
+      "method": "GET",
+      "url": "http://127.0.0.1:{port}/gzip"
+    },
+    "response": {
+      "body": {
+        "bytes": 1224,
+        "preview": "{\"ok\":true,\"payload\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "sha256": "ed29aabe22b447d1217dc277d756bbd9e2a6f67c14695107db80acd77befaf77"
+      },
+      "bytesContent": 1224,
+      "bytesRead": 53,
+      "bytesReadLessThanContent": true,
+      "headerResults": [
+        {
+          "code": 200,
+          "headerNames": [
+            "content-encoding",
+            "content-length",
+            "content-type"
+          ],
+          "reason": "OK",
+          "version": "HTTP/1.1"
+        }
+      ]
+    },
+    "server": {
+      "acceptEncoding": null,
+      "hits": 1
+    },
+    "timeline": {
+      "hasHiddenMarker": false,
+      "names": [
+        "Text",
+        "HeaderOut",
+        "Text",
+        "HeaderIn",
+        "Text"
+      ]
+    }
+  }
+}

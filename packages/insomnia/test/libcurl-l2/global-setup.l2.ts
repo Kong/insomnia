@@ -1,3 +1,4 @@
+import { hasModeConflict } from './helpers/mode';
 import { cleanupDataPath, preflight } from './helpers/runtime';
 
 // Runs once in vitest's main process, before any worker starts.
@@ -8,6 +9,16 @@ import { cleanupDataPath, preflight } from './helpers/runtime';
 // L2 here" contract. The main process is not sandboxed, so exiting here is the only way to make
 // that exit code observable by the shell and by CI.
 export default function setup(): (() => void) | void {
+  // Fail before doing any work: one mode writes missing baselines, the other fails when a platform
+  // has none. A run that asks for both has no correct behaviour.
+  if (hasModeConflict()) {
+    console.error(
+      '[L2 preflight] L2_AUTHOR=1 and L2_REQUIRE_BASELINE=1 are mutually exclusive: ' +
+        'authoring records missing baselines, enforcement fails when they are missing. Pick one.',
+    );
+    process.exit(4);
+  }
+
   try {
     preflight();
   } catch (error) {

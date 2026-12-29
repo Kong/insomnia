@@ -1,0 +1,45 @@
+{
+  "case": "core/get-echo",
+  "facts": {
+    "request": {
+      "method": "GET",
+      "url": "http://127.0.0.1:{port}/echo"
+    },
+    "response": {
+      "body": {
+        "bytes": 29,
+        "preview": "{\"ok\":true,\"from\":\"loopback\"}",
+        "sha256": "20c9bade24d4e2553dd25054799233471dadee0cac269b3214ef63a3abb2c9fe"
+      },
+      "bytesContent": 29,
+      "bytesRead": 29,
+      "effectiveUrl": "http://127.0.0.1:{port}/echo",
+      "headerResults": [
+        {
+          "code": 200,
+          "headerNames": [
+            "content-length",
+            "content-type"
+          ],
+          "reason": "OK",
+          "version": "HTTP/1.1"
+        }
+      ]
+    },
+    "server": {
+      "hits": 1,
+      "method": "GET",
+      "path": "/echo"
+    },
+    "timeline": {
+      "hasHiddenMarker": false,
+      "names": [
+        "Text",
+        "HeaderOut",
+        "Text",
+        "HeaderIn",
+        "Text"
+      ]
+    }
+  }
+}

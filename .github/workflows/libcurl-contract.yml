@@ -1,0 +1,222 @@
+name: libcurl contract
+
+on:
+  merge_group:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options:
+          - enforce
+          - author
+        default: enforce
+      platforms:
+        type: string
+        description: 'author only: comma-separated platform list; every platform must be one without a baseline yet'
+  push:
+    branches:
+      - develop
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+# Snapshot-based behaviour contract for the bundled libcurl (see
+# packages/insomnia/test/libcurl-l2/README.md).
+#
+# `gate` compares the current binary against the committed baselines on every platform we have a
+# baseline for, and fails when one is missing (`L2_REQUIRE_BASELINE=1`) so an unrecorded platform
+# cannot become a permanent blind spot.
+#
+# `author` only runs on a manual dispatch. It writes the snapshots the platform is missing and
+# uploads them as an artifact; a human merges and commits them after review. Authoring is a separate
+# job because it writes files, and a gate that writes is not a gate.
+jobs:
+  gate:
+    if: github.event_name != 'workflow_dispatch' || inputs.mode == 'enforce'
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # `platform` is the value the suite uses for __snapshots__/<platform>; it must match
+        # `${process.platform}-${process.arch}` on the runner. macOS is in the matrix so the
+        # committed darwin baseline is actually re-checked somewhere other than a laptop.
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x64
+          - os: windows-latest
+            platform: win32-x64
+          # `macos-latest` currently maps to arm64. The baseline directory is `<os>-<arch>`, so if
+          # that mapping ever becomes x64 the platform name changes to `darwin-x64` and the gate fails
+          # explicitly ("no baseline for darwin-x64", via `L2_REQUIRE_BASELINE=1`) instead of silently
+          # comparing against the wrong baseline — the matrix and a new baseline then change together.
+          - os: macos-latest
+            platform: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@bf7454d06d71f1098171f2acdf0cd4708d7b5920 # v2.20.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@kong'
+
+      - name: Install packages
+        run: npm ci
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+
+      # `ELECTRON_RUN_AS_NODE=1` is set by the npm script through cross-env, so it applies to the
+      # electron process itself (no window, no display needed — do not add xvfb).
+      - name: L2 contract (${{ matrix.platform }})
+        run: npm run test:l2 -w insomnia
+        env:
+          # Set explicitly: `shouldSkip()` treats a CI run without a baseline as a skip, so the gate must
+          # not depend on Actions exporting CI on its own.
+          CI: '1'
+          L2_REQUIRE_BASELINE: '1'
+
+      # A gate run must not produce files: without `L2_AUTHOR=1`, `expectSnapshot()` refuses to write
+      # a missing snapshot, and this catches any future change that starts writing (a rewritten
+      # baseline is not a passing gate).
+      - name: No snapshot writes during a gate run
+        shell: bash
+        run: |
+          git diff --exit-code -- packages/insomnia/test/libcurl-l2/__snapshots__
+          test -z "$(git status --porcelain --untracked-files=all -- packages/insomnia/test/libcurl-l2/__snapshots__)"
+
+  author:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'author'
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x64
+          - os: windows-latest
+            platform: win32-x64
+          # Same mapping as the gate matrix above: `macos-latest` is arm64, and a change fails explicitly.
+          - os: macos-latest
+            platform: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@bf7454d06d71f1098171f2acdf0cd4708d7b5920 # v2.20.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: package-lock.json
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@kong'
+
+      # A mistyped platform (`linux-64x`) matches no matrix entry, so every platform-level step below
+      # would be skipped and the job would go green without uploading anything.
+      - name: Validate the platform list
+        shell: bash
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          if [ -z "$PLATFORMS" ]; then
+            echo "::error::platforms is empty (allowed: linux-x64, win32-x64, darwin-arm64)"
+            exit 1
+          fi
+          if [[ "$PLATFORMS" =~ [[:space:]] ]]; then
+            echo "::error::platforms must not contain whitespace (e.g. linux-x64,win32-x64,darwin-arm64)"
+            exit 1
+          fi
+          if [[ "$PLATFORMS" =~ (^|,)(,|$) ]]; then
+            echo "::error::platforms must not contain empty entries (e.g. linux-x64,win32-x64)"
+            exit 1
+          fi
+          for platform in ${PLATFORMS//,/ }; do
+            case "$platform" in
+              linux-x64 | win32-x64 | darwin-arm64) ;;
+              *)
+                echo "::error::unknown platform '$platform' (allowed: linux-x64, win32-x64, darwin-arm64)"
+                exit 1
+                ;;
+            esac
+          done
+
+      - name: Install packages
+        if: contains(format(',{0},', inputs.platforms), format(',{0},', matrix.platform))
+        run: npm ci
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+
+      # No L2_REQUIRE_BASELINE here: the whole point is that the baseline is about to be created.
+      - name: Author snapshots (${{ matrix.platform }})
+        if: contains(format(',{0},', inputs.platforms), format(',{0},', matrix.platform))
+        run: npm run test:l2:author -w insomnia
+
+      # Three checks, and all three matter:
+      # 1. the run may only *add* files: `L2_AUTHOR=1` never touches an existing snapshot, so any
+      #    modification means a committed baseline disagrees with the binary — a finding, not
+      #    something to upload and merge;
+      # 2. there must be at least one new file. The upload paths below exist in the tree whether or
+      #    not anything was authored, so without this an author run on an already-recorded platform
+      #    would be a green job that uploads the committed files — indistinguishable from success;
+      # 3. the listing above is printed either way, so a failing run says exactly what appeared.
+      - name: Only additions are allowed, and there is one
+        if: contains(format(',{0},', inputs.platforms), format(',{0},', matrix.platform))
+        shell: bash
+        run: |
+          git status --porcelain --untracked-files=all -- packages/insomnia/test/libcurl-l2/__snapshots__
+          if git diff --name-only -- packages/insomnia/test/libcurl-l2/__snapshots__ | grep .; then
+            echo "::error::author runs may only add snapshots, not modify existing ones"
+            exit 1
+          fi
+          test -n "$(git ls-files --others --exclude-standard -- packages/insomnia/test/libcurl-l2/__snapshots__)"
+
+      - name: Upload snapshots (${{ matrix.platform }})
+        if: contains(format(',{0},', inputs.platforms), format(',{0},', matrix.platform))
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: l2-snapshots-${{ matrix.platform }}
+          if-no-files-found: error
+          retention-days: 7
+          # The artifact root is the deepest directory these paths share, which is
+          # packages/insomnia/test/libcurl-l2/__snapshots__/: its contents are `meta/<platform>.json` and
+          # `cases/<platform>/…`, so it merges with `rsync -a <artifact>/ …/__snapshots__/` unchanged.
+          path: |
+            packages/insomnia/test/libcurl-l2/__snapshots__/meta/${{ matrix.platform }}.json
+            packages/insomnia/test/libcurl-l2/__snapshots__/cases/${{ matrix.platform }}
