@@ -4,7 +4,7 @@ import path from 'node:path';
 import { expect, it } from 'vitest';
 
 import { isAuthorMode, isRequireBaseline } from './helpers/mode';
-import { assertRegistered, CASES } from './helpers/registry';
+import { assertRegistered, CASES, casesForPlatform, isPlatformSkipped } from './helpers/registry';
 import { caseSnapshotDir, hasPlatformBaseline, platformDir, shouldSkip } from './helpers/snapshot';
 
 // Guards the registry against the snapshot tree, in both directions:
@@ -83,9 +83,19 @@ it.skipIf(skip)('has no orphan snapshots', () => {
 // whenever `manifest.l2.ts` happens to run before the cases that write the missing files.
 it.skipIf(skip || skipTreeChecks || !hasPlatformBaseline())('has a snapshot for every registered case', () => {
   const recorded = listCaseIds();
-  const missing = CASES.filter(caseId => !recorded.includes(caseId));
+  // `casesForPlatform` drops the ids this platform cannot run (`PLATFORM_SKIPS`), and the cases skip
+  // themselves through the same `isPlatformSkipped`, so "no snapshot here" is correct for them.
+  const missing = casesForPlatform(platformDir()).filter(caseId => !recorded.includes(caseId));
 
   expect(missing, `registered cases without a snapshot: ${missing.join(', ')}`).toEqual([]);
+});
+
+it.skipIf(skip || skipTreeChecks)('does not keep snapshots for cases skipped on this platform', () => {
+  // The mirror image: a case excluded for this platform must not leave a snapshot behind, otherwise the
+  // tree claims behaviour was recorded where the case never runs.
+  const stale = listCaseIds().filter(caseId => isPlatformSkipped(caseId, platformDir()));
+
+  expect(stale, `snapshots for cases excluded on ${platformDir()}: ${stale.join(', ')}`).toEqual([]);
 });
 
 it.skipIf(skipTreeChecks)('does not have case snapshots without a platform baseline', () => {

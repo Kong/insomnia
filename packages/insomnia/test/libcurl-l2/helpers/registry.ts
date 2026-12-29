@@ -22,7 +22,39 @@ export const CASES: readonly string[] = [
   'encoding/br-truncated',
   'error/max-redirects',
   'error/oversized-response-header',
+  'tls/untrusted-rejected',
+  'tls/validation-disabled',
+  'tls/custom-ca',
+  'tls/cn-only-server-cert',
+  'tls/client-cert-pem',
+  'tls/client-cert-missing',
+  'version/http-1-0',
+  'version/http-2-alpn',
+  'version/http-2-fallback',
+  'version/http-2-prior-knowledge',
+  'version/http-2-prior-knowledge-mismatch',
+  'version/http-3',
+  'socket/unix',
 ];
+
+// Cases that cannot run on a platform at all. Keyed by `process.platform` (not `<os>-<arch>`), because
+// the limitation is the OS, not the architecture: Windows has no AF_UNIX file sockets on x64 or arm64
+// alike. Data rather than an inline `skipIf`, because a skipped case produces no snapshot: the test
+// side, the manifest and the recorded tree all have to agree on the same list.
+export const PLATFORM_SKIPS: Readonly<Record<string, readonly string[]>> = {
+  win32: ['socket/unix'],
+};
+
+const platformFamily = (platform: string) => platform.split('-')[0];
+
+export const isPlatformSkipped = (caseId: string, platform = `${process.platform}-${process.arch}`): boolean => {
+  const skipped = PLATFORM_SKIPS[platform] ?? PLATFORM_SKIPS[platformFamily(platform)] ?? [];
+
+  return skipped.includes(caseId);
+};
+
+export const casesForPlatform = (platform: string): readonly string[] =>
+  CASES.filter(caseId => !isPlatformSkipped(caseId, platform));
 
 // Lowercase kebab, `/` as the group separator. Uppercase is rejected because macOS filesystems are
 // case-insensitive (two ids could collide into one file), spaces because they are awkward in

@@ -1,0 +1,22 @@
+{
+  "case": "tls/untrusted-rejected",
+  "facts": {
+    "client": {
+      "codes": [
+        0
+      ],
+      "error": "Error: SSL peer certificate or SSH remote key was not OK",
+      "statusMessage": "Error",
+      "versions": [
+        ""
+      ]
+    },
+    "server": {
+      "alpn": null,
+      "handshakeErrors": 1,
+      "httpHits": 0,
+      "peerCertCN": null,
+      "tlsProtocol": null
+    }
+  }
+}

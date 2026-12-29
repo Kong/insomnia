@@ -1,0 +1,19 @@
+{
+  "case": "version/http-2-prior-knowledge",
+  "facts": {
+    "client": {
+      "codes": [
+        200
+      ],
+      "error": null,
+      "versions": [
+        "HTTP/2"
+      ]
+    },
+    "httpVersionLog": "Using HTTP/2 PriorKnowledge",
+    "server": {
+      "httpHits": 1,
+      "httpVersion": "2.0"
+    }
+  }
+}

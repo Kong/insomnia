@@ -1,0 +1,22 @@
+{
+  "case": "tls/client-cert-pem",
+  "facts": {
+    "client": {
+      "bytesContent": 2,
+      "codes": [
+        200
+      ],
+      "error": null,
+      "versions": [
+        "HTTP/1.1"
+      ]
+    },
+    "server": {
+      "alpn": "http/1.1",
+      "handshakeErrors": 0,
+      "httpHits": 1,
+      "peerCertCN": "l2-client",
+      "tlsProtocol": "TLSv1.3"
+    }
+  }
+}
