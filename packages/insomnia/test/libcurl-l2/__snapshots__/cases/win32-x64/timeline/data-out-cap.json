@@ -1,0 +1,25 @@
+{
+  "case": "timeline/data-out-cap",
+  "facts": {
+    "capped": {
+      "dataOutEvents": 1,
+      "hidden": true,
+      "inlineBytes": 0,
+      "inlineSha256": null,
+      "marker": "(2 KB hidden)",
+      "maxTimelineDataSizeKB": 1
+    },
+    "codes": [
+      200,
+      200
+    ],
+    "uncapped": {
+      "dataOutEvents": 1,
+      "hidden": false,
+      "inlineBytes": 2048,
+      "inlineSha256": "d2f3e691c8875d1507db8a8298461c3a21b79e6b6ab0895e34f5a32450ebc4b0",
+      "marker": null,
+      "maxTimelineDataSizeKB": 4
+    }
+  }
+}

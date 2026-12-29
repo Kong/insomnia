@@ -49,6 +49,9 @@ export const CASES: readonly string[] = [
   'proxy/socks5-ip',
   'proxy/socks5h-domain',
   'proxy/socks5-refused',
+  'timeout/no-response',
+  'timeout/mid-body',
+  'timeline/data-out-cap',
 ];
 
 // Cases that cannot run on a platform at all. Keyed by `process.platform` (not `<os>-<arch>`), because
