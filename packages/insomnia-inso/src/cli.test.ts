@@ -80,6 +80,8 @@ const shouldReturnErrorCode = [
   '$PWD/packages/insomnia-inso/bin/inso run test -w packages/insomnia-inso/src/db/fixtures/insomnia-v5/with-tests.yaml -e env_env_7c2769 uts_1c6207',
   // after-response script and test
   '$PWD/packages/insomnia-inso/bin/inso run collection -w packages/insomnia-inso/src/examples/after-response-failed-test.yml wrk_616795 --verbose',
+  // --bail stops after the first failed test and still exits with an error code
+  '$PWD/packages/insomnia-inso/bin/inso run collection -w packages/insomnia-inso/src/examples/bail-failed-test.yml wrk_bail --bail',
   // with timeout failure
   '$PWD/packages/insomnia-inso/bin/inso run collection -w packages/insomnia-inso/src/examples/timeout-test.yml -i req_two_seconds --requestTimeout 1000 wrk_timeout_test',
 ];
@@ -241,6 +243,16 @@ describe('inso dev bundle', () => {
         console.log(result);
       }
       expect(result.stdout).toContain('log: we did it: 200');
+    });
+
+    it('--bail stops after the first failed test and reports the failure', async () => {
+      const input =
+        '$PWD/packages/insomnia-inso/bin/inso run collection -w packages/insomnia-inso/src/examples/bail-failed-test.yml wrk_bail --bail';
+      const result = await runCliFromRoot(input);
+      expect(result.code).toBe(1);
+      expect(result.stdout).toContain('Running request: Failing request');
+      expect(result.stdout).not.toContain('Running request: Passing request');
+      expect(result.stdout).toContain('Tests:         1 failed, 1 total');
     });
 
     it('iterationData and iterationCount args work', async () => {
