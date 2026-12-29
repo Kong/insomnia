@@ -60,6 +60,28 @@ describe('createConfiguredCurlInstance', () => {
 
     expect(curl._options[Curl.option.PROXY]).toBe('');
   });
+
+  it('rejects NTLM authentication because libcurl 8.24 removed it', async () => {
+    await expect(
+      createConfiguredCurlInstance({
+        req: baseReq({ authentication: { type: 'ntlm', username: 'u', password: 'p', disabled: false } }),
+        settings: baseSettings(),
+        caCert: null,
+        certificates: [],
+      }),
+    ).rejects.toThrow('NTLM authentication is no longer supported');
+  });
+
+  it('allows a disabled NTLM authentication setting without throwing', async () => {
+    const { curl } = await createConfiguredCurlInstance({
+      req: baseReq({ authentication: { type: 'ntlm', username: 'u', password: 'p', disabled: true } }),
+      settings: baseSettings(),
+      caCert: null,
+      certificates: [],
+    });
+
+    expect(curl._options[Curl.option.HTTPAUTH]).toBeUndefined();
+  });
 });
 
 describe('parseRequestBodyPath', () => {

@@ -181,8 +181,9 @@ describe('l2 version cases', () => {
   });
 
   it.skipIf(skip)('version/http-3', async () => {
-    // This build has no HTTP/3. The case pins the current "ask for h3, silently use 1.1" behaviour, so
-    // an upgrade that either adds h3 or starts failing is visible.
+    // This build has no HTTP/3. A stored 'v3' setting is treated as the default version so libcurl
+    // never sees CURL_HTTP_VERSION_3 (curl 8.x rejects it at setopt when HTTP/3 is not compiled
+    // in). The case pins that it still succeeds and records the log line.
     const server = await startTls({ key: pki.serverKey, cert: pki.serverCert });
 
     try {

@@ -813,7 +813,7 @@ describe('sendCurlAndWriteTimeline()', () => {
     expect(getHttpVersion(HttpVersions.V1_1).curlHttpVersion).toBe(CurlHttpVersion.V1_1);
     expect(getHttpVersion(HttpVersions.V2PriorKnowledge).curlHttpVersion).toBe(CurlHttpVersion.V2PriorKnowledge);
     expect(getHttpVersion(HttpVersions.V2_0).curlHttpVersion).toBe(CurlHttpVersion.V2_0);
-    expect(getHttpVersion(HttpVersions.v3).curlHttpVersion).toBe(CurlHttpVersion.v3);
+    expect(getHttpVersion(HttpVersions.v3).curlHttpVersion).toBe(undefined);
     expect(getHttpVersion(HttpVersions.default).curlHttpVersion).toBe(undefined);
     expect(getHttpVersion('blah').curlHttpVersion).toBe(undefined);
   });

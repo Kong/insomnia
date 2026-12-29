@@ -5,7 +5,7 @@
       "codes": [
         0
       ],
-      "error": "Error: Failure when receiving data from the peer",
+      "error": "Error: Could not connect to server",
       "reasons": [
         ""
       ]

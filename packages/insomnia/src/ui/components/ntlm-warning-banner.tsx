@@ -166,7 +166,8 @@ const NtlmConfigsModal = ({
                 NTLM usage
               </Heading>
               <p className="mt-1 text-sm text-(--hl)">
-                These resources explicitly configure NTLM authentication. Select one to open it.
+                These resources explicitly configure NTLM authentication, which is no longer supported. Select one to
+                update it.
               </p>
             </div>
             <Button

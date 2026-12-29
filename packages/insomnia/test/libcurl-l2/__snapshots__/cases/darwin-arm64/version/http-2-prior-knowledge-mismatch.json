@@ -5,7 +5,7 @@
       "codes": [
         0
       ],
-      "error": "Error: Server returned nothing (no headers, no data)",
+      "error": "Error: Error in the HTTP2 framing layer",
       "versions": [
         ""
       ]

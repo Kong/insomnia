@@ -417,6 +417,16 @@ export const createConfiguredCurlInstance = async ({
   noDecompress?: boolean;
 }) => {
   const debugTimeline: ResponseTimelineEntry[] = [];
+  const { authentication } = req;
+  if (
+    authentication &&
+    'type' in authentication &&
+    authentication.type === 'ntlm' &&
+    !hasAuthHeader(req.headers) &&
+    !authentication.disabled
+  ) {
+    throw new Error('NTLM authentication is no longer supported. Use a different authentication type.');
+  }
   const curl = new Curl();
   const finalUrl = req.url;
   curl.setOpt(Curl.option.URL, finalUrl);
@@ -557,7 +567,7 @@ export const createConfiguredCurlInstance = async ({
       }
     }
   }
-  const { headers, authentication } = req;
+  const { headers } = req;
 
   const userAgent: RequestHeader | null = headers.find((h: any) => h.name.toLowerCase() === 'user-agent') || null;
   const userAgentOrFallback = typeof userAgent?.value === 'string' ? userAgent?.value : 'insomnia/' + version;
@@ -568,11 +578,8 @@ export const createConfiguredCurlInstance = async ({
   if (authentication && 'type' in authentication) {
     const { username, password, disabled } = authentication;
     const isDigest = authentication.type === 'digest';
-    const isNLTM = authentication.type === 'ntlm';
-    const isDigestOrNLTM = isDigest || isNLTM;
-    if (!hasAuthHeader(headers) && !disabled && isDigestOrNLTM) {
-      isDigest && curl.setOpt(Curl.option.HTTPAUTH, CurlAuth.Digest);
-      isNLTM && curl.setOpt(Curl.option.HTTPAUTH, CurlAuth.Ntlm);
+    if (!hasAuthHeader(headers) && !disabled && isDigest) {
+      curl.setOpt(Curl.option.HTTPAUTH, CurlAuth.Digest);
       curl.setOpt(Curl.option.USERNAME, username || '');
       curl.setOpt(Curl.option.PASSWORD, password || '');
     }
@@ -692,10 +699,11 @@ export const getHttpVersion = (preferredHttpVersion: string) => {
     case 'V2_0': {
       return { log: 'Using HTTP/2', curlHttpVersion: CurlHttpVersion.V2_0 };
     }
-    case 'v3': {
-      return { log: 'Using HTTP/3', curlHttpVersion: CurlHttpVersion.v3 };
-    }
+    case 'v3':
     case 'default': {
+      // This build has no HTTP/3 (the setting is hidden in the UI). Treat a stored 'v3' as the
+      // default version instead of passing CURL_HTTP_VERSION_3, which curl 8.x rejects when HTTP/3
+      // is not compiled in.
       return { log: 'Using default HTTP version' };
     }
     default: {

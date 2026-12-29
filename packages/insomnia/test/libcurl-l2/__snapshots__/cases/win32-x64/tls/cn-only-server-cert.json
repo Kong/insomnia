@@ -2,19 +2,19 @@
   "case": "tls/cn-only-server-cert",
   "facts": {
     "client": {
-      "bytesContent": 2,
       "codes": [
-        200
+        0
       ],
-      "error": null,
+      "error": "Error: SSL peer certificate or SSH remote key was not OK",
+      "statusMessage": "Error",
       "versions": [
-        "HTTP/1.1"
+        ""
       ]
     },
     "server": {
       "alpn": "http/1.1",
       "handshakeErrors": 0,
-      "httpHits": 1,
+      "httpHits": 0,
       "peerCertCN": null,
       "tlsProtocol": "TLSv1.3"
     }
