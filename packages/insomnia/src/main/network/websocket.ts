@@ -312,13 +312,20 @@ const openWebSocketConnection = async (
       }
     });
 
+    const cookieHeaderParts: string[] = [];
     if (request.settingSendCookies && options.cookieJar.cookies.length) {
       const jar = jarFromCookies(options.cookieJar.cookies);
       const cookieHeader = jar.getCookieStringSync(options.url);
-      const cookieHeaderWithAuth = cookieHeader ? `${cookieHeader};${authCookie ?? ''}` : `${authCookie};`;
-      if (cookieHeaderWithAuth) {
-        lowerCasedEnabledHeaders['cookie'] = cookieHeaderWithAuth;
+      if (cookieHeader) {
+        cookieHeaderParts.push(cookieHeader);
       }
+    }
+    // The API key cookie does not depend on the cookie jar, so it is sent even when the jar is empty
+    if (authCookie) {
+      cookieHeaderParts.push(authCookie);
+    }
+    if (cookieHeaderParts.length) {
+      lowerCasedEnabledHeaders['cookie'] = cookieHeaderParts.join('; ');
     }
 
     const followRedirects =
