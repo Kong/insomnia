@@ -434,6 +434,66 @@ export const keyboardKeys: Record<string, { keyCode: number; label: string; code
     code: 'F12',
     label: 'F12',
   },
+  f13: {
+    keyCode: 124,
+    code: 'F13',
+    label: 'F13',
+  },
+  f14: {
+    keyCode: 125,
+    code: 'F14',
+    label: 'F14',
+  },
+  f15: {
+    keyCode: 126,
+    code: 'F15',
+    label: 'F15',
+  },
+  f16: {
+    keyCode: 127,
+    code: 'F16',
+    label: 'F16',
+  },
+  f17: {
+    keyCode: 128,
+    code: 'F17',
+    label: 'F17',
+  },
+  f18: {
+    keyCode: 129,
+    code: 'F18',
+    label: 'F18',
+  },
+  f19: {
+    keyCode: 130,
+    code: 'F19',
+    label: 'F19',
+  },
+  f20: {
+    keyCode: 131,
+    code: 'F20',
+    label: 'F20',
+  },
+  f21: {
+    keyCode: 132,
+    code: 'F21',
+    label: 'F21',
+  },
+  f22: {
+    keyCode: 133,
+    code: 'F22',
+    label: 'F22',
+  },
+  f23: {
+    keyCode: 134,
+    code: 'F23',
+    label: 'F23',
+  },
+  f24: {
+    keyCode: 135,
+    code: 'F24',
+    label: 'F24',
+  },
   numlock: {
     keyCode: 144,
     code: 'NumLock',
