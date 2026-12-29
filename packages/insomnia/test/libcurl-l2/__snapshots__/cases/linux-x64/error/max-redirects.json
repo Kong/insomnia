@@ -1,0 +1,24 @@
+{
+  "case": "error/max-redirects",
+  "facts": {
+    "codes": [
+      0
+    ],
+    "error": "Error: Number of redirects hit maximum amount",
+    "hits": 2,
+    "statusMessage": "Error",
+    "timeline": {
+      "names": [
+        "Text",
+        "HeaderOut",
+        "Text",
+        "HeaderIn",
+        "Text",
+        "HeaderOut",
+        "Text",
+        "HeaderIn",
+        "Text"
+      ]
+    }
+  }
+}

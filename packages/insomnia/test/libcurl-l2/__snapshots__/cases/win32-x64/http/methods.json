@@ -1,0 +1,102 @@
+{
+  "case": "http/methods",
+  "facts": {
+    "requests": [
+      {
+        "bodyBytes": 0,
+        "bytesContent": 11,
+        "bytesRead": 11,
+        "contentLength": null,
+        "headers": [
+          {
+            "code": 200,
+            "headerNames": [
+              "content-length",
+              "content-type"
+            ],
+            "reason": "OK",
+            "version": "HTTP/1.1"
+          }
+        ],
+        "method": "GET",
+        "path": "/m"
+      },
+      {
+        "bodyBytes": 0,
+        "bytesContent": 0,
+        "bytesRead": 0,
+        "contentLength": null,
+        "headers": [
+          {
+            "code": 200,
+            "headerNames": [
+              "content-length",
+              "content-type"
+            ],
+            "reason": "OK",
+            "version": "HTTP/1.1"
+          }
+        ],
+        "method": "HEAD",
+        "path": "/m"
+      },
+      {
+        "bodyBytes": 0,
+        "bytesContent": 11,
+        "bytesRead": 11,
+        "contentLength": "0",
+        "headers": [
+          {
+            "code": 200,
+            "headerNames": [
+              "content-length",
+              "content-type"
+            ],
+            "reason": "OK",
+            "version": "HTTP/1.1"
+          }
+        ],
+        "method": "POST",
+        "path": "/m"
+      },
+      {
+        "bodyBytes": 10,
+        "bytesContent": 11,
+        "bytesRead": 11,
+        "contentLength": "10",
+        "headers": [
+          {
+            "code": 200,
+            "headerNames": [
+              "content-length",
+              "content-type"
+            ],
+            "reason": "OK",
+            "version": "HTTP/1.1"
+          }
+        ],
+        "method": "PATCH",
+        "path": "/m"
+      },
+      {
+        "bodyBytes": 0,
+        "bytesContent": 11,
+        "bytesRead": 11,
+        "contentLength": "0",
+        "headers": [
+          {
+            "code": 200,
+            "headerNames": [
+              "content-length",
+              "content-type"
+            ],
+            "reason": "OK",
+            "version": "HTTP/1.1"
+          }
+        ],
+        "method": "QUERY",
+        "path": "/m"
+      }
+    ]
+  }
+}

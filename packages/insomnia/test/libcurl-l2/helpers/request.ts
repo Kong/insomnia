@@ -21,19 +21,53 @@ interface SettingsLike {
   dataFolders: string[];
 }
 
+interface BodyLike {
+  mimeType?: string | null;
+  text?: string;
+  params?: { name: string; value: string; type?: string; fileName?: string }[];
+  fileName?: string;
+}
+
+// `curlRequest` reads two different cookie shapes: per-request cookies go through `COOKIE` lines and
+// use `name`, while jar entries become `COOKIELIST` lines and use `key` (plus the fields that line
+// encodes). `expires` is formatted into that line, so it stays fixed per case instead of "now".
+interface RequestCookieLike {
+  name: string;
+  value: string;
+}
+
+interface JarCookieLike {
+  key: string;
+  value: string;
+  domain: string;
+  hostOnly: boolean;
+  path: string;
+  secure: boolean;
+  httpOnly: boolean;
+  expires?: Date | string | number;
+}
+
 interface RequestLike {
   headers: { name: string; value: string }[];
   method: string;
-  body: { mimeType?: string | null };
+  body: BodyLike;
   authentication: Record<string, never>;
   settingFollowRedirects: 'global' | 'on' | 'off';
   settingRebuildPath: boolean;
   settingSendCookies: boolean;
   url: string;
-  cookieJar: { cookies: { name: string; value: string }[] };
-  cookies: { name: string; value: string }[];
+  cookieJar: { cookies: JarCookieLike[] };
+  cookies: RequestCookieLike[];
   suppressUserAgent: boolean;
 }
+
+// `body` and `cookieJar` are replaced wholesale rather than merged: a case that supplies a file body
+// must not inherit the empty default shape field by field. `url` and `method` are excluded because
+// `request(url, { method })` already owns them; two ways to set the same field would silently disagree.
+export type RequestOverrides = Partial<Omit<RequestLike, 'body' | 'cookieJar' | 'url' | 'method'>> & {
+  body?: BodyLike;
+  cookieJar?: { cookies: JarCookieLike[] };
+};
 
 // Defaults chosen so that nothing environmental can leak into a snapshot:
 // - `proxyEnabled: true` keeps the request on a manual (empty) proxy, i.e. direct. With it false the
@@ -59,11 +93,11 @@ let sequence = 0;
 
 export const request = (
   url: string,
-  overrides: { settings?: Partial<SettingsLike>; method?: string } = {},
+  overrides: { settings?: Partial<SettingsLike>; method?: string; req?: RequestOverrides } = {},
 ): CurlRequestOptions => {
   sequence += 1;
 
-  const req: RequestLike = {
+  const defaults: RequestLike = {
     headers: [],
     method: overrides.method ?? 'GET',
     body: {},
@@ -76,6 +110,16 @@ export const request = (
     cookieJar: { cookies: [] },
     cookies: [],
     suppressUserAgent: true,
+  };
+
+  const merged = { ...defaults, ...overrides.req };
+
+  const req: RequestLike = {
+    ...merged,
+    body: merged.body ?? {},
+    cookieJar: merged.cookieJar ?? { cookies: [] },
+    // Kept in sync with `finalUrl` below even if a caller passes `req.url`.
+    url,
   };
 
   return {

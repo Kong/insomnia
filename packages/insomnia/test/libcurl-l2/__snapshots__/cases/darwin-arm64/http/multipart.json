@@ -1,0 +1,11 @@
+{
+  "case": "http/multipart",
+  "facts": {
+    "bodyBytes": 238,
+    "bodySha256": "fe91a1c54a667a0548e2d08b53e070e8db487a84befb8ae624744ea7bc59658d",
+    "containsFileBytes": true,
+    "contentLength": "238",
+    "contentTypeHasBoundary": true,
+    "expect": null
+  }
+}

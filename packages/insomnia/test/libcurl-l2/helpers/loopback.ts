@@ -8,7 +8,8 @@ import type { AddressInfo } from 'node:net';
 export interface Loopback {
   // `path` is appended verbatim, so callers pass `/gzip` and get `http://127.0.0.1:54321/gzip`.
   url: (path: string) => string;
-  // Number of requests that reached the handler; the retry case asserts this is exactly 2.
+  // Number of requests that reached the handler; cases record it (e.g. retries, redirect chains, or
+  // "exactly one hit" for a plain request).
   readonly hits: number;
   close: () => Promise<void>;
 }

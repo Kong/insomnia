@@ -1,0 +1,11 @@
+{
+  "case": "http/file-upload",
+  "facts": {
+    "bodyBytes": 15,
+    "bodySha256": "94739aae0f7cdc3432d1467e768d7862870786b6fbdf45154d152eec30b560e6",
+    "contentLength": "15",
+    "contentType": null,
+    "expect": null,
+    "serverMethod": "PUT"
+  }
+}
