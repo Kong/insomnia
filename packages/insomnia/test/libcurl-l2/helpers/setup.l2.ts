@@ -20,6 +20,24 @@ try {
   abortPreflight(error instanceof Error ? error.message : String(error));
 }
 
+// Clearing `NO_PROXY` is required today: `applyManualProxy` sets no NOPROXY when a request's `noProxy` is
+// empty, so curl would honour an inherited NO_PROXY and bypass the proxy a case just configured.
+// The rest is defensive: Insomnia always sets `PROXY` explicitly, so those variables cannot leak into a
+// request today - but a refactor that stops doing so would silently turn "direct connection" cases into
+// "through whatever HTTP_PROXY says".
+for (const name of [
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+  'NO_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'all_proxy',
+  'no_proxy',
+]) {
+  delete process.env[name];
+}
+
 // Anti-mock self-proof, part two — the one that actually covers the tests.
 //
 // `runtime.preflight` loads the addon with `createRequire`, which bypasses vite entirely: it proves

@@ -1,0 +1,21 @@
+{
+  "case": "proxy/socks5-refused",
+  "facts": {
+    "client": {
+      "codes": [
+        0
+      ],
+      "error": "Error: proxy handshake error",
+      "reasons": [
+        ""
+      ]
+    },
+    "socks": {
+      "requests": [
+        {
+          "atyp": 1
+        }
+      ]
+    }
+  }
+}

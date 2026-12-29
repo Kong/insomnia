@@ -1,0 +1,34 @@
+{
+  "case": "proxy/connect-auth",
+  "facts": {
+    "client": {
+      "bytesContent": 2,
+      "codes": [
+        407,
+        200,
+        200
+      ],
+      "error": null,
+      "reasons": [
+        "Proxy Authentication Required",
+        "Connection Established",
+        "OK"
+      ]
+    },
+    "proxy": {
+      "hits": 2,
+      "requests": [
+        {
+          "hasProxyAuthorization": false,
+          "kind": "connect",
+          "target": "127.0.0.1:{port}"
+        },
+        {
+          "hasProxyAuthorization": true,
+          "kind": "connect",
+          "target": "127.0.0.1:{port}"
+        }
+      ]
+    }
+  }
+}

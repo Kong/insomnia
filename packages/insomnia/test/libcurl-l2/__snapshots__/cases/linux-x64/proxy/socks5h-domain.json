@@ -1,0 +1,23 @@
+{
+  "case": "proxy/socks5h-domain",
+  "facts": {
+    "client": {
+      "bytesContent": 2,
+      "codes": [
+        200
+      ],
+      "error": null,
+      "reasons": [
+        "OK"
+      ]
+    },
+    "socks": {
+      "requests": [
+        {
+          "atyp": 3,
+          "host": "localhost"
+        }
+      ]
+    }
+  }
+}

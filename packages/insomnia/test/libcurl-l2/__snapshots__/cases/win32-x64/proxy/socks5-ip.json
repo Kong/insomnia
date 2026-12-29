@@ -1,0 +1,23 @@
+{
+  "case": "proxy/socks5-ip",
+  "facts": {
+    "client": {
+      "bytesContent": 2,
+      "codes": [
+        200
+      ],
+      "error": null,
+      "reasons": [
+        "OK"
+      ]
+    },
+    "socks": {
+      "requests": [
+        {
+          "atyp": 1,
+          "host": "127.0.0.1"
+        }
+      ]
+    }
+  }
+}
