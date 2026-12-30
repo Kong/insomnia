@@ -60,8 +60,11 @@ export async function clientAction({ request, params }: Route.ClientActionArgs) 
 
   const { organizationId, projectId } = params;
 
+  // Git Sync needs no account, so the Scratch Pad also allows Git projects
   invariant(
-    storageType === 'local' || !models.organization.isLocalOrganizationId(organizationId),
+    storageType === 'local' ||
+      (storageType === 'git' && models.organization.isScratchpadOrganizationId(organizationId)) ||
+      !models.organization.isLocalOrganizationId(organizationId),
     'Projects in this organization can only be stored locally',
   );
 
