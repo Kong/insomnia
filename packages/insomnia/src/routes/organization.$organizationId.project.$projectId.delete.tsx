@@ -20,12 +20,19 @@ export async function clientAction({ params }: Route.ClientActionArgs) {
 
   const user = await services.userSession.get();
   const sessionId = user.id;
-  invariant(sessionId, 'User must be logged in to delete a project');
+  // Without an account, only local projects of the Scratch Pad organization can be deleted,
+  // and never the built-in Scratch Pad project itself
+  const isScratchpadLocalProject =
+    models.organization.isScratchpadOrganizationId(organizationId) &&
+    !models.project.isScratchpadProject(project) &&
+    project.parentId === organizationId &&
+    models.project.isLocalProject(project);
+  invariant(sessionId || isScratchpadLocalProject, 'User must be logged in to delete a project');
 
   try {
     await projectLock.lock();
     const bufferId = await database.bufferChanges();
-    if (project.remoteId) {
+    if (project.remoteId && sessionId) {
       await deleteTeamProject({
         organizationId,
         projectRemoteId: project.remoteId,
@@ -52,7 +59,7 @@ export async function clientAction({ params }: Route.ClientActionArgs) {
 
     await window.main.deleteCompiledRuleset({ projectId });
 
-    project.gitRepositoryId && reportGitProjectCount(organizationId, sessionId);
+    project.gitRepositoryId && sessionId && reportGitProjectCount(organizationId, sessionId);
 
     // If the deleted project is a Konnect project, navigate to another Konnect project
     if (project.konnectControlPlaneId) {

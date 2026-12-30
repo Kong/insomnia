@@ -90,6 +90,8 @@ export const ProjectDropdown: FC<Props> = ({
   const [importModalType, setImportModalType] = useState<'file' | 'clipboard' | 'uri' | null>(null);
   const openKonnectDebuggerTab = useOpenKonnectDebuggerTab();
   const isKonnectProject = models.project.isKonnectProject(project);
+  // The Scratch Pad project can't be renamed, reconfigured or deleted
+  const hasSettings = models.project.projectHasSettings(project);
 
   const isRemoteProjectInconsistent = models.project.isRemoteProject(project) && !storageRules.enableCloudSync;
   const isLocalProjectInconsistent =
@@ -138,12 +140,16 @@ export const ProjectDropdown: FC<Props> = ({
         exportProjectToFile(projectName, workspacesForProject);
       },
     },
-    {
-      id: 'settings',
-      name: 'Settings',
-      icon: 'gear',
-      action: () => setIsProjectSettingsModalOpen(true),
-    },
+    ...(hasSettings
+      ? [
+          {
+            id: 'settings',
+            name: 'Settings',
+            icon: 'gear' as IconProp,
+            action: () => setIsProjectSettingsModalOpen(true),
+          },
+        ]
+      : []),
     {
       id: 'Sort',
       name: 'Sort',
@@ -166,12 +172,16 @@ export const ProjectDropdown: FC<Props> = ({
           },
         ]
       : []),
-    {
-      id: 'delete',
-      name: 'Delete',
-      icon: 'trash',
-      action: onDelete,
-    },
+    ...(hasSettings
+      ? [
+          {
+            id: 'delete',
+            name: 'Delete',
+            icon: 'trash' as IconProp,
+            action: onDelete,
+          },
+        ]
+      : []),
     ...(isKonnectProject
       ? [
           {
