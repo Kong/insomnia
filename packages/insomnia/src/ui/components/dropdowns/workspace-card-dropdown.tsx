@@ -122,6 +122,8 @@ export const WorkspaceCardDropdown: FC<Props> = props => {
   const workspaceName = workspace.name;
   const projectName = project.name ?? getProductName();
   const { refresh, renderPluginDropdownItems } = useDocumentActionPlugins(props);
+  // The built-in Scratch Pad workspace can only be opened or exported, like in the sidebar
+  const isScratchpadWorkspace = models.workspace.isScratchpad(workspace);
   return (
     <Fragment>
       <Dropdown
@@ -139,11 +141,12 @@ export const WorkspaceCardDropdown: FC<Props> = props => {
         <DropdownItem aria-label="Open in New Tab">
           <ItemContent label="Open in New Tab" icon="external-link-alt" onClick={openInNewTab} />
         </DropdownItem>
-        {!models.workspace.isMcp(workspace) && (
+        {!models.workspace.isMcp(workspace) && !models.organization.isScratchpadOrganizationId(organizationId) && (
           <DropdownItem aria-label="Duplicate / Move">
             <ItemContent label="Duplicate / Move" icon="copy" onClick={() => setIsDuplicateModalOpen(true)} />
           </DropdownItem>
         )}
+        {!isScratchpadWorkspace && (
         <DropdownItem aria-label="Rename">
           <ItemContent
             label="Rename"
@@ -168,8 +171,9 @@ export const WorkspaceCardDropdown: FC<Props> = props => {
             }}
           />
         </DropdownItem>
+        )}
         <DropdownSection aria-label="Meta section">
-          {!models.workspace.isMcp(workspace) ? (
+          {!models.workspace.isMcp(workspace) && !isScratchpadWorkspace ? (
             <DropdownItem aria-label="Import">
               <ItemContent
                 label="Import"
@@ -212,12 +216,15 @@ export const WorkspaceCardDropdown: FC<Props> = props => {
               }}
             />
           </DropdownItem>
+          {!isScratchpadWorkspace ? (
           <DropdownItem aria-label="Settings">
             <ItemContent label="Settings" icon="gear" onClick={() => setIsSettingsModalOpen(true)} />
           </DropdownItem>
+          ) : null}
         </DropdownSection>
-        {renderPluginDropdownItems()}
+        {!isScratchpadWorkspace && renderPluginDropdownItems()}
 
+        {!isScratchpadWorkspace && (
         <DropdownSection aria-label="Delete section">
           <DropdownItem aria-label="Delete">
             <ItemContent
@@ -230,6 +237,7 @@ export const WorkspaceCardDropdown: FC<Props> = props => {
             />
           </DropdownItem>
         </DropdownSection>
+        )}
       </Dropdown>
       {isDuplicateModalOpen && (
         <WorkspaceDuplicateModal onHide={() => setIsDuplicateModalOpen(false)} workspace={workspace} />

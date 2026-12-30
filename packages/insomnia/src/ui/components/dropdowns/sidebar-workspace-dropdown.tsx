@@ -256,7 +256,7 @@ export const SidebarWorkspaceDropdown = ({
         icon: 'external-link-alt',
         action: openInNewTab,
       },
-      ...(!models.workspace.isMcp(workspace)
+      ...(!models.workspace.isMcp(workspace) && !models.organization.isScratchpadOrganizationId(organizationId)
         ? [
             {
               id: 'Duplicate',
