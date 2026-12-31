@@ -17,7 +17,11 @@ export const WorkspaceSyncDropdown: FC = () => {
 
   const { features } = useOrganizationPermissions();
 
-  if (!userSession.id) {
+  // The Scratch Pad has no account or organization features, but its Git projects still sync
+  const isScratchpadGitProject =
+    models.organization.isScratchpadOrganizationId(activeProject.parentId) && models.project.isGitProject(activeProject);
+
+  if (!userSession.id && !isScratchpadGitProject) {
     return null;
   }
 
@@ -38,7 +42,7 @@ export const WorkspaceSyncDropdown: FC = () => {
   }
 
   const shouldShowGitSyncDropdown =
-    features.gitSync.enabled &&
+    (features.gitSync.enabled || isScratchpadGitProject) &&
     (activeWorkspaceMeta?.gitRepositoryId || !models.project.isRemoteProject(activeProject));
   if (shouldShowGitSyncDropdown) {
     if (models.project.isGitProject(activeProject)) {

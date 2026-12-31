@@ -22,7 +22,8 @@ export async function fetchAndCacheOrganizationStorageRule(
     return {
       enableCloudSync: false,
       enableLocalVault: true,
-      enableGitSync: false,
+      // Git Sync needs no account, so it is open to the Scratch Pad but not to Konnect
+      enableGitSync: models.organization.isScratchpadOrganizationId(organizationId),
       isOverridden: false,
     };
   }

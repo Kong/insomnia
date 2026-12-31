@@ -146,5 +146,9 @@ export function useHideSecretValues(organizationIdParam?: string) {
 
 export function useIsGitSyncEnabled(organizationId: string) {
   const { features } = useOrganizationPermissions(organizationId);
+  // The Scratch Pad has no organization features to fetch, and Git Sync needs no account
+  if (models.organization.isScratchpadOrganizationId(organizationId)) {
+    return true;
+  }
   return features.gitSync.enabled;
 }

@@ -1,12 +1,13 @@
 /**
  * @vitest-environment jsdom
  */
+import { models } from 'insomnia-data';
 import React, { act, type FC } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ServerDataCacheProvider } from '~/ui/context/app/server-data-context';
-import { useHideSecretValues } from '~/ui/hooks/use-organization-features';
+import { useHideSecretValues, useIsGitSyncEnabled } from '~/ui/hooks/use-organization-features';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -82,5 +83,44 @@ describe('useHideSecretValues', () => {
     expect(mocks.resolveHideSecretValuesAndOrgEnforced).toHaveBeenCalledTimes(2);
     expect(mocks.resolveHideSecretValuesAndOrgEnforced).toHaveBeenLastCalledWith('org_a');
     expect(values()).toEqual(['true', 'true']);
+  });
+});
+
+describe('useIsGitSyncEnabled', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  const Consumer: FC<{ organizationId: string }> = ({ organizationId }) => (
+    <span data-testid="value">{String(useIsGitSyncEnabled(organizationId))}</span>
+  );
+
+  const valueFor = async (organizationId: string) => {
+    await act(async () => {
+      root.render(
+        <ServerDataCacheProvider>
+          <Consumer organizationId={organizationId} />
+        </ServerDataCacheProvider>,
+      );
+    });
+    return container.querySelector('[data-testid="value"]')?.textContent;
+  };
+
+  it('enables Git Sync in the Scratch Pad', async () => {
+    expect(await valueFor(models.organization.SCRATCHPAD_ORGANIZATION_ID)).toBe('true');
+  });
+
+  it('keeps Git Sync disabled in the Konnect organization', async () => {
+    expect(await valueFor(`${models.organization.KONNECT_ORGANIZATION_ID_PREFIX}acct`)).toBe('false');
   });
 });

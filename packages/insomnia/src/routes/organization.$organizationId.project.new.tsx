@@ -111,13 +111,13 @@ export const reportDiscoverableGitProject = async (
 const createProjectImpl = async (organizationId: string, newProjectData: CreateProjectData) => {
   const user = await services.userSession.get();
   const sessionId = user.id;
-  // Only the Scratch Pad can be used without an account, and it only allows local projects
+  const isScratchpad = models.organization.isScratchpadOrganizationId(organizationId);
+  // Only the Scratch Pad can be used without an account, and it only allows local and Git projects
+  invariant(sessionId || isScratchpad, 'User must be logged in to create a project');
   invariant(
-    sessionId || models.organization.isScratchpadOrganizationId(organizationId),
-    'User must be logged in to create a project',
-  );
-  invariant(
-    newProjectData.storageType === 'local' || !models.organization.isLocalOrganizationId(organizationId),
+    newProjectData.storageType === 'local' ||
+      (newProjectData.storageType === 'git' && isScratchpad) ||
+      !models.organization.isLocalOrganizationId(organizationId),
     'Only local projects can be created in this organization',
   );
 
@@ -129,8 +129,6 @@ const createProjectImpl = async (organizationId: string, newProjectData: CreateP
 
     return project._id;
   }
-
-  invariant(sessionId,'User must be logged in to create a project');
 
   if (newProjectData.storageType === 'git') {
     if (newProjectData.connectRepositoryLater) {
@@ -176,10 +174,14 @@ const createProjectImpl = async (organizationId: string, newProjectData: CreateP
       throw new Error(errors.join(', '));
     }
     reportGitProjectCount(organizationId, sessionId);
-    reportDiscoverableGitProject(organizationId, sessionId, newProjectData);
+    if (sessionId) {
+      reportDiscoverableGitProject(organizationId, sessionId, newProjectData);
+    }
 
     return projectId;
   }
+
+  invariant(sessionId, 'User must be logged in to create a project');
 
   try {
     const newCloudProject = await createTeamProject({
