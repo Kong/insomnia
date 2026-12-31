@@ -123,7 +123,7 @@ function castOneAuthTypeToAnother(type: AuthTypes, oldAuth: RequestAuthenticatio
   };
 }
 
-const defaultTypes: AuthTypes[] = [
+export const DEFAULT_AUTH_TYPES: AuthTypes[] = [
   'apikey',
   'basic',
   'digest',
@@ -137,6 +137,65 @@ const defaultTypes: AuthTypes[] = [
   'netrc',
 ];
 
+const authTypeItems: { id: AuthTypes; name: string }[] = [
+  {
+    id: 'apikey',
+    name: 'API Key',
+  },
+  {
+    id: 'basic',
+    name: 'Basic',
+  },
+  {
+    id: 'digest',
+    name: 'Digest',
+  },
+  {
+    id: 'ntlm',
+    name: 'NTLM',
+  },
+  {
+    id: 'oauth1',
+    name: 'OAuth 1.0',
+  },
+  {
+    id: 'oauth2',
+    name: 'OAuth 2.0',
+  },
+  {
+    id: 'iam',
+    name: 'AWS IAM',
+  },
+  {
+    id: 'bearer',
+    name: 'Bearer Token',
+  },
+  {
+    id: 'hawk',
+    name: 'Hawk',
+  },
+  {
+    id: 'asap',
+    name: 'Atlassian ASAP',
+  },
+  {
+    id: 'netrc',
+    name: 'Netrc',
+  },
+  {
+    id: 'singleToken',
+    name: 'token',
+  },
+];
+
+export const getAuthTypePickerItems = (allowedAuthTypes: AuthTypes[], selectedAuthType: string) =>
+  authTypeItems.filter(
+    item =>
+      allowedAuthTypes.includes(item.id) &&
+      // NTLM is no longer offered for selection, but existing HTTP requests can keep their stored value.
+      (item.id !== 'ntlm' || selectedAuthType === 'ntlm'),
+  );
+
 interface Props {
   authTypes?: AuthTypes[];
   disabled?: boolean;
@@ -145,7 +204,7 @@ interface Props {
 }
 
 export const AuthDropdown: FC<Props> = ({
-  authTypes = defaultTypes,
+  authTypes = DEFAULT_AUTH_TYPES,
   disabled = false,
   hideOthers = false,
   hideInherit = false,
@@ -167,60 +226,6 @@ export const AuthDropdown: FC<Props> = ({
 
   const selectedAuthType = getAuthObjectOrNull(authentication)?.type || 'inherit';
 
-  const authTypesItems: {
-    id: AuthTypes;
-    name: string;
-  }[] = [
-    {
-      id: 'apikey',
-      name: 'API Key',
-    },
-    {
-      id: 'basic',
-      name: 'Basic',
-    },
-    {
-      id: 'digest',
-      name: 'Digest',
-    },
-    {
-      id: 'ntlm',
-      name: 'NTLM',
-    },
-    {
-      id: 'oauth1',
-      name: 'OAuth 1.0',
-    },
-    {
-      id: 'oauth2',
-      name: 'OAuth 2.0',
-    },
-    {
-      id: 'iam',
-      name: 'AWS IAM',
-    },
-    {
-      id: 'bearer',
-      name: 'Bearer Token',
-    },
-    {
-      id: 'hawk',
-      name: 'Hawk',
-    },
-    {
-      id: 'asap',
-      name: 'Atlassian ASAP',
-    },
-    {
-      id: 'netrc',
-      name: 'Netrc',
-    },
-    {
-      id: 'singleToken',
-      name: 'token',
-    },
-  ];
-
   interface Section {
     id: string;
     icon: IconName;
@@ -235,7 +240,7 @@ export const AuthDropdown: FC<Props> = ({
     id: 'Auth Types',
     name: 'Auth Types',
     icon: 'lock',
-    items: authTypesItems.filter(item => authTypes.includes(item.id)),
+    items: getAuthTypePickerItems(authTypes, selectedAuthType),
   };
 
   const authTypeSections: Section[] = hideOthers

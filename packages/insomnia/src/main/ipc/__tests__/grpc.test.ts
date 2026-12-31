@@ -2,12 +2,13 @@
 import { type DescMessage, type DescMethodUnary, fromJsonString, type MessageInitShape } from '@bufbuild/protobuf';
 import type { UnaryResponse } from '@connectrpc/connect';
 import { createConnectTransport } from '@connectrpc/connect-node';
+import { Metadata } from '@grpc/grpc-js';
 import * as grpcReflection from 'grpc-reflection-js';
 import { services } from 'insomnia-data';
 import protobuf from 'protobufjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { loadMethodsFromReflection, writeProtoFileById } from '../grpc';
+import { loadMethodsFromReflection, relayStatus, writeProtoFileById } from '../grpc';
 
 vi.mock('grpc-reflection-js');
 vi.mock('@connectrpc/connect-node');
@@ -243,5 +244,31 @@ describe('loadMethodsFromReflection', () => {
         },
       ]);
     });
+  });
+});
+
+describe('relayStatus', () => {
+  it('emits the converted trailers before status so the renderer sees the ACL headers first', () => {
+    const calls: { channel: string; payload?: unknown }[] = [];
+    const event = {
+      reply: (channel: string, _requestId: string, payload?: unknown) => calls.push({ channel, payload }),
+    };
+    const metadata = new Metadata();
+    metadata.set('www-authenticate', 'Basic realm="kong"');
+    metadata.add('multi', 'a');
+    metadata.add('multi', 'b');
+    metadata.add('x-bin', Buffer.from('hi'));
+    const status = { code: 16, details: 'Unauthorized', metadata };
+
+    relayStatus(event, 'req-1', status);
+
+    expect(calls.map(({ channel }) => channel)).toEqual(['grpc.trailers', 'grpc.status']);
+    expect(calls[0].payload).toEqual([
+      { name: 'www-authenticate', value: 'Basic realm="kong"' },
+      { name: 'multi', value: 'a' },
+      { name: 'multi', value: 'b' },
+      { name: 'x-bin', value: 'aGk=' },
+    ]);
+    expect(calls[1].payload).toBe(status);
   });
 });

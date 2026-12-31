@@ -120,6 +120,7 @@ export const KonnectDebuggerPane = ({ project: currentProject }: { project: Konn
     debugSessionAction,
     capturedSecs,
     ctx: debugSessionContext,
+    hasAccessToken,
     startDebugSession,
     stopDebugSession,
     sessionId: debuggerSessionId,
@@ -249,7 +250,7 @@ export const KonnectDebuggerPane = ({ project: currentProject }: { project: Konn
             </Select>
             <Button
               // Disable the start button if a session is starting/stopping, konnect PAT is missing, or current debug session is loading.
-              isDisabled={isStartingOrStopping || !debugSessionContext.pat || isLoadingDebugSession}
+              isDisabled={isStartingOrStopping || !hasAccessToken || isLoadingDebugSession}
               onPress={startDebugSessionWithAnalytics}
               className="rounded-xs bg-(--color-surprise) px-3 py-1 font-semibold text-(--color-font-surprise) transition-all hover:brightness-90 focus:brightness-90 disabled:opacity-50"
             >
@@ -262,7 +263,7 @@ export const KonnectDebuggerPane = ({ project: currentProject }: { project: Konn
           <>
             <span className="text-(--hl)" aria-live="polite">
               {hasSession && isActive && `Capturing... ${capturedSecs}s/${debugSession.durationSecs}s`}
-              {hasSession && isCompleting && 'Wrapping up  —— waiting for Konnect to finish the session'}
+              {hasSession && isCompleting && 'Wrapping up  —— waiting for Kong API Gateway to finish the session'}
             </span>
             <Button
               isDisabled={isStartingOrStopping}
@@ -334,7 +335,7 @@ const MutationErrorMessage = ({ error }: { error: DebugApiError }) => {
   const [expanded, setExpanded] = useState(false);
 
   if (!parsed) {
-    return `Konnect error: ${message}`;
+    return `Kong API Gateway error: ${message}`;
   }
 
   return (
@@ -398,15 +399,27 @@ const StatusBanners = ({
   debug: ReturnType<typeof useKonnectDebuggerSession>;
   onRetry: () => void;
 }) => {
-  const { debugSession, debugSessionState, debugSessionAction, hasKonnectPat, authError, mutationError } = debug;
+  const {
+    debugSession,
+    debugSessionState,
+    debugSessionAction,
+    hasAccessToken,
+    isCheckingAccessToken,
+    authError,
+    mutationError,
+  } = debug;
   const startedAtText = formatStartedAt(debugSession?.startedAt ?? null);
   const [isKonnectSettingsModalOpen, setIsKonnectSettingsModalOpen] = useState(false);
   const konnectSyncEnabled = useKonnectSyncEnabled();
 
-  if (!hasKonnectPat) {
+  if (isCheckingAccessToken) {
+    return null;
+  }
+
+  if (!hasAccessToken) {
     return (
       <StatusBanner type="error">
-        No Konnect token found. Connect one from the Konnect sync bar in the sidebar.
+        No Kong API Gateway token found. Connect one from the Kong API Gateway sync bar in the sidebar.
       </StatusBanner>
     );
   }
@@ -429,7 +442,7 @@ const StatusBanners = ({
           <KonnectSettingsModal
             onClose={() => setIsKonnectSettingsModalOpen(false)}
             konnectSyncEnabled={konnectSyncEnabled}
-            onlyUpdateKonnectPat
+            onlyUpdateKonnectAuth
           />
         )}
       </StatusBanner>
@@ -462,7 +475,7 @@ const StatusBanners = ({
       )}
 
       {debug.sessionDeleted && (
-        <StatusBanner type="warning">Current debug session was deleted in Konnect.</StatusBanner>
+        <StatusBanner type="warning">Current debug session was deleted in Kong API Gateway.</StatusBanner>
       )}
       {debugSessionState === 'completing' && <StatusBanner type="info">Wait for the session to complete.</StatusBanner>}
       {debugSessionState === 'timed_out' && <StatusBanner type="warning">Timed out</StatusBanner>}

@@ -1,0 +1,130 @@
+type: collection.insomnia.rest/5.0
+schema_version: "5.1"
+name: JsonPath Security Collection
+meta:
+  id: wrk_jsonpath_security_001
+  created: 1755000000000
+  modified: 1755000000000
+collection:
+  # Stores a JSON item; its stored response is the input for Response Tag RCE.
+  - url: http://127.0.0.1:4010/simple-crud
+    name: CRUD Seed
+    meta:
+      id: req_jsonpath_seed_001
+      created: 1755000000001
+      modified: 1755000000001
+      isPrivate: false
+      sortKey: -1755000000001
+    method: POST
+    body:
+      mimeType: application/json
+      text: "{\"items\":[{\"price\":5,\"title\":\"cheap\"},{\"price\":20,\"title\":\"expensive\"}]}"
+    headers:
+      - name: Content-Type
+        value: application/json
+    settings:
+      renderRequestBody: true
+      encodeUrl: true
+      followRedirects: global
+      cookies: { send: true, store: true }
+      rebuildPath: true
+
+  # Direct jsonpath tag: payload must be rejected by the templating worker.
+  - url: http://127.0.0.1:4010/echo
+    name: JsonPath Tag RCE
+    meta:
+      id: req_jsonpath_tag_rce_001
+      created: 1755000000004
+      modified: 1755000000004
+      isPrivate: false
+      sortKey: -1755000000004
+    method: POST
+    body:
+      mimeType: text/plain
+      # filter arg (b64) decodes to:
+      #   $..[?(@.constructor[( @.getPrototypeOf(@).constructor('globalThis.__INS4039_RCE__ = true')() )])]
+      text: "{% jsonpath '{\"a\":{\"b\":1}}', 'b64::JC4uWz8oQC5jb25zdHJ1Y3RvclsoIEAuZ2V0UHJvdG90eXBlT2YoQCkuY29uc3RydWN0b3IoJ2dsb2JhbFRoaXMuX19JTlM0MDM5X1JDRV9fID0gdHJ1ZScpKCkgKV0pXQ==::46b' %}"
+    headers:
+      - name: Content-Type
+        value: text/plain
+    settings:
+      renderRequestBody: true
+      encodeUrl: true
+      followRedirects: global
+      cookies: { send: true, store: true }
+      rebuildPath: true
+
+  # Direct response tag filter: payload must be rejected by the templating worker.
+  - url: http://127.0.0.1:4010/echo
+    name: Response Tag RCE
+    meta:
+      id: req_jsonpath_response_rce_001
+      created: 1755000000005
+      modified: 1755000000005
+      isPrivate: false
+      sortKey: -1755000000005
+    method: POST
+    body:
+      mimeType: text/plain
+      # filter arg (b64) decodes to:
+      #   $..[?(@.constructor[( @.getPrototypeOf(@).constructor('globalThis.__INS4039_RCE__ = true')() )])]
+      text: "{% response 'body', 'req_jsonpath_seed_001', 'b64::JC4uWz8oQC5jb25zdHJ1Y3RvclsoIEAuZ2V0UHJvdG90eXBlT2YoQCkuY29uc3RydWN0b3IoJ2dsb2JhbFRoaXMuX19JTlM0MDM5X1JDRV9fID0gdHJ1ZScpKCkgKV0pXQ==::46b', 'never', 60 %}"
+    headers:
+      - name: Content-Type
+        value: text/plain
+    settings:
+      renderRequestBody: true
+      encodeUrl: true
+      followRedirects: global
+      cookies: { send: true, store: true }
+      rebuildPath: true
+
+  # Dependency rendered by the main process when Chain Victim resends it.
+  - url: http://127.0.0.1:4010/echo
+    name: Chain Malicious Target
+    meta:
+      id: req_jsonpath_chain_mal_001
+      created: 1755000000006
+      modified: 1755000000006
+      isPrivate: false
+      sortKey: -1755000000006
+    method: POST
+    body:
+      mimeType: text/plain
+      # filter arg (b64) decodes to:
+      #   $..[?(@.constructor[( @.getPrototypeOf(@).constructor('globalThis.__INS4039_RCE__ = true')() )])]
+      text: "{% jsonpath '{\"a\":{\"b\":1}}', 'b64::JC4uWz8oQC5jb25zdHJ1Y3RvclsoIEAuZ2V0UHJvdG90eXBlT2YoQCkuY29uc3RydWN0b3IoJ2dsb2JhbFRoaXMuX19JTlM0MDM5X1JDRV9fID0gdHJ1ZScpKCkgKV0pXQ==::46b' %}"
+    headers:
+      - name: Content-Type
+        value: text/plain
+    settings:
+      renderRequestBody: true
+      encodeUrl: true
+      followRedirects: global
+      cookies: { send: true, store: true }
+      rebuildPath: true
+
+  # Its response tag triggers a chained send that main renders itself (network.sendRequest).
+  - url: http://127.0.0.1:4010/echo
+    name: Chain Victim
+    meta:
+      id: req_jsonpath_chain_victim_001
+      created: 1755000000007
+      modified: 1755000000007
+      isPrivate: false
+      sortKey: -1755000000007
+    method: POST
+    body:
+      mimeType: text/plain
+      # filter arg (b64) decodes to:
+      #   $.x
+      text: "{% response 'body', 'req_jsonpath_chain_mal_001', 'b64::JC54::46b', 'always', 60 %}"
+    headers:
+      - name: Content-Type
+        value: text/plain
+    settings:
+      renderRequestBody: true
+      encodeUrl: true
+      followRedirects: global
+      cookies: { send: true, store: true }
+      rebuildPath: true

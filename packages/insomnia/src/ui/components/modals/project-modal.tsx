@@ -1,4 +1,4 @@
-import type { StorageRules } from 'insomnia-api';
+import type { DiscoverableGitProject, StorageRules } from 'insomnia-api';
 import type { GitRepository, Project } from 'insomnia-data';
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
@@ -18,12 +18,15 @@ export const ProjectModal = ({
   storageRules,
   project,
   gitRepository,
+  sharedProject,
 }: {
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
   storageRules: StorageRules;
   project?: Project;
   gitRepository?: GitRepository;
+  // Clone a Git project another member shared with the organization.
+  sharedProject?: DiscoverableGitProject;
 }) => {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const modalRef = useRef<HTMLDivElement>(null);
@@ -108,7 +111,10 @@ export const ProjectModal = ({
                     activeViewObj={activeViewObj}
                     credentials={credentials}
                     providers={providers}
-                    onDirtyChange={onDirtyChange}
+                    // A prefilled shared project has nothing the user would lose by closing.
+                    onDirtyChange={sharedProject ? undefined : onDirtyChange}
+                    sharedProject={sharedProject}
+                    defaultProjectName={sharedProject?.name}
                   />
                 )}
               </>

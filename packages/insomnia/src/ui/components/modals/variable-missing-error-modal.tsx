@@ -24,16 +24,13 @@ export const VariableMissingErrorModal = ({
   return (
     <ModalOverlay
       isOpen={isOpen}
+      isDismissable={isDismissable}
       onOpenChange={isOpen => {
         !isOpen && onCancel?.();
       }}
       className="fixed top-0 left-0 z-10 flex h-(--visual-viewport-height) w-full items-start justify-center bg-black/30"
     >
       <Modal
-        onOpenChange={isOpen => {
-          !isOpen && onCancel?.();
-        }}
-        isDismissable={isDismissable}
         className="m-(--padding-lg) flex max-h-full w-full max-w-4xl flex-col rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) p-(--padding-lg) text-(--color-font)"
       >
         <Dialog className="flex h-full flex-1 flex-col gap-4 overflow-hidden outline-hidden">

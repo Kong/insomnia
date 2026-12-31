@@ -804,4 +804,30 @@ export default function setup(app: Application) {
     }
     res.json({ names: konnectAvailablePlugins });
   });
+
+  // Gateway stub for synced requests: mirrors the rate limiting headers Kong adds,
+  // so the response-side plugins pane has something to read.
+  app.get('/flights', (_req, res) => {
+    res.setHeader('X-RateLimit-Limit-Minute', '20');
+    res.setHeader('X-RateLimit-Remaining-Minute', '16');
+    res.setHeader('Access-Control-Allow-Origin', 'https://app.example.com');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.json({ data: [{ flightNumber: 'TA18' }] });
+  });
+
+  // Gateway stub where CORS rejected the request origin (Kong clears Access-Control-Allow-Origin and leaves Vary: Origin).
+  app.get('/flights-cors-mismatch', (_req, res) => {
+    res.setHeader('Vary', 'Origin');
+    res.json({ data: [{ flightNumber: 'TA18' }] });
+  });
+
+  // Gateway stub where Kong's ACL plugin rejected the consumer group.
+  app.get('/flights-acl-denied', (_req, res) => {
+    res.status(403).json({ message: 'You cannot consume this service' });
+  });
+
+  // Same gateway without rate limiting headers, for the "configured but no evidence" case.
+  app.get('/flights-plain', (_req, res) => {
+    res.json({ data: [{ flightNumber: 'TA18' }] });
+  });
 }

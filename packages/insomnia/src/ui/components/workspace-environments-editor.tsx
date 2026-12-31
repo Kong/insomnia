@@ -491,6 +491,7 @@ export const WorkspaceEnvironmentsEditor = ({
               key={selectedEnvironment._id}
               data={selectedEnvironment.kvPairData || []}
               onChange={handleKVPairChange}
+              environmentType="collection"
             />
           )}
         </div>

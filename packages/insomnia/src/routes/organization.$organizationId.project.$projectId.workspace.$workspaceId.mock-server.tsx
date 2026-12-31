@@ -21,6 +21,7 @@ import {
 } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId';
 import { useMockRouteDeleteActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.mock-server.mock-route.$mockRouteId.delete';
 import { Icon } from '~/ui/components/icon';
+import { DynamicMockingDeprecationBanner } from '~/ui/components/mocks/dynamic-mocking-deprecation-banner';
 import { showModal } from '~/ui/components/modals';
 import { AskModal } from '~/ui/components/modals/ask-modal';
 import { MockRouteModal } from '~/ui/components/modals/mock-route-modal';
@@ -42,6 +43,7 @@ import {
 
 export interface MockServerLoaderData {
   mockServerId: string;
+  isCloudMock: boolean;
   mockRoutes: MockRoute[];
 }
 
@@ -69,6 +71,7 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
 
   return {
     mockServerId: activeMockServer._id,
+    isCloudMock: activeMockServer.useInsomniaCloud,
     mockRoutes,
   };
 }
@@ -87,7 +90,7 @@ const Component = () => {
     mockRouteId: string;
   };
   const { activeProject, activeWorkspace } = useWorkspaceLoaderData()!;
-  const { mockServerId, mockRoutes } = useLoaderData() as MockServerLoaderData;
+  const { mockServerId, isCloudMock, mockRoutes } = useLoaderData() as MockServerLoaderData;
   const tabNavigate = useTabNavigate();
 
   const deleteMockRouteFetcher = useMockRouteDeleteActionFetcher();
@@ -186,6 +189,7 @@ const Component = () => {
     <div className="flex h-full flex-col">
       <OrganizationTabList />
       <WorkspacePaneHeader hasSettings={false} />
+      {isCloudMock && <DynamicMockingDeprecationBanner />}
       <PanelGroup
         ref={sidebarPanelRef}
         autoSaveId="insomnia-sidebar"

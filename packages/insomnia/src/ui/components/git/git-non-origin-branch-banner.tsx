@@ -27,7 +27,7 @@ export const GitNonOriginBranchBanner: FC<Props> = ({ currentBranch }) => {
           className="max-h-[85vh] max-w-xl overflow-y-auto rounded-md border border-solid border-(--hl-md) bg-(--color-bg) p-6 text-sm text-(--color-font) shadow-lg select-none focus:outline-hidden"
         >
           <Dialog className="focus:outline-hidden">
-            <Heading className="mb-4 text-xl font-semibold text-(--color-font)">Set branch upstream to origin</Heading>
+            <Heading slot="title" className="mb-4 text-xl font-semibold text-(--color-font)">Set branch upstream to origin</Heading>
             <p className="mb-4 max-w-2xl text-base">
               To continue pushing and pulling to the remote repo with this branch, complete the following steps using
               the git CLI:

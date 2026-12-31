@@ -4,6 +4,7 @@ import { Button, ComboBox, FieldError, Input, Label, ListBox, ListBoxItem, Popov
 
 import { useGitProviderRepositoriesLoaderFetcher } from '~/routes/git-provider.repositories';
 import type { GitRemoteProviderType } from '~/sync/git/providers/types';
+import { getGitRepoKey } from '~/sync/git/url-utils';
 
 import { Icon } from '../icon';
 
@@ -11,13 +12,14 @@ export const GitRepositorySelect = ({
   uri,
   onSelect,
   credentialsId,
-  allConnectedRepoURIInfoMap,
+  connectedRepoInfoByRepoKey,
   providerType,
 }: {
   onSelect: (repoUri: string) => void;
   uri?: string;
   credentialsId?: string;
-  allConnectedRepoURIInfoMap?: Record<string, { organizationName: string; projectName: string }> | undefined;
+  // Repositories that already have a project, keyed by `getGitRepoKey`; they cannot be picked again.
+  connectedRepoInfoByRepoKey?: Record<string, { organizationName: string; projectName: string }> | undefined;
   providerType?: GitRemoteProviderType;
 }) => {
   const getGitProviderRepositoriesFetcher = useGitProviderRepositoriesLoaderFetcher();
@@ -129,7 +131,7 @@ export const GitRepositorySelect = ({
             name: string;
           }> className="flex min-w-max flex-col p-2 text-sm select-none focus:outline-hidden">
             {item => {
-              const connectedInfo = allConnectedRepoURIInfoMap?.[item.id];
+              const connectedInfo = connectedRepoInfoByRepoKey?.[getGitRepoKey(item.id) ?? item.id];
               const isDisabled = Boolean(connectedInfo);
               return (
                 <ListBoxItem

@@ -1,4 +1,4 @@
-import { getLearningFeature } from 'insomnia-api';
+import { type DiscoverableGitProject, getLearningFeature } from 'insomnia-api';
 import { models } from 'insomnia-data';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Heading } from 'react-aria-components';
@@ -16,6 +16,7 @@ import {
 } from '~/ui/components/sidebar/project-navigation-sidebar/project-navigation-sidebar';
 import { SyncBar } from '~/ui/components/sidebar/sync-bar';
 import { useSidebarContext } from '~/ui/context/app/insomnia-sidebar-context';
+import { useDiscoverableGitProjectsInvalidation } from '~/ui/hooks/use-discoverable-git-projects';
 import { useOrganizationStorageRule } from '~/ui/hooks/use-organization-storage-rule';
 import { useServerQuery } from '~/ui/hooks/use-query';
 import { useRemoteBackendProjectsInvalidation } from '~/ui/hooks/use-remote-files';
@@ -58,6 +59,7 @@ const Component = () => {
   const { isSidebarCollapsed } = useSidebarContext();
 
   const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState(false);
+  const [sharedProjectToClone, setSharedProjectToClone] = useState<DiscoverableGitProject>();
 
   useEffect(() => {
     if (isSidebarCollapsed) {
@@ -80,6 +82,7 @@ const Component = () => {
   }, [searchParams, projectId]);
 
   useRemoteBackendProjectsInvalidation(organizationId);
+  useDiscoverableGitProjectsInvalidation(organizationId);
 
   return (
     <>
@@ -101,7 +104,14 @@ const Component = () => {
           <div className="flex flex-1 flex-col divide-y divide-solid divide-(--hl-md) overflow-hidden">
             <ProjectNavigationSidebar
               storageRules={storageRules}
-              onCreateProject={() => setIsNewProjectModalOpen(true)}
+              onCreateProject={() => {
+                setSharedProjectToClone(undefined);
+                setIsNewProjectModalOpen(true);
+              }}
+              onCloneSharedProject={sharedProject => {
+                setSharedProjectToClone(sharedProject);
+                setIsNewProjectModalOpen(true);
+              }}
               ref={navigationSidebarRef}
             />
             {isScratchPad && <ScratchPadTutorialPanel />}
@@ -140,6 +150,7 @@ const Component = () => {
           isOpen={isNewProjectModalOpen}
           onOpenChange={setIsNewProjectModalOpen}
           storageRules={storageRules}
+          sharedProject={sharedProjectToClone}
         />
       )}
     </>

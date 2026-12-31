@@ -39,6 +39,7 @@ import type {
   WorkspaceScope,
 } from 'insomnia-data';
 import { EnvironmentKvPairDataType, EnvironmentType, models } from 'insomnia-data';
+import { generateId } from 'insomnia-data/common';
 import { parse, stringify } from 'yaml';
 
 import { type AllExportTypes, MODELS_BY_EXPORT_TYPE } from '~/common/export-types';
@@ -1113,6 +1114,51 @@ export function mcpUrlToInsomniaV5Yaml(mcpUrl: string): string {
       name: 'Imported MCP Client',
       url: mcpUrl.trim(),
       transportType: 'streamable-http' as const,
+    },
+  };
+  const parsed = InsomniaFileSchema.parse(mcpClient);
+  return stringify(removeEmptyFields(parsed));
+}
+
+export interface McpClientYamlInput {
+  name: string;
+  url: string;
+  transportType: 'stdio' | 'streamable-http';
+  description?: string;
+  headers?: { name: string; value: string }[];
+  env?: { name: string; value: string }[];
+}
+
+/** Build an `mcpClient.insomnia/5.0` YAML document from an already-parsed MCP server config */
+export function mcpClientToInsomniaV5Yaml({
+  name,
+  url,
+  transportType,
+  description,
+  headers,
+  env,
+}: McpClientYamlInput): string {
+  const mcpClient = {
+    type: 'mcpClient.insomnia/5.0' as const,
+    schema_version: INSOMNIA_SCHEMA_VERSION,
+    name,
+    mcpRequest: {
+      name,
+      url,
+      transportType,
+      ...(description ? { description } : {}),
+      ...(headers?.length ? { headers } : {}),
+      ...(env?.length
+        ? {
+            env: env.map(({ name, value }) => ({
+              id: generateId(models.environment.prefixEnvPair),
+              name,
+              value,
+              type: EnvironmentKvPairDataType.STRING,
+              enabled: true,
+            })),
+          }
+        : {}),
     },
   };
   const parsed = InsomniaFileSchema.parse(mcpClient);

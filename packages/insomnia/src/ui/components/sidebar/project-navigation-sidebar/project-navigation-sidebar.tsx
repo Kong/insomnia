@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { StorageRules } from 'insomnia-api';
+import type { DiscoverableGitProject, StorageRules } from 'insomnia-api';
 import type { CollectionWorkspaceChildren, ExampleSummary, RequestGroup, Workspace } from 'insomnia-data';
 import { models, services } from 'insomnia-data';
 import { fuzzyMatchAll } from 'insomnia-data/common';
@@ -25,6 +25,7 @@ import { database } from '~/common/database';
 import { scopeToBgColorMap, scopeToIconMap, scopeToTextColorMap } from '~/common/get-workspace-label';
 import { getUnsyncedRemoteWorkspaces } from '~/common/project';
 import { sortMethodMap } from '~/common/sorting';
+import { hasSeenKonnectOAuthNotice, markKonnectOAuthNoticeSeen } from '~/konnect/konnect-oauth-utils';
 import { useProjectDeleteActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.delete';
 import { AnalyticsEvent } from '~/ui/analytics';
 import type { WorkspaceSortOrder } from '~/ui/components/dropdowns/sidebar-project-dropdown';
@@ -33,15 +34,21 @@ import { SidebarWorkspaceDropdown } from '~/ui/components/dropdowns/sidebar-work
 import { matchesKeyBindings, useKeyboardShortcuts } from '~/ui/components/keydown-binder';
 import { showModal } from '~/ui/components/modals';
 import { AlertModal } from '~/ui/components/modals/alert-modal';
+import { getUnclonedDiscoverableGitProjects } from '~/ui/components/project/git-project-discovery';
 import { NewProjectButton, SidebarSearchField } from '~/ui/components/sidebar/project-navigation-sidebar/components';
+import { DiscoverableGitProjectNode } from '~/ui/components/sidebar/project-navigation-sidebar/discoverable-git-project-node';
 import { EmptyNode } from '~/ui/components/sidebar/project-navigation-sidebar/empty-node';
 import { KonnectEnvOnboarding } from '~/ui/components/sidebar/project-navigation-sidebar/konnect-env-onboarding';
+import { KonnectOAuthOnboarding } from '~/ui/components/sidebar/project-navigation-sidebar/konnect-oauth-onboarding';
 import { KonnectSyncIntro } from '~/ui/components/sidebar/project-navigation-sidebar/konnect-sync-intro/konnect-sync-intro';
 import { SidebarFocusOnboarding } from '~/ui/components/sidebar/project-navigation-sidebar/sidebar-focus-onboarding';
 import { UnsyncedWorkspaceNode } from '~/ui/components/sidebar/project-navigation-sidebar/unsynced-workspace-node';
 import { useProjectNavigationSidebarData } from '~/ui/components/sidebar/project-navigation-sidebar/use-navigation-sidebar-data';
 import { useDBQueryClient } from '~/ui/context/app/insomnia-app-data-context';
+import { useConnectedGitRepoUris } from '~/ui/hooks/data/use-connected-git-repos';
+import { useDiscoverableGitProjects } from '~/ui/hooks/use-discoverable-git-projects';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
+import { useKonnectOAuthConnected } from '~/ui/hooks/use-konnect-oauth-connected';
 import { useRemoteFilesByProjectId } from '~/ui/hooks/use-remote-files';
 import { useSettingsPatcher } from '~/ui/hooks/use-request';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
@@ -75,6 +82,7 @@ interface ProjectNavigationSidebarProps {
   storageRules: StorageRules;
   activeNodeId?: string;
   onCreateProject: () => void;
+  onCloneSharedProject: (sharedProject: DiscoverableGitProject) => void;
 }
 
 export interface ProjectNavigationSidebarHandle {
@@ -88,7 +96,7 @@ const workspaceManualSortMethod = (a: Workspace, b: Workspace, localOrder: strin
 };
 
 const ProjectNavigationSidebarInner = (
-  { storageRules, onCreateProject }: ProjectNavigationSidebarProps,
+  { storageRules, onCreateProject, onCloneSharedProject }: ProjectNavigationSidebarProps,
   ref: ForwardedRef<ProjectNavigationSidebarHandle>,
 ) => {
   const navigate = useNavigate();
@@ -175,6 +183,19 @@ const ProjectNavigationSidebarInner = (
   // Unsynced remote files grouped by projectId, sourced from a shared server-data query
   // (deduped with the project view). Refresh is handled inside the hook via CLOUD_SYNC_FILE_CHANGE.
   const unsyncedFilesByProjectId = useRemoteFilesByProjectId(organizationId, organizationProjects);
+
+  // Git projects other members shared with the organization, listed after the local projects until the
+  // repository is cloned on this machine, in this or any other organization.
+  const { projects: discoverableGitProjects } = useDiscoverableGitProjects(organizationId);
+  const connectedGitRepoUris = useConnectedGitRepoUris();
+  const unclonedDiscoverableGitProjects = useMemo(
+    () =>
+      getUnclonedDiscoverableGitProjects(discoverableGitProjects, [
+        ...connectedGitRepoUris,
+        ...organizationProjects.map(p => p.gitRepository?.uri ?? ''),
+      ]),
+    [discoverableGitProjects, connectedGitRepoUris, organizationProjects],
+  );
 
   useEffect(() => {
     if (projectNavigationSidebarFilter) {
@@ -527,6 +548,15 @@ const ProjectNavigationSidebarInner = (
         }
       }
 
+      for (const sharedProject of unclonedDiscoverableGitProjects) {
+        items.push({
+          kind: 'discoverableGitProject',
+          organizationId,
+          doc: { ...sharedProject, _id: `discoverable-git-project-${sharedProject.id}` },
+          hidden: activeFilter ? !sharedProject.name.toLowerCase().includes(activeFilterLower) : false,
+        });
+      }
+
       // If there is an active filter, expand all items to show matched results and their ancestors
       if (activeFilter) {
         items.forEach(item => {
@@ -550,6 +580,7 @@ const ProjectNavigationSidebarInner = (
     organizationWorkspaces,
     pendingCollectionWorkspaceIds,
     projectWorkspaceSortOrder,
+    unclonedDiscoverableGitProjects,
     unsyncedFilesByProjectId,
     workspaceMetas,
   ]);
@@ -1051,12 +1082,20 @@ const ProjectNavigationSidebarInner = (
   });
 
   const { hasKonnectPat } = settings;
-  const showKonnectSyncIntro = isKonnectOrganization && !hasKonnectPat;
+  const hasKonnectOAuth = useKonnectOAuthConnected();
+  const showKonnectSyncIntro = isKonnectOrganization && !hasKonnectPat && !hasKonnectOAuth;
   const [onboardingEnvWorkspaceId, setOnboardingEnvWorkspaceId] = useState<string | null>(null);
   const [envOnboardingNode, setEnvOnboardingNode] = useState<HTMLDivElement | null>(null);
 
   const dismissEnvOnboarding = useCallback(() => {
     setOnboardingEnvWorkspaceId(null);
+  }, []);
+
+  const [konnectSettingsNode, setKonnectSettingsNode] = useState<HTMLButtonElement | null>(null);
+  const [konnectOAuthNoticeDismissed, setKonnectOAuthNoticeDismissed] = useState(false);
+  const dismissKonnectOAuthNotice = useCallback(() => {
+    markKonnectOAuthNoticeSeen();
+    setKonnectOAuthNoticeDismissed(true);
   }, []);
 
   const konnectSyncBar = useKonnectSyncBar({
@@ -1065,6 +1104,14 @@ const ProjectNavigationSidebarInner = (
     onFirstSyncEnvWorkspace: setOnboardingEnvWorkspaceId,
     setExpandedProjectAndWorkspaceIds,
   });
+
+  // Determine whether to show the Konnect OAuth notice for legacy PAT users who haven't seen it yet.
+  const showKonnectOAuthNotice =
+    isKonnectOrganization &&
+    hasKonnectPat &&
+    !hasKonnectOAuth &&
+    !konnectOAuthNoticeDismissed &&
+    !hasSeenKonnectOAuthNotice();
 
   // One-time nudge explaining collection focus mode, anchored to the "back to
   // all projects" arrow (only rendered while a collection is actually focused).
@@ -1162,7 +1209,7 @@ const ProjectNavigationSidebarInner = (
                 onChange={setFilterInputValue}
               />
               {isKonnectOrganization ? (
-                <KonnectSyncActionsRow {...konnectSyncBar} />
+                <KonnectSyncActionsRow {...konnectSyncBar} settingsButtonRef={setKonnectSettingsNode} />
               ) : (
                 !isScratchPadOrganization && <NewProjectButton onPress={onCreateProject} />
               )}
@@ -1478,6 +1525,10 @@ const ProjectNavigationSidebarInner = (
 
                       {item.kind === 'unsyncedWorkspace' && <UnsyncedWorkspaceNode item={item} />}
 
+                      {item.kind === 'discoverableGitProject' && (
+                        <DiscoverableGitProjectNode item={item} onClone={({ doc }) => onCloneSharedProject(doc)} />
+                      )}
+
                       {item.kind === 'emptyProject' ||
                       item.kind === 'emptyCollection' ||
                       item.kind === 'emptyFolder' ? (
@@ -1523,6 +1574,9 @@ const ProjectNavigationSidebarInner = (
           has Konnect projects but no PAT. */}
       {isKonnectOrganization && <KonnectSyncResultPanel {...konnectSyncBar} />}
 
+      {showKonnectOAuthNotice && (
+        <KonnectOAuthOnboarding triggerElement={konnectSettingsNode} onDismiss={dismissKonnectOAuthNotice} />
+      )}
       {onboardingEnvWorkspaceId && envOnboardingNode && (
         <KonnectEnvOnboarding triggerElement={envOnboardingNode} onDismiss={dismissEnvOnboarding} />
       )}

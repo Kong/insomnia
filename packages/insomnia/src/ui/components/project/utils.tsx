@@ -27,6 +27,10 @@ export interface ProjectData {
    * `deriveRepoName(uri)` (the git repo's own name) when unset.
    */
   cloneFolderName?: string;
+  /** The creator's answer when the organization lets creators decide whether to share new Git projects. */
+  shareWithOrganization?: boolean;
+  /** Set when cloning a Git project another member shared with the organization. */
+  discoverableGitProjectId?: string;
 }
 
 const LAST_CLONE_DIR_KEY = 'insomnia.git.lastCloneParentDir';

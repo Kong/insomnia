@@ -9,7 +9,7 @@ import { services } from 'insomnia-data';
 import { Agent, fetch as undiciFetch } from 'undici';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { type ConnectionContext, writeEventLogAndNotify } from '~/main/mcp/common';
+import { type ConnectionContext, parseAndLogMcpRequest, writeEventLogAndNotify } from '~/main/mcp/common';
 import { MCPAuthError, type McpOAuthClientProvider } from '~/main/mcp/oauth-client-provider';
 import type { OpenMcpHTTPClientConnectionOptions } from '~/main/mcp/types';
 
@@ -39,6 +39,7 @@ vi.mock('~/main/mcp/common', async importOriginal => ({
   ...(await importOriginal<Record<string, unknown>>()),
   writeTimeline: vi.fn(),
   writeEventLogAndNotify: vi.fn(),
+  parseAndLogMcpRequest: vi.fn(),
 }));
 
 interface RecordedRequest {
@@ -92,6 +93,7 @@ describe('createStreamableHTTPTransport fetch', () => {
     respond = (_req, res) => res.end('ok');
     vi.mocked(auth).mockReset();
     vi.mocked(undiciFetch).mockClear();
+    vi.mocked(parseAndLogMcpRequest).mockClear();
   });
 
   afterEach(() => {
@@ -123,6 +125,7 @@ describe('createStreamableHTTPTransport fetch', () => {
       timelinePath: '',
       eventLogPath: '',
       sensitiveValues: new Set<string>(),
+      httpResponsesByJsonRpcId: new Map(),
       options: { authentication },
     } as unknown as ConnectionContext;
     // Hand out the queued tokens one by one, then keep the last one.
@@ -182,6 +185,53 @@ describe('createStreamableHTTPTransport fetch', () => {
       expect(received[0].headers['mcp-session-id']).toBe('session-1');
       expect(received[0].headers['content-type']).toBe('application/json');
       expect(received[0].body).toBe(toolsListBody);
+    });
+
+    it('logs the outgoing JSON-RPC message with the headers it was sent with', async () => {
+      const { context, fetch } = await setup();
+      const headers = jsonRpcHeaders();
+      headers.set('mcp-session-id', 'session-1');
+
+      await fetch(`${baseUrl}/mcp`, { method: 'POST', headers, body: toolsListBody });
+
+      expect(parseAndLogMcpRequest).toHaveBeenCalledTimes(1);
+      expect(parseAndLogMcpRequest).toHaveBeenCalledWith(context, JSON.parse(toolsListBody), {
+        summary: `POST ${baseUrl}/mcp`,
+        headers: expect.arrayContaining([{ name: 'mcp-session-id', value: 'session-1' }]),
+        method: 'POST',
+        url: `${baseUrl}/mcp`,
+      });
+    });
+
+    it('records the HTTP response under the id of a client request, not of a client response', async () => {
+      respond = (_req, res) => {
+        res.writeHead(202, { 'x-exchange': 'request' });
+        res.end();
+      };
+      const { context, fetch } = await setup();
+      await fetch(`${baseUrl}/mcp`, { method: 'POST', headers: jsonRpcHeaders(), body: toolsListBody });
+
+      // a client response to a server request carrying the same id
+      respond = (_req, res) => {
+        res.writeHead(202, { 'x-exchange': 'response' });
+        res.end();
+      };
+      const clientResponseBody = JSON.stringify({ jsonrpc: '2.0', id: 1, result: {} });
+      await fetch(`${baseUrl}/mcp`, { method: 'POST', headers: jsonRpcHeaders(), body: clientResponseBody });
+
+      expect(context.httpResponsesByJsonRpcId.get(1)?.responseHeaders).toContainEqual({
+        name: 'x-exchange',
+        value: 'request',
+      });
+    });
+
+    it('records nothing for the GET stream or a notification', async () => {
+      const { context, fetch } = await setup();
+      await fetch(`${baseUrl}/mcp`, { headers: new Headers({ accept: 'text/event-stream' }) });
+      const notificationBody = JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' });
+      await fetch(`${baseUrl}/mcp`, { method: 'POST', headers: jsonRpcHeaders(), body: notificationBody });
+
+      expect(context.httpResponsesByJsonRpcId.size).toBe(0);
     });
 
     it('rejects with an AbortError when the signal is aborted', async () => {
@@ -275,6 +325,8 @@ describe('createStreamableHTTPTransport fetch', () => {
         expect.anything(),
         expect.objectContaining({ method: 'MCP Auth', direction: 'OUTGOING' }),
       );
+      // the retry resends the same message, which is logged once
+      expect(parseAndLogMcpRequest).toHaveBeenCalledTimes(1);
     });
 
     it('only retries once when the retried request is still unauthorized', async () => {

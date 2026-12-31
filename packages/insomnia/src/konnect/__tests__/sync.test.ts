@@ -2292,3 +2292,32 @@ describe('Feature: Region fetch error resilience', () => {
     expect(result.skippedRegions[0]).toMatch(/^eu:/);
   });
 });
+
+// ─── Feature: Token refresh during a long sync ────────────────────────────────
+
+describe('Feature: Token refresh during a long sync', () => {
+  it('Scenario: a token that expires mid-sync is replaced and the sync completes', async () => {
+    const inner = mockFetch([makeCp()], [makeService()], [makeRoute()]);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: any) =>
+        init.headers.Authorization === 'Bearer stale' && url.includes('/services')
+          ? new Response('', { status: 401 })
+          : inner(url),
+      ),
+    );
+    let current = 'stale';
+    const pat = vi.fn(async (rejectedToken?: string) => {
+      if (rejectedToken === 'stale') {
+        current = 'fresh';
+      }
+      return { token: current, source: 'oauth' as const, expiresAt: null };
+    });
+
+    const result = await syncKonnect({ pat, organizationId: ORG_ID });
+
+    expect(result.success).toBe(true);
+    expect(result.services.created).toBe(1);
+    expect(pat).toHaveBeenCalledWith('stale');
+  });
+});

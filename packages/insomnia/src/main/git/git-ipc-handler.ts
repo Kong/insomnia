@@ -1,5 +1,6 @@
 import { BrowserWindow } from 'electron';
 
+import { checkGitRepoPolicyAction } from '~/main/git-service';
 import { BaseIpcHandler } from '~/main/ipc/base-ipc-handler';
 import { cancelNativeSignIn, onNativeCredentialError, onNativeSignInStatus } from '~/sync/git/providers/native';
 
@@ -26,6 +27,11 @@ export class GitIpcHandler extends BaseIpcHandler {
         window.webContents.send('git.native-credential-error', error);
       }
     });
+  }
+
+  /** Check whether the organization's git repo allowlist permits a repository URI. */
+  checkGitRepoPolicy(_sender: Electron.WebContents, options: Parameters<typeof checkGitRepoPolicyAction>[0]) {
+    return checkGitRepoPolicyAction(options);
   }
 
   /** Cancel a System Git Credentials sign-in that is waiting for the user. */

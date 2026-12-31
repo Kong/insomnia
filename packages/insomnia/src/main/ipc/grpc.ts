@@ -31,6 +31,7 @@ import * as grpcReflection from 'grpc-reflection-js';
 import type { GrpcRequest, GrpcRequestBody, GrpcRequestHeader } from 'insomnia-data';
 import { services } from 'insomnia-data';
 
+import type { GrpcMetadataEntry } from '~/common/network/grpc-metadata';
 import { invariant } from '~/common/utils/invariant';
 
 import { version } from '../../../package.json';
@@ -72,6 +73,24 @@ const grpcOptions = {
   enums: String,
   defaults: true,
   oneofs: true,
+};
+
+const metadataToEntries = (metadata: Metadata): GrpcMetadataEntry[] => {
+  const entries: GrpcMetadataEntry[] = [];
+  // `getMap()` keeps only the first value per key; `get()` returns every value.
+  for (const name of Object.keys(metadata.getMap())) {
+    for (const value of metadata.get(name)) {
+      entries.push({ name, value: typeof value === 'string' ? value : value.toString('base64') });
+    }
+  }
+  return entries;
+};
+
+export const relayStatus = (event: Pick<IpcMainEvent, 'reply'>, requestId: string, status: StatusObject) => {
+  // Emit trailers first: a trailers-only response delivers every Kong header here, and the
+  // renderer's ACL guard needs WWW-Authenticate before it evaluates the status.
+  event.reply('grpc.trailers', requestId, metadataToEntries(status.metadata));
+  event.reply('grpc.status', requestId, status);
 };
 
 export const writeProtoFileById = async (protoFileId: string): Promise<{ filePath: string; dirs: string[] }> => {
@@ -458,7 +477,10 @@ export const start = (event: IpcMainEvent, ipcParams: GrpcIpcRequestParams) => {
             filterDisabledOrInvalidMetaData(request.metadata),
             onUnaryResponse(event, request._id),
           );
-          unaryCall.on('status', (status: StatusObject) => event.reply('grpc.status', request._id, status));
+          unaryCall.on('status', (status: StatusObject) => relayStatus(event, request._id, status));
+          unaryCall.on('metadata', (metadata: Metadata) =>
+            event.reply('grpc.metadata', request._id, metadataToEntries(metadata)),
+          );
           grpcCalls.set(request._id, unaryCall);
         } else if (methodType === 'client') {
           const clientCall = client.makeClientStreamRequest(
@@ -468,7 +490,10 @@ export const start = (event: IpcMainEvent, ipcParams: GrpcIpcRequestParams) => {
             filterDisabledOrInvalidMetaData(request.metadata),
             onUnaryResponse(event, request._id),
           );
-          clientCall.on('status', (status: StatusObject) => event.reply('grpc.status', request._id, status));
+          clientCall.on('status', (status: StatusObject) => relayStatus(event, request._id, status));
+          clientCall.on('metadata', (metadata: Metadata) =>
+            event.reply('grpc.metadata', request._id, metadataToEntries(metadata)),
+          );
           grpcCalls.set(request._id, clientCall);
         } else if (methodType === 'server') {
           const serverCall = client.makeServerStreamRequest(
@@ -535,7 +560,10 @@ const onStreamingResponse = (
   call: ClientReadableStream<any> | ClientDuplexStream<any, any>,
   requestId: string,
 ) => {
-  call.on('status', (status: StatusObject) => event.reply('grpc.status', requestId, status));
+  call.on('status', (status: StatusObject) => relayStatus(event, requestId, status));
+  call.on('metadata', (metadata: Metadata) =>
+    event.reply('grpc.metadata', requestId, metadataToEntries(metadata)),
+  );
   call.on('data', data => event.reply('grpc.data', requestId, data));
   call.on('error', (error: ServiceError) => {
     if (error && error.code !== status.CANCELLED) {

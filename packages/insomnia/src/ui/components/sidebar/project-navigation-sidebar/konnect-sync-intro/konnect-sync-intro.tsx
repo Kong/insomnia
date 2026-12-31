@@ -15,7 +15,7 @@ export const KonnectSyncIntro = ({ onConfigure }: KonnectSyncIntroProps) => {
         <div className="flex flex-col gap-1">
           <h3 className="text-base leading-snug font-bold">Auto-sync your gateway service routes</h3>
           <p className="text-sm text-[#aaa]">
-            Get right into testing your gateway configuration in Insomnia with the new Konnect platform integration.
+            Get right into testing your gateway configuration in Insomnia with the new Kong API Gateway platform integration.
           </p>
         </div>
         <Button

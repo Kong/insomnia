@@ -13,7 +13,7 @@ import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { useKonnectOrganization } from '~/ui/organization-utils';
 
 // Account-scoped server data (organizations / user / current plan).
-const accountServerDataKey = (accountId: string) => ['account-server-data', accountId] as const;
+export const accountServerDataKey = (accountId: string) => ['account-server-data', accountId] as const;
 
 const ACCOUNT_DATA_STALE_TIME_MS = 5 * 60 * 1000;
 

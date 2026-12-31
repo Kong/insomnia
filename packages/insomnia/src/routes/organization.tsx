@@ -1,6 +1,6 @@
 import { type CurrentPlan, type User } from 'insomnia-api';
 import type { Settings } from 'insomnia-data';
-import { models, services } from 'insomnia-data';
+import { models } from 'insomnia-data';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button, Link, ToggleButton, Tooltip, TooltipTrigger } from 'react-aria-components';
 import { href, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router';
@@ -24,6 +24,7 @@ import { useDocBodyKeyboardShortcuts } from '~/ui/components/keydown-binder';
 import { showModal } from '~/ui/components/modals';
 import { KonnectOrgMigrationModal } from '~/ui/components/modals/konnect-org-migration-modal';
 import { SettingsModal, showSettingsModal } from '~/ui/components/modals/settings-modal';
+import { NtlmGlobalWarning } from '~/ui/components/ntlm-warning-banner';
 import { PresentUsers } from '~/ui/components/present-users';
 import { KonnectMovedOnboarding } from '~/ui/components/project/konnect-moved-onboarding';
 import { OrganizationSelect } from '~/ui/components/project/organization-select';
@@ -31,8 +32,10 @@ import { InsomniaEventStreamProvider } from '~/ui/context/app/insomnia-event-str
 import { SidebarContext } from '~/ui/context/app/insomnia-sidebar-context';
 import { InsomniaTabProvider } from '~/ui/context/app/insomnia-tab-context';
 import { RunnerProvider } from '~/ui/context/app/runner-context';
+import { useInvalidateLeftOrganizationServerData } from '~/ui/hooks/data/use-organization-server-data';
 import { useCurrentPlan, useCurrentUser, useOrganizations } from '~/ui/hooks/use-account-server-data';
 import { useCloseConnection } from '~/ui/hooks/use-close-connection';
+import { useKonnectOAuthConnected } from '~/ui/hooks/use-konnect-oauth-connected';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { useUntrackedProjects } from '~/ui/hooks/use-untracked-projects';
 import { refreshKonnectAccess } from '~/ui/organization-utils';
@@ -223,16 +226,7 @@ const Component = () => {
     return () => window.main.setCurrentOrganizationId(undefined);
   }, [organizationId]);
 
-  // Clear the organization features cache (kept in the main process) on an actual organization
-  // switch, so the next render/send fetches the new organization's enforced settings fresh.
-  const previousOrganizationId = reactUse.usePrevious(organizationId);
-  useEffect(() => {
-    // No previous organization means first entry, not a switch.
-    if (!previousOrganizationId || previousOrganizationId === organizationId) {
-      return;
-    }
-    services.organization.clearFeaturesCache();
-  }, [organizationId, previousOrganizationId]);
+  useInvalidateLeftOrganizationServerData(organizationId);
 
   useEffect(() => {
     const accountId = userSession.accountId;
@@ -249,11 +243,15 @@ const Component = () => {
   const { untrackedProjects, untrackedWorkspaces } = useUntrackedProjects(organizations, userSession.accountId);
   const hasUntrackedData = untrackedProjects.length > 0 || untrackedWorkspaces.length > 0;
   const isScratchPad = organizationId === models.organization.SCRATCHPAD_ORGANIZATION_ID;
+  const ntlmOrganizations = isScratchPad
+    ? [{ id: models.organization.SCRATCHPAD_ORGANIZATION_ID, name: 'Scratch Pad' }]
+    : organizations;
   const isLocalOrganization = models.organization.isLocalOrganizationId(organizationId);
   const isKonnectOrganization = models.organization.isKonnectOrganizationId(organizationId);
+  const hasKonnectOAuth = useKonnectOAuthConnected();
 
   // One-time nudge pointing users who already sync Konnect to the organization dropdown, where
-  // their control planes now live under "Control Planes" instead of the removed sidebar tab.
+  // their control planes now live under "Kong API Gateway" instead of the removed sidebar tab.
   // Must wait for the migration-conflict check so it never races or overlaps the migration modal
   // (z-50 vs. the modal's z-10 backdrop — it would render on top of an unresolved choice otherwise).
   const [orgSelectNode, setOrgSelectNode] = useState<HTMLDivElement | null>(null);
@@ -264,7 +262,7 @@ const Component = () => {
   const showKonnectMovedNotice =
     !isScratchPad &&
     !isKonnectOrganization &&
-    settings.hasKonnectPat &&
+    (settings.hasKonnectPat || hasKonnectOAuth) &&
     !hasSeenKonnectMovedNotice &&
     hasCheckedMigrationConflict &&
     konnectMigrationGroups.length === 0;
@@ -339,10 +337,13 @@ const Component = () => {
                   )}
                 </div>
               </header>
-              <div className="overflow-hidden border-b border-(--hl-md) [grid-area:Content]">
-                <RunnerProvider>
-                  <Outlet />
-                </RunnerProvider>
+              <div className="flex min-h-0 flex-col overflow-hidden border-b border-(--hl-md) [grid-area:Content]">
+                <NtlmGlobalWarning organizations={ntlmOrganizations} />
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  <RunnerProvider>
+                    <Outlet />
+                  </RunnerProvider>
+                </div>
               </div>
               <div className="relative flex items-center overflow-hidden [grid-area:Statusbar]" data-testid="statusbar">
                 <div className="flex w-full items-center gap-2">
@@ -474,7 +475,7 @@ const Component = () => {
         </SidebarContext.Provider>
       </InsomniaTabProvider>
     </InsomniaEventStreamProvider>
-  );
-};
+    );
+  };
 
 export default Component;

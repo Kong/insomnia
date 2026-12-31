@@ -177,6 +177,10 @@ export const SupportedFormats = () => {
           <i className="fa-regular fa-file fa-lg" />
           WSDL
         </Pill>
+        <Pill>
+          <i className="fa-regular fa-file fa-lg" />
+          mcp.json
+        </Pill>
       </div>
     </div>
   );
@@ -206,7 +210,7 @@ export const ScanResultsTable = ({ scanResults }: { scanResults: ScanResult[] })
   }
 
   return (
-    <table className="table--fancy table--outlined">
+    <table data-testid="import-scan-results" className="table--fancy table--outlined">
       <tbody>
         {scanResults.map((scanResult, idx) => {
           const uniqueKey = `${keyRandom}${idx}`;

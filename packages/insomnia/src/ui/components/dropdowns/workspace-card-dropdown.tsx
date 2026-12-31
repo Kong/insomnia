@@ -267,9 +267,6 @@ export const WorkspaceCardDropdown: FC<Props> = props => {
           className="fixed top-0 left-0 z-10 flex h-(--visual-viewport-height) w-full items-center justify-center bg-black/30"
         >
           <Modal
-            onOpenChange={() => {
-              setIsDeleteRemoteWorkspaceModalOpen(false);
-            }}
             className="max-h-full w-full max-w-2xl rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) p-(--padding-lg) text-(--color-font)"
           >
             <Dialog className="outline-hidden">
@@ -301,7 +298,7 @@ export const WorkspaceCardDropdown: FC<Props> = props => {
                           <>
                             Do you wish to remove your local copy of the{' '}
                             <strong className="break-all whitespace-pre-wrap">{workspace?.name}</strong>{' '}
-                            {getWorkspaceLabel(workspace).singular}? This will not affect anything in Konnect, or any
+                            {getWorkspaceLabel(workspace).singular}? This will not affect anything in Kong API Gateway, or any
                             other users.
                           </>
                         ) : (

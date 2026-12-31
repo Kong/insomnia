@@ -1715,6 +1715,10 @@ const OriginalGitProjectStagingModal: FC<
         paths,
       }),
     );
+    window.main.trackAnalyticsEvent({
+      event: AnalyticsEvent.gitChangeStaged,
+      properties: { mode: diffViewMode, type: 'entire-file' },
+    });
     afterStageOrUnstage(paths, true);
   }
 
@@ -1915,7 +1919,12 @@ const OriginalGitProjectStagingModal: FC<
                           <Button
                             className={`rounded-xs px-2 py-1 text-xs font-medium transition-colors ${diffViewMode === 'visual' ? 'bg-(--hl-sm) text-(--color-font)' : 'text-(--hl)'}`}
                             data-selected={diffViewMode === 'visual'}
-                            onPress={() => setDiffViewMode('visual')}
+                            onPress={() => {
+                              if (diffViewMode !== 'visual') {
+                                window.main.trackAnalyticsEvent({ event: AnalyticsEvent.gitVisualModeOpened });
+                              }
+                              setDiffViewMode('visual');
+                            }}
                           >
                             Visual (Beta)
                           </Button>
@@ -2017,6 +2026,10 @@ const OriginalGitProjectStagingModal: FC<
                 paths: discardData.paths,
               }),
             );
+            window.main.trackAnalyticsEvent({
+              event: AnalyticsEvent.gitChangeDiscarded,
+              properties: { mode: diffViewMode, type: 'entire-file' },
+            });
 
             setDiscardData(null);
           }}
@@ -2065,9 +2078,6 @@ const ConfirmDiscardModal = ({ message, showUndiscardableWarning, onConfirm, onC
       className="fixed top-[50%] left-0 z-10 flex h-(--visual-viewport-height) w-full translate-y-[-50%] items-center justify-center bg-black/30"
     >
       <Modal
-        onOpenChange={isOpen => {
-          !isOpen && onClose?.();
-        }}
         className="flex w-full max-w-2xl flex-col rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) p-(--padding-lg) text-(--color-font)"
       >
         <Dialog className="flex h-full flex-1 flex-col overflow-hidden outline-hidden data-loading:animate-pulse">
@@ -2141,9 +2151,6 @@ const CreateBranchAndPushModal = ({
       className="fixed top-[50%] left-0 z-10 flex h-(--visual-viewport-height) w-full translate-y-[-50%] items-center justify-center bg-black/30"
     >
       <Modal
-        onOpenChange={isOpen => {
-          !isOpen && onClose();
-        }}
         className="flex w-full max-w-md flex-col rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) p-(--padding-lg) text-(--color-font)"
       >
         <Dialog className="outline-hidden">
@@ -2223,9 +2230,6 @@ const ConfirmCommitAllModal = ({ onConfirm, onClose }: Omit<ConfirmModalProps, '
       className="fixed top-[50%] left-0 z-10 flex h-(--visual-viewport-height) w-full translate-y-[-50%] items-center justify-center bg-black/30"
     >
       <Modal
-        onOpenChange={isOpen => {
-          !isOpen && onClose?.();
-        }}
         className="flex w-full max-w-2xl flex-col rounded-md border border-solid border-(--hl-sm) bg-(--color-bg) p-(--padding-lg) text-(--color-font)"
       >
         <Dialog className="flex h-full flex-1 flex-col overflow-hidden outline-hidden data-loading:animate-pulse">

@@ -315,7 +315,13 @@ export const SidebarWorkspaceDropdown = ({
               id: 'ExportOpenApiSpec',
               name: 'Export OpenAPI Spec',
               icon: 'file-code' as IconName,
-              action: () => exportSpecificationToFile(workspace),
+              action: () => {
+                window.main.trackAnalyticsEvent({
+                  event: AnalyticsEvent.exportOpenApiSpecClicked,
+                  properties: { scope: workspace.scope },
+                });
+                return exportSpecificationToFile(workspace);
+              },
             },
           ]
         : []),

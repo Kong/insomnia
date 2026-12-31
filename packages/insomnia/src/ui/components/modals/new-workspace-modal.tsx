@@ -27,6 +27,7 @@ import { useParams } from 'react-router';
 import { useGitProjectRepositoryTreeLoaderFetcher } from '~/routes/git.repository-tree';
 import { useWorkspaceNewActionFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.new';
 import { Badge } from '~/ui/components/base/badge';
+import { DynamicMockingDeprecationBanner } from '~/ui/components/mocks/dynamic-mocking-deprecation-banner';
 import { UnsavedChangesGuard } from '~/ui/components/unsaved-changes-guard';
 import { useAIFeatureStatus } from '~/ui/hooks/use-organization-features';
 
@@ -762,6 +763,7 @@ export const NewWorkspaceModal = ({
                         className="mb-2 flex flex-col gap-2"
                       >
                         <Label className="text-sm text-(--hl)">How do you want to host your mock server?</Label>
+                        <DynamicMockingDeprecationBanner />
                         <div className="flex gap-2">
                           <Radio
                             data-testid="mock-server-type-cloud"

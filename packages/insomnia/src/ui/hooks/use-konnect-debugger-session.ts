@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { services } from 'insomnia-data';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { createKonnectTokenProvider, getKonnectCredential } from '~/konnect/auth';
 import { type DebugSession, type DebugSessionApiContext } from '~/konnect/debug-session-api';
 import {
   asDebugError,
@@ -14,8 +15,9 @@ import {
 } from '~/konnect/debug-session-query';
 import { type DebugSessionState, deriveSessionState, getDebugSessionStartedAt } from '~/konnect/debug-trace-helper';
 import { useServerDataQueryClient } from '~/ui/context/app/server-data-context';
-import uiEventBus, { KONNECT_PAT_CHANGE } from '~/ui/event-bus';
+import uiEventBus, { KONNECT_AUTH_CHANGE } from '~/ui/event-bus';
 import { useServerQuery } from '~/ui/hooks/use-query';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 
 const AUTH_KINDS = new Set(['unauthorized', 'forbidden']);
 
@@ -31,37 +33,45 @@ export function useKonnectDebuggerSession({
   projectId: string;
 }) {
   const queryClient = useServerDataQueryClient();
-  // Null means the pat has not been loaded yet from secret storage.
-  const [pat, setPat] = useState<string | null>(null);
+  const { userSession } = useRootLoaderData()!;
+  const accountId = userSession.accountId;
+  const [hasCredential, setHasCredential] = useState<boolean>(false);
+  const [isCheckingAccessToken, setIsCheckingAccessToken] = useState(true);
+
+  const checkCredential = useCallback(async () => {
+    try {
+      const konnectCredential = await getKonnectCredential(accountId);
+      setHasCredential(!!konnectCredential);
+    } catch {
+      // A failed check  doesn't prove there is no credential.
+      // Leave the queries enabled so they surface the real error and can be retried.
+      setHasCredential(true);
+    } finally {
+      setIsCheckingAccessToken(false);
+    }
+  }, [accountId]);
 
   useEffect(() => {
-    let cancelled = false;
-    window.main.secretStorage.getSecret('konnectPat').then(secret => {
-      if (!cancelled) {
-        setPat(secret || '');
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    checkCredential();
+  }, [checkCredential]);
 
-  // Subscribe to Konnect PAT changes and update accordingly
   useEffect(() => {
-    return uiEventBus.on(KONNECT_PAT_CHANGE, (newPat: string) => {
-      setPat(newPat);
+    return uiEventBus.on(KONNECT_AUTH_CHANGE, () => {
+      checkCredential();
+      // Clear cache so that polling for the debug session resumes with the updated credential.
+      queryClient.invalidateQueries({ queryKey: debugSessionKeys.all });
     });
-  }, []);
+  }, [checkCredential, queryClient]);
 
-  const isPatLoaded = pat !== null;
+  const getAccessToken = useMemo(() => createKonnectTokenProvider(accountId), [accountId]);
 
   const ctx: DebugSessionApiContext = useMemo(
     () => ({
-      pat: pat || '',
+      getAccessToken,
       region: konnectRegion,
       controlPlaneId: konnectControlPlaneId,
     }),
-    [pat, konnectRegion, konnectControlPlaneId],
+    [getAccessToken, konnectRegion, konnectControlPlaneId],
   );
 
   const [sessionId, setSessionId] = useState<string | null>(konnectDebugSessionId || null);
@@ -84,7 +94,7 @@ export function useKonnectDebuggerSession({
     isFetching: isFetchingDebugSession,
   } = useServerQuery({
     ...debugSessionQueryOptions(ctx, sessionId || ''),
-    enabled: isPatLoaded && !!sessionId,
+    enabled: !!hasCredential && !!sessionId,
   });
   const debugSessionError = asDebugError(debugSessionOriginError);
   // The debug session is considered missing(deleted) if the server returns a 'not_found' error.
@@ -98,7 +108,7 @@ export function useKonnectDebuggerSession({
     isFetching: isFetchingTraces,
   } = useServerQuery({
     ...debugTracesQueryOptions(queryClient, ctx, sessionId || ''),
-    enabled: isPatLoaded && !!sessionId && !!debugSession,
+    enabled: !!hasCredential && !!sessionId && !!debugSession,
   });
   const tracesError = asDebugError(tracesOriginError);
 
@@ -183,10 +193,10 @@ export function useKonnectDebuggerSession({
     }
   }, [resetStart, resetStop, sessionId, refetchDebugSession, refetchTraces]);
 
-  // Errors from queries are stale while re-fetch, so hide them while loading.
+  // Errors from queries are stale while re-fetch (queries are also disabled until the credential check finishes), so hide them then.
   const errors = [
-    isFetchingDebugSession ? null : debugSessionError,
-    isFetchingTraces ? null : tracesError,
+    isFetchingDebugSession || isCheckingAccessToken ? null : debugSessionError,
+    isFetchingTraces || isCheckingAccessToken ? null : tracesError,
     asDebugError(startError),
     asDebugError(stopError),
   ];
@@ -205,7 +215,8 @@ export function useKonnectDebuggerSession({
     authError,
     mutationError: mutationError && !AUTH_KINDS.has(mutationError.kind) ? mutationError : null,
     sessionDeleted: isDebugSessionMissingFromServer,
-    hasKonnectPat: !isPatLoaded || !!pat,
+    hasAccessToken: !!hasCredential,
+    isCheckingAccessToken,
     startDebugSession,
     stopDebugSession,
     retryDebugSession,

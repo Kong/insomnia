@@ -29,7 +29,7 @@ const Component = ({ loaderData }: Route.ComponentProps) => {
       <div className="flex h-full w-full flex-col text-(--color-font)">
         <OrganizationTabList />
         <div className="theme--pane min-h-0 flex-1">
-          <KonnectDebuggerPane project={loaderData.project} />
+          <KonnectDebuggerPane key={loaderData.project._id} project={loaderData.project} />
         </div>
       </div>
     </ErrorBoundary>

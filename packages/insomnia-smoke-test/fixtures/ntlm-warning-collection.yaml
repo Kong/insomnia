@@ -1,0 +1,109 @@
+type: collection.insomnia.rest/5.0
+schema_version: "5.1"
+name: NTLM warning
+meta:
+  id: wrk_ntlmwarning000000000000000001
+  created: 1707808697300
+  modified: 1707808697300
+collection:
+  - url: http://127.0.0.1:4010/echo
+    name: own ntlm request
+    meta:
+      id: req_ntlmwarning00000000000000001
+      created: 1707808697300
+      modified: 1707808697300
+      isPrivate: false
+      sortKey: -1707809028499
+    method: GET
+    authentication:
+      type: ntlm
+      disabled: false
+      username: user
+      password: pass
+    settings:
+      renderRequestBody: true
+      encodeUrl: true
+      followRedirects: global
+      cookies:
+        send: true
+        store: true
+      rebuildPath: true
+  - url: http://127.0.0.1:4010/echo
+    name: plain request
+    meta:
+      id: req_ntlmwarning00000000000000003
+      created: 1707808697300
+      modified: 1707808697300
+      isPrivate: false
+      sortKey: -1707809028499
+    method: GET
+    settings:
+      renderRequestBody: true
+      encodeUrl: true
+      followRedirects: global
+      cookies:
+        send: true
+        store: true
+      rebuildPath: true
+  - name: ntlm folder
+    meta:
+      id: fld_ntlmwarning00000000000000001
+      created: 1707808697300
+      modified: 1707808697300
+      sortKey: -1707809028498
+    authentication:
+      type: ntlm
+      disabled: false
+      username: user
+      password: pass
+    children:
+      - url: http://127.0.0.1:4010/echo
+        name: inherited ntlm request
+        meta:
+          id: req_ntlmwarning00000000000000002
+          created: 1707808697300
+          modified: 1707808697300
+          isPrivate: false
+          sortKey: -1707809028497
+        method: GET
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+      - url: http://127.0.0.1:4010/echo
+        name: overridden ntlm request
+        meta:
+          id: req_ntlmwarning00000000000000004
+          created: 1707808697300
+          modified: 1707808697300
+          isPrivate: false
+          sortKey: -1707809028496
+        method: GET
+        authentication:
+          type: none
+          disabled: false
+        settings:
+          renderRequestBody: true
+          encodeUrl: true
+          followRedirects: global
+          cookies:
+            send: true
+            store: true
+          rebuildPath: true
+cookieJar:
+  name: Default Jar
+  meta:
+    id: jar_ntlmwarning00000000000000001
+    created: 1707808697300
+    modified: 1707808697300
+environments:
+  name: Base Environment
+  meta:
+    id: env_ntlmwarning00000000000000001
+    created: 1707808697300
+    modified: 1707808697300
+  data: {}

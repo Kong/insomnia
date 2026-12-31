@@ -7,9 +7,13 @@ import {
   getTrialEligibility,
 } from 'insomnia-api';
 import { services } from 'insomnia-data';
-import { href } from 'react-router';
 
-import { createFetcherLoadHook } from '~/ui/utils/router';
+import { useServerQuery } from '~/ui/hooks/use-query';
+import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
+
+export const resourceUsageKeys = {
+  all: (accountId: string) => ['resource-usage', accountId] as const,
+};
 
 async function getCurrentEnterprise(sessionId: string) {
   const enterprises = await getOwnEnterprises({ sessionId });
@@ -23,12 +27,7 @@ function getLicenseUsage(sessionId: string, enterpriseId?: string | null) {
   return enterpriseId ? getEnterpriseLicenseUsage({ sessionId, enterpriseId }) : getAccountUsedSeats({ sessionId });
 }
 
-// only revalidate when call load(), not on every render
-export function shouldRevalidate() {
-  return false;
-}
-
-export async function clientLoader() {
+async function fetchResourceUsage() {
   const { id: sessionId, accountId } = await services.userSession.get();
 
   if (!sessionId) {
@@ -57,9 +56,13 @@ export async function clientLoader() {
   };
 }
 
-export const useResourceUsageFetcher = createFetcherLoadHook(
-  load => () => {
-    return load(href('/resource/usage'));
-  },
-  clientLoader,
-);
+export const useResourceUsage = ({ enabled }: { enabled: boolean }) => {
+  const { userSession } = useRootLoaderData()!;
+  return useServerQuery({
+    queryKey: resourceUsageKeys.all(userSession.accountId),
+    queryFn: fetchResourceUsage,
+    // staleTime 0: refetch every time the consumer is enabled again (e.g. each time the plan popover opens).
+    staleTime: 0,
+    enabled,
+  });
+};

@@ -26,7 +26,6 @@ import { useNavigate, useParams } from 'react-router';
 import { scopeToBgColorMap, scopeToIconMap, scopeToLabelMap, scopeToTextColorMap } from '~/common/get-workspace-label';
 import { useInsomniaSyncPullRemoteFileActionFetcher } from '~/routes/organization.$organizationId.insomnia-sync.pull-remote-file';
 import { useSetActiveEnvironmentFetcher } from '~/routes/organization.$organizationId.project.$projectId.workspace.$workspaceId.environment.set-active';
-import { useRemoteFilesLoaderFetcher } from '~/routes/remote-files';
 import { AnalyticsEvent } from '~/ui/analytics';
 import { AvatarGroup } from '~/ui/components/avatar';
 import { Icon } from '~/ui/components/icon';
@@ -37,6 +36,7 @@ import { getMethodShortHand } from '~/ui/components/tags/method-tag';
 import { useInsomniaEventStreamContext } from '~/ui/context/app/insomnia-event-stream-context';
 import { useCommandSearch } from '~/ui/hooks/use-command-search';
 import { useTabNavigate } from '~/ui/hooks/use-insomnia-tab';
+import { useRemoteFiles } from '~/ui/hooks/use-remote-files';
 import { useRootLoaderData } from '~/ui/hooks/use-root-loader-data';
 import { isPrimaryClickModifier } from '~/ui/utils';
 
@@ -117,7 +117,7 @@ const CommandPaletteCombobox = ({ close }: { close: () => void }) => {
 
   const accountId = userSession.accountId;
 
-  const remoteFilesLoader = useRemoteFilesLoaderFetcher();
+  const { data: remoteFilesData, isFetching: isFetchingRemoteFiles } = useRemoteFiles();
 
   const {
     results: searchResults,
@@ -137,13 +137,7 @@ const CommandPaletteCombobox = ({ close }: { close: () => void }) => {
     close();
   }, [abort, close]);
 
-  useEffect(() => {
-    if (!remoteFilesLoader.data && remoteFilesLoader.state === 'idle') {
-      remoteFilesLoader.load();
-    }
-  }, [remoteFilesLoader]);
-
-  const isLoadingComboboxItems = isSearching || remoteFilesLoader.state !== 'idle';
+  const isLoadingComboboxItems = isSearching || isFetchingRemoteFiles;
 
   type CommandRequest = CommandSearchResult['current']['requests'][number];
 
@@ -240,7 +234,7 @@ const CommandPaletteCombobox = ({ close }: { close: () => void }) => {
       ...getRequestHandlers(request),
     })) || [];
 
-  const remoteFiles = remoteFilesLoader.data?.files || [];
+  const remoteFiles = remoteFilesData?.files || [];
   const remoteFileMatchesFilter = (file: { name: string }) =>
     !inputValue || file.name.toLowerCase().includes(inputValue.toLowerCase());
 
