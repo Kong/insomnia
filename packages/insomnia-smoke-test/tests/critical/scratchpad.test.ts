@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -52,10 +53,16 @@ test('can create and commit to a Git project in scratchpad', async ({ page, inso
   test.slow();
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'insomnia-scratchpad-git-'));
   try {
+    // The Git Sync bar only connects to a repository with a remote, so give the folder an origin.
+    // No Git credential is chosen, so the commit author comes from the repository config.
+    execFileSync('git', ['init'], { cwd: folder });
+    execFileSync('git', ['remote', 'add', 'origin', 'http://localhost:4010/git/git-server.git'], { cwd: folder });
+    execFileSync('git', ['config', 'user.name', 'Scratch Pad'], { cwd: folder });
+    execFileSync('git', ['config', 'user.email', 'scratchpad@example.com'], { cwd: folder });
+
     await openScratchpad(page);
 
     await insomnia.projectPage.openGitProjectFromFolder('Scratch Git Project', folder);
-    await expect.poll(() => fs.existsSync(path.join(folder, '.git')), { timeout: 30_000 }).toBe(true);
     await expect.soft(insomnia.navigationSidebar.projectRow('Scratch Git Project')).toBeVisible();
 
     await insomnia.navigationSidebar.selectProjectDropdownOption({
