@@ -59,15 +59,29 @@ describe('test ProxyConfig object', () => {
     });
   });
 
+  it('defaults schemeless httpsProxy to http: protocol', () => {
+    const proxy = new ProxyConfig(transformToSdkProxyOptions('https:', '', '127.0.0.1:8080', true, ''));
+    expect(proxy.protocol).toEqual('http:');
+    expect(proxy.getProxyUrl()).toEqual('http://127.0.0.1:8080');
+  });
+
+  it('preserves explicit scheme in httpsProxy', () => {
+    const httpsProxy = new ProxyConfig(transformToSdkProxyOptions('https:', '', 'https://127.0.0.1:8443', true, ''));
+    expect(httpsProxy.getProxyUrl()).toEqual('https://127.0.0.1:8443');
+
+    const socksProxy = new ProxyConfig(transformToSdkProxyOptions('https:', '', 'socks5://127.0.0.1:1080', true, ''));
+    expect(socksProxy.getProxyUrl()).toEqual('socks5://127.0.0.1:1080');
+  });
+
   it('does not parse a malformed proxy host when the proxy is disabled', () => {
-    expect(() => transformToSdkProxyOptions('', 'fasdf', '', false, '')).not.toThrow();
-    const options = transformToSdkProxyOptions('', 'fasdf', '', false, '');
+    expect(() => transformToSdkProxyOptions('', 'http://:8080', '', false, '')).not.toThrow();
+    const options = transformToSdkProxyOptions('', 'http://:8080', '', false, '');
     expect(options.disabled).toBe(true);
     expect(options.host).toEqual('');
   });
 
   it('throws on a malformed proxy host when the proxy is enabled', () => {
-    expect(() => transformToSdkProxyOptions('', 'fasdf', '', true, '')).toThrow(/Failed to parse proxy/);
+    expect(() => transformToSdkProxyOptions('', 'http://:8080', '', true, '')).toThrow(/Failed to parse proxy/);
   });
 
   it('toObject returns {} when there are no proxy configs', () => {

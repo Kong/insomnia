@@ -1,9 +1,18 @@
+import type { Settings } from 'insomnia-data';
 import { describe, expect, it } from 'vitest';
 
 import type { Header } from '../headers';
 import { HeaderList } from '../headers';
+import { transformToSdkProxyOptions } from '../proxy-configs';
 import type { RequestBodyOptions } from '../request';
-import { calculatePayloadSize, mergeRequestBody, Request, RequestBody, toScriptRequestBody } from '../request';
+import {
+  calculatePayloadSize,
+  mergeRequestBody,
+  mergeSettings,
+  Request,
+  RequestBody,
+  toScriptRequestBody,
+} from '../request';
 
 describe('test request and response objects', () => {
   it('test RequestBody methods', () => {
@@ -70,6 +79,13 @@ describe('test request and response objects', () => {
 
     const req2 = req.clone();
     expect(req2.toJSON()).toEqual(req.toJSON());
+  });
+
+  it('mergeSettings keeps schemeless httpsProxy as http:// for https requests', () => {
+    const proxy = transformToSdkProxyOptions('https:', '', '127.0.0.1:8080', true, '');
+    const req = new Request({ url: 'https://example.com', proxy });
+    const merged = mergeSettings({ proxyEnabled: true, httpProxy: '', httpsProxy: '127.0.0.1:8080' } as Settings, req);
+    expect(merged.httpsProxy).toEqual('http://127.0.0.1:8080');
   });
 
   it('test Request body transforming', () => {
