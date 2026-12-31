@@ -257,6 +257,58 @@ test.describe('pre-request features tests', () => {
           tc.customVerify(bodyJson);
         }
       });
+
+      test.describe('insomnia.request', () => {
+        // eslint-disable-next-line playwright/no-skipped-test
+        test.skip(!canRunUnder(sandboxEngine, needs('requestObjectModel')), 'Needs requestObjectModel (PR 4c)');
+
+        test('insomnia.request / update proxy configuration', async ({ page, insomnia }) => {
+          await expectScriptEngine(page, insomnia, sandboxEngine);
+          const responsePane = page.getByTestId('response-pane');
+
+          // update proxy configuration
+          await page.getByTestId('settings-button').click();
+          await page.locator('text=Insomnia Preferences').first().click();
+
+          await page.getByLabel('Request timeout (ms)').fill('5000');
+          await page.getByRole('tab', { name: 'Proxy' }).click();
+          await page.locator('text=Enable proxy').click();
+          await page.locator('[name="httpProxy"]').fill('localhost:1111');
+          await page.locator('[name="httpsProxy"]').fill('localhost:2222');
+          await page.locator('[name="noProxy"]').fill('http://a.com,https://b.com');
+          await page.locator('.app').press('Escape');
+
+          await insomnia.navigationSidebar.clickRequestOrFolder('test proxies manipulation');
+          await page.getByRole('tab', { name: 'Body' }).click();
+          // send
+          await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
+
+          // verify
+          await page.getByRole('tab', { name: 'Console' }).click();
+          await expect.soft(responsePane).toContainText('localhost:1111'); // original proxy
+          await expect.soft(responsePane).toContainText('Trying 127.0.0.1:8888'); // updated proxy
+        });
+
+        test('query params should be transformed correctly', async ({ page, insomnia }) => {
+          await expectScriptEngine(page, insomnia, sandboxEngine);
+          await insomnia.navigationSidebar.clickRequestOrFolder('testQueryParams');
+
+          // send
+          await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
+
+          // verify response
+          const statusTag = page.locator('[data-testid="response-status-tag"]:visible');
+          await expect.soft(statusTag).toContainText('200 OK');
+
+          const responsePane = page.getByTestId('response-pane');
+          await page.getByRole('tab', { name: 'Console' }).click();
+
+          await expect.soft(responsePane).toContainText('key=fromUrl');
+          await expect.soft(responsePane).toContainText('key=fromUrlValue');
+          await expect.soft(responsePane).toContainText('key=fromEditorValue');
+          await expect.soft(responsePane).toContainText('key=%2F');
+        });
+      });
     });
   }
 
@@ -403,41 +455,6 @@ test.describe('pre-request features tests', () => {
         '--X-INSOMNIA-BOUNDARY\r\nContent-Disposition: form-data; name="k1"\r\n\r\nv1\r\n--X-INSOMNIA-BOUNDARY\r\nContent-Disposition: form-data; name="k2"; filename="rawfile.txt"\r\nContent-Type: text/plain\r\n\r\nraw file content\r\n--X-INSOMNIA-BOUNDARY--\r\n',
       );
   });
-
-  for (const sandboxEngine of SANDBOX_ENGINES) {
-    test.describe(`[${sandboxEngine}]`, () => {
-      test.use({ sandboxEngine });
-      // eslint-disable-next-line playwright/no-skipped-test
-      test.skip(!canRunUnder(sandboxEngine, needs('requestObjectModel')), 'Needs requestObjectModel (PR 4c)');
-
-      test('insomnia.request / update proxy configuration', async ({ page, insomnia }) => {
-        await expectScriptEngine(page, insomnia, sandboxEngine);
-        const responsePane = page.getByTestId('response-pane');
-
-        // update proxy configuration
-        await page.getByTestId('settings-button').click();
-        await page.locator('text=Insomnia Preferences').first().click();
-
-        await page.getByLabel('Request timeout (ms)').fill('5000');
-        await page.getByRole('tab', { name: 'Proxy' }).click();
-        await page.locator('text=Enable proxy').click();
-        await page.locator('[name="httpProxy"]').fill('localhost:1111');
-        await page.locator('[name="httpsProxy"]').fill('localhost:2222');
-        await page.locator('[name="noProxy"]').fill('http://a.com,https://b.com');
-        await page.locator('.app').press('Escape');
-
-        await insomnia.navigationSidebar.clickRequestOrFolder('test proxies manipulation');
-        await page.getByRole('tab', { name: 'Body' }).click();
-        // send
-        await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
-
-        // verify
-        await page.getByRole('tab', { name: 'Console' }).click();
-        await expect.soft(responsePane).toContainText('localhost:1111'); // original proxy
-        await expect.soft(responsePane).toContainText('Trying 127.0.0.1:8888'); // updated proxy
-      });
-    });
-  }
 
   test('update clientCertificate if request url contains tag', async ({ app, page, insomnia }) => {
     const responsePane = page.getByTestId('response-pane');
@@ -659,34 +676,6 @@ test.describe('pre-request features tests', () => {
     await page.getByText('__environment_value_kv').click();
     await page.getByText('http://url-from-script').click();
   });
-
-  for (const sandboxEngine of SANDBOX_ENGINES) {
-    test.describe(`[${sandboxEngine}]`, () => {
-      test.use({ sandboxEngine });
-      // eslint-disable-next-line playwright/no-skipped-test
-      test.skip(!canRunUnder(sandboxEngine, needs('requestObjectModel')), 'Needs requestObjectModel (PR 4c)');
-
-      test('query params should be transformed correctly', async ({ page, insomnia }) => {
-        await expectScriptEngine(page, insomnia, sandboxEngine);
-        await insomnia.navigationSidebar.clickRequestOrFolder('testQueryParams');
-
-        // send
-        await page.getByTestId('request-pane').getByRole('button', { name: 'Send' }).click();
-
-        // verify response
-        const statusTag = page.locator('[data-testid="response-status-tag"]:visible');
-        await expect.soft(statusTag).toContainText('200 OK');
-
-        const responsePane = page.getByTestId('response-pane');
-        await page.getByRole('tab', { name: 'Console' }).click();
-
-        await expect.soft(responsePane).toContainText('key=fromUrl');
-        await expect.soft(responsePane).toContainText('key=fromUrlValue');
-        await expect.soft(responsePane).toContainText('key=fromEditorValue');
-        await expect.soft(responsePane).toContainText('key=%2F');
-      });
-    });
-  }
 
   test('get sendRequest error through callback and rejected await', async ({ page, insomnia }) => {
     await insomnia.navigationSidebar.clickRequestOrFolder('get sendRequest error through callback and rejected await');

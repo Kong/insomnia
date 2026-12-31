@@ -68,7 +68,8 @@ describe('runScriptInQuickJs', () => {
     const result = await runScriptInQuickJs({ script: `insomnia.environment.set('added', 1);`, context });
 
     expect(result.environment.data).toEqual({ foo: 'bar', added: 1 });
-    expect(result.baseEnvironment).toBe(context.baseEnvironment);
+    expect(result.baseEnvironment).toEqual({ id: 'env_1', name: 'Base Environment', data: {} });
+    expect(context.baseEnvironment.data).toEqual({});
     expect(result.logs.some(row => row.includes('No environment is selected'))).toBe(false);
   });
 
