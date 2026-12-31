@@ -1,8 +1,9 @@
+import { models } from 'insomnia-data';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RequestContext } from '../../../insomnia-scripting-environment/src/objects/interfaces';
 import { getQuickJSModule } from '../templating/sandbox/quickjs-runtime';
-import { runScriptInQuickJs } from './quickjs-script-engine';
+import { RESERVED_ENVIRONMENT_KEYS, runScriptInQuickJs } from './quickjs-script-engine';
 
 const baseContext = (): RequestContext => ({
   request: { _id: 'req_1', name: 'Test request', url: 'https://example.com' } as any,
@@ -34,6 +35,42 @@ describe('runScriptInQuickJs', () => {
     });
 
     expect(result.environment.data).toEqual({ foo: 'bar-updated', newKey: 42 });
+  });
+
+  it('unsets an environment variable, like the hidden-window Environment.unset', async () => {
+    const context = baseContext();
+
+    const result = await runScriptInQuickJs({
+      script: `
+        insomnia.environment.set('temp', 1);
+        insomnia.environment.unset('temp');
+        insomnia.environment.unset('foo');
+        insomnia.environment.unset('never-set');
+      `,
+      context,
+    });
+
+    expect(result.environment.data).toEqual({});
+  });
+
+  it('writes to the base environment and logs the hidden-window warning when no sub-environment is selected', async () => {
+    // baseContext() selects no sub-environment: environment and baseEnvironment are both env_1.
+    const result = await runScriptInQuickJs({ script: `insomnia.environment.set('added', 1);`, context: baseContext() });
+
+    expect(result.baseEnvironment).toEqual({ id: 'env_1', name: 'Base Environment', data: { foo: 'bar', added: 1 } });
+    expect(result.logs[0]).toContain('No environment is selected');
+  });
+
+  it('leaves the base environment alone when a sub-environment is selected', async () => {
+    const context = baseContext();
+    context.environment = { id: 'env_sub', name: 'Sub Environment', data: { foo: 'bar' } };
+
+    const result = await runScriptInQuickJs({ script: `insomnia.environment.set('added', 1);`, context });
+
+    expect(result.environment.data).toEqual({ foo: 'bar', added: 1 });
+    expect(result.baseEnvironment).toEqual({ id: 'env_1', name: 'Base Environment', data: {} });
+    expect(context.baseEnvironment.data).toEqual({});
+    expect(result.logs.some(row => row.includes('No environment is selected'))).toBe(false);
   });
 
   it('reads and writes transient variables', async () => {
@@ -166,12 +203,7 @@ describe('runScriptInQuickJs', () => {
     // Anything else reachable on globalThis fails this assertion instead of shipping silently.
     const ALLOWED_EXTRA_GLOBALS = new Set([
       'console',
-      '__envGet',
-      '__envSet',
-      '__varGet',
-      '__varSet',
       '__sendRequest',
-      '__requestJSON',
       '__task',
       'insomnia',
       '$',
@@ -199,6 +231,69 @@ describe('runScriptInQuickJs', () => {
       context: laterContext,
     });
     expect((laterResult.environment.data as Record<string, unknown>).ranCleanly).toBe(true);
+  });
+});
+
+describe('runScriptInQuickJs environment and variable bridges', () => {
+  const VAULT_KEY = models.environment.vaultEnvironmentPath;
+  const contextWithVault = (): RequestContext => {
+    const context = baseContext();
+    context.environment = { ...context.environment, data: { foo: 'bar', [VAULT_KEY]: { token: 'encrypted' } } };
+    return context;
+  };
+
+  it('reserves the key vault secrets are stored under', () => {
+    expect(RESERVED_ENVIRONMENT_KEYS).toEqual(new Set([VAULT_KEY]));
+  });
+
+  it('keeps the raw bridge functions out of reach of the script', async () => {
+    const result = await runScriptInQuickJs({
+      script: `
+        const names = ['__envGet', '__envSet', '__envUnset', '__varGet', '__varSet'];
+        insomnia.environment.set('reachable', names.filter(name => typeof globalThis[name] !== 'undefined'));
+      `,
+      context: baseContext(),
+    });
+
+    expect((result.environment.data as Record<string, unknown>).reachable).toEqual([]);
+  });
+
+  it('lets a script read the vault key but not set or unset it, and says so in the console', async () => {
+    const result = await runScriptInQuickJs({
+      script: `
+        insomnia.environment.set('readVault', insomnia.environment.get('${VAULT_KEY}'));
+        insomnia.environment.set('${VAULT_KEY}', { token: 'replaced' });
+        insomnia.environment.unset('${VAULT_KEY}');
+        insomnia.environment.unset('foo');
+      `,
+      context: contextWithVault(),
+    });
+
+    expect(result.environment.data).toEqual({ readVault: { token: 'encrypted' }, [VAULT_KEY]: { token: 'encrypted' } });
+    // Each log row is a JSON line whose `value` is the logged text.
+    const messages = result.logs.map(row => JSON.parse(row).value as string);
+    expect(messages).toContain(`warn: insomnia.environment.set: "${VAULT_KEY}" is reserved and was not changed.`);
+    expect(messages).toContain(`warn: insomnia.environment.unset: "${VAULT_KEY}" is reserved and was not removed.`);
+  });
+
+  it('throws in the script for an environment value over 1 MiB of JSON, which the script can catch', async () => {
+    const result = await runScriptInQuickJs({
+      script: `
+        try {
+          insomnia.environment.set('big', 'x'.repeat(1024 * 1024));
+        } catch (e) {
+          insomnia.environment.set('error', e.message);
+        }
+        // Exactly 1 MiB of JSON once quoted.
+        insomnia.environment.set('fits', 'x'.repeat(1024 * 1024 - 2));
+      `,
+      context: baseContext(),
+    });
+
+    const data = result.environment.data as Record<string, unknown>;
+    expect(data.big).toBeUndefined();
+    expect(data.error).toBe('insomnia.environment.set: the value for "big" is too large (limit 1 MiB).');
+    expect((data.fits as string).length).toBe(1024 * 1024 - 2);
   });
 });
 

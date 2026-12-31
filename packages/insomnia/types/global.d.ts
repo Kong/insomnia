@@ -10,6 +10,7 @@ type RendererEnv = {
   INSOMNIA_GITLAB_CLIENT_ID: string | undefined;
   INSOMNIA_GITLAB_API_URL: string | undefined;
   PLAYWRIGHT_TEST: string | undefined;
+  INSOMNIA_E2E_ENABLE_QUICKJS_SANDBOX: string | undefined;
   INSOMNIA_SKIP_ONBOARDING: string | undefined;
   INSOMNIA_SESSION: string | undefined;
   INSOMNIA_SECRET_KEY: string | undefined;
