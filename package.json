@@ -47,7 +47,9 @@
     "postinstall": "patch-package && npm run verify-bundle-plugins -w insomnia && npm run install-libcurl-electron",
     "check-cycle-references": "node scripts/circular-references/check-cycle-references.mjs",
     "check-cycle-references:baseline": "node scripts/circular-references/check-cycle-references.mjs --update-baseline",
-    "generate:plugins": "node scripts/plugins/generate-manifests.mjs"
+    "generate:plugins": "node scripts/plugins/generate-manifests.mjs",
+    "docs:design:check": "node scripts/design-docs/check.mjs",
+    "docs:design:index": "node scripts/design-docs/check.mjs --write-index"
   },
   "devDependencies": {
     "@develohpanda/fluent-builder": "^2.1.2",

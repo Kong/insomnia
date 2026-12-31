@@ -1,6 +1,6 @@
 ---
 # Copy this file to docs/design/{domain}/{capability}.md and fill it in. Each section's comment says how to write it.
-# Delete every HTML comment when you are done.
+# Delete every HTML comment when you are done: CI rejects a record that still contains one.
 # Which knowledge belongs in a record at all is in docs/design/README.md, "What a record holds".
 # For the level of detail, read the reference record first: docs/design/sync/git-repo-file-sync.md.
 title: Short capability name # e.g. "Insomnia v5 YAML format"
@@ -8,7 +8,7 @@ status: proposed # proposed | active | deprecated | rejected (README "Status")
 owners: [github-handle] # GitHub handles of the people who confirm Decisions for this capability
 # paths: only files this capability owns. A shared file that another record owns, even one not written yet, stays out;
 # name it in Code entry points if a reader needs it.
-paths: # Boundary files only (IPC definitions, schemas, public entry points), never a whole directory like dir/**
+paths: # Boundary files only (IPC definitions, schemas, public entry points). Never a directory: `**`, `dir/*` and `dir/*.ts` are rejected; a name glob such as `dir/git-*.ts` is fine
   - packages/{package}/src/{boundary-file}.ts
 related: [] # Other records, relative to docs/design/, e.g. [data/vault.md]
 tickets: [] # e.g. [INS-1234]
