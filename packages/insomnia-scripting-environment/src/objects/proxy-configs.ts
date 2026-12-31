@@ -1,3 +1,5 @@
+import { setDefaultProtocol } from 'insomnia-data/common';
+
 import { getExistingConsole } from './console';
 import { Property, PropertyList } from './properties';
 import type { Url } from './urls';
@@ -357,8 +359,8 @@ export function transformToSdkProxyOptions(
   };
 
   if (enabledProxy && proxyHost !== '') {
+    const sanitizedProxy = setDefaultProtocol(proxyHost);
     try {
-      const sanitizedProxy = proxyHost.includes('://') ? proxyHost : `${protocol}//${proxyHost}`;
       const sanitizedProxyUrlOptions = new URL(sanitizedProxy);
 
       if (sanitizedProxyUrlOptions.port !== '') {
@@ -374,7 +376,7 @@ export function transformToSdkProxyOptions(
       }
       getExistingConsole().warn(`Using proxy: ${sanitizedProxy}`);
     } catch (e) {
-      throw new Error(`Failed to parse proxy (${protocol}//${proxyHost}): ${e.message}`);
+      throw new Error(`Failed to parse proxy (${sanitizedProxy}): ${e.message}`);
     }
   }
 
